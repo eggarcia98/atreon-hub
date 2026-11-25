@@ -1,29 +1,93 @@
 # Reattach to live work; recover history after interruption
 
-All task, session and run identities are bound to one verified instance; never resume or resolve them across instances. See [instance isolation](INSTALLATION_AND_DEPLOYMENT.md).
+All task, session and run identities belong to one instance.
 
-A **task** owns worktrees and private artifacts. A **session** is one logical conversation with one provider and fixed launch scope. A **run** is one runtime-owned process execution within that session. One task can have multiple sessions. For MVP, serialize active runs per task to avoid overlapping edits, including between repo-scoped and task-scoped sessions.
+- A **task** owns worktrees and private artifacts.
+- A **session** is one logical conversation with one tool, with a fixed anchor and scope.
+- A **run** is one process execution within a session.
 
-## Provision, run, reconnect
+A task has at most one active run at a time, to avoid overlapping edits.
 
-1. Reserve a task in SQLite as `provisioning`. Resolve each selected base ref in its primary checkout to a commit and record it. Create each linked worktree with Git, on a distinct task branch (for example `ai/task-102` in each participating repo), with no force or branch reuse on collision. Create task metadata and verify membership and Git registration before transitioning to `ready`.
-2. For an explicit launch, validate task, adapter, scope, and cwd. Persist the launch intent and claim under a unique run ID before spawning. A repeated launch request with the same idempotency key returns the existing run; an uncertain spawn must not trigger another process.
-3. The Ubuntu supervisor owns the process group and PTY or streams. Persist sequenced output under `.ai-manager/sessions/<session-id>/<run-id>/` and persist exit evidence. Client reconnect replays after the last seen sequence, then tails live output without gaps; a retention gap is reported, not hidden.
-4. Stop is explicit: signal the verified process group, wait for exit, and escalate only under documented policy. Closing a client, terminal view, or SSH tunnel is not Stop.
-5. On restart, reconcile durable intent, verified runtime ownership, and exit evidence. Without positive evidence, report interruption or uncertainty, block conflicting actions while a process may still be alive, and require operator resolution. Never signal a PID identified only by its stored numeric value.
+## Provision
 
-## States and continuity
+1. Record the task in SQLite as `provisioning`.
+2. Resolve each explicit base ref in its base checkout to a commit ID and record it.
+3. Create one linked worktree per repository with `git worktree add -b ai/task-<id> <path> <commit>`. If the branch or path already exists, stop; never force or reuse.
+4. Create `.ai-manager/` with its empty `findings/`, `sessions/` and a versioned `handoff.json`.
+5. Verify every worktree with `git worktree list --porcelain` and mark the task `ready`.
 
-- **Task:** `provisioning` → `ready` → `closed` → `released`. Provisioning failures enter `provision_failed`; incomplete cleanup enters `release_blocked`. Record per-worktree progress so a retry touches only remaining verified members.
-- **Run:** `starting` → `running` → `succeeded`, `failed`, or `stopped`. Use `interrupted` when execution is known lost without a normal result, or `uncertain` when ownership/liveness remains unresolved.
-- **Live attach** reconnects to the same run. **Native resume** starts a new run of the same logical session only when the verified adapter can target its exact provider-native ID with the same supported identity, workspace, and scope. **Handoff** starts a new logical session after the user reviews context; it does not recreate provider history or recover process memory.
+If any step fails, keep what was created, record it, and mark the task `provision_failed`.
 
-The versioned `handoff.json` carries task ID, associated repo IDs, goal, progress, decisions, next steps, finding IDs, source session/run IDs when applicable, and update time. Human or explicitly reviewed edits only. Never auto-run commands or auto-send the handoff to an agent. Provider-native databases, unsaved input, and in-flight operations may not be recoverable after a runtime/host failure.
+## Launch and run
 
-## Safe close and release
+1. On an explicit launch or resume, validate the task state, the adapter, the scope and the [anchor worktree](AGENT_ADAPTERS.md).
+2. Record the run (ID, session, tool, version, anchor, extra directories) before starting the process. Each launch request carries an *idempotency key*, a client-generated unique value. A repeated request with the same key returns the existing run instead of starting a second process, which protects against double clicks and network retries.
+3. The supervisor starts the tool in a new PTY and process group in the anchor worktree.
+4. Raw terminal output is appended to `.ai-manager/sessions/<session-id>/<run-id>/output.log` (size-capped) and the exit status is recorded when the process ends.
+5. **Stop** is explicit: send `SIGTERM` to the run's process group, wait a fixed grace period, then send `SIGKILL`. Closing a client or tunnel is never Stop.
 
-Close stops new launches and requires no active or uncertain runs. It preserves all worktrees and artifacts. Release is a separate, confirmed action on a closed task.
+## Terminal attachment
 
-Before release, lock task mutations and validate **all** expected paths against the registry and Git worktree metadata. Block on active/uncertain processes, locks, unexpected branch or checkout identity, tracked or untracked changes (including ignored files that would be lost), incomplete Git operations, or unpreserved commits. Require the user to secure work first; keep the task branch by default. Recheck immediately before mutation. Remove via normal Git worktree removal from the owning repository, never forced removal, recursive directory deletion, or blind pruning. If removal partially succeeds, record what changed and stop safely; do not remove other data to make the state look complete.
+For each run, the supervisor feeds all output into an in-memory **terminal emulator** (the `vt100` Rust crate), which keeps the current screen contents, cursor, colors and alternate-screen mode, as a real terminal would.
 
-Release leaves `.ai-manager/`, findings, handoff, logs, SQLite history, primary checkouts, and branch refs intact. Task-history deletion is outside this lifecycle. See [Git worktree documentation](https://git-scm.com/docs/git-worktree).
+- **Attach:** the client receives a snapshot that redraws the current screen, then live output from the exact point the snapshot was taken, with no gaps or duplicates.
+- **Control:** one client controls a run at a time. Only it can type and resize; others watch read-only. A watcher becomes the controller with an explicit "Take control" action. If the controller disconnects, control is free for the next client that takes it. The PTY size follows the controller.
+- **History:** scrollback beyond the screen comes from a bounded in-memory buffer. The full raw log stays on disk for later inspection.
+
+## Run states
+
+`starting` → `running` → `succeeded` | `failed` | `stopped`
+
+- `succeeded` / `failed`: the process exited with zero / non-zero status.
+- `stopped`: the operator requested Stop.
+- `interrupted`: the server ended while the run was unfinished. On startup, the server marks every run left in `starting` or `running` by a previous server process as `interrupted`. Nothing is rerun automatically.
+
+## Continuity
+
+- **Live attach** reconnects to the same running process.
+- **Native resume** starts a new run of the same session using the tool's own resume with the exact recorded native session ID, the same anchor and the same scope. It is offered only when the adapter supports it. The provider's "latest session" is never used as a substitute.
+- **Handoff** starts a new session with context from `handoff.json`. The UI shows the exact text, tool and scope; only after the operator confirms, the text is passed as the tool's initial prompt argument (an argument-vector element, never shell text). It does not recreate provider history.
+
+`handoff.json` is versioned and records task and repository IDs, goal, progress, decisions, next steps, finding IDs, source session and run IDs, and update time. Only the operator edits it. Prompt arguments are not logged.
+
+## Task states
+
+| From | Action and condition | To |
+|---|---|---|
+| — | Create; valid repositories and base refs | `provisioning` |
+| `provisioning` | All worktrees and private files verified | `ready` |
+| `provisioning` | A step fails, or startup reconciliation cannot confirm completion | `provision_failed` |
+| `provision_failed` | Retry; only missing worktrees are created | `provisioning` |
+| `ready` | Close; no active run | `closed` |
+| `closed` | Reopen | `ready` |
+| `closed` or `provision_failed` | Release; every remaining worktree passes the checks below and is removed | `released` |
+| `closed` or `provision_failed` | Release fails or is blocked | unchanged; the UI shows the reason |
+| `released` | Any reopen, retry or launch | refused; create a new task |
+
+Close stops new launches and keeps everything. Release is a separate, confirmed operation on the whole task. If a release stops partway, the task stays in its previous state; already-removed worktrees are recorded, and the next release attempt continues with the remaining ones only.
+
+## Release checks
+
+For each remaining worktree, release is blocked when any of these is true:
+
+- the task has an active run;
+- the worktree is locked (`git worktree lock`) or is not the registered path;
+- `git status --porcelain` reports tracked changes or untracked files;
+- a merge, rebase, cherry-pick or similar operation is in progress;
+- HEAD is detached and its commit is not contained in any local branch.
+
+When the checks pass, the confirmation dialog lists the ignored files and directories that removal will delete (for example `node_modules/`, `target/`). After confirmation, the server runs `git worktree remove <path>` without `--force`. If Git refuses (for example because of submodules), the error is shown and nothing is forced.
+
+Release never deletes branches, base checkouts, `.ai-manager/`, findings, handoff, logs or SQLite history. Deleting task history is outside the MVP. See [git worktree](https://git-scm.com/docs/git-worktree).
+
+## Future hardening
+
+| Item | What it adds |
+|---|---|
+| Runs survive server restarts | Requires the api/runtime split (see [architecture](ARCHITECTURE.md#future-hardening)). |
+| `uncertain` run state | Used when the server cannot prove whether a process is still alive, with conflicting actions blocked until resolved. |
+| cgroup-verified interruption | Mark runs `interrupted` only after systemd confirms that all their processes ended. |
+| Configurable disposable-path allowlist | Per-repository list of ignored paths that may be deleted without review; unknown ignored paths block release. |
+| Submodule inspection and narrow force | Check submodule changes and commits; allow a single, confirmed `--force` only for clean, preserved submodules. |
+| Handoff argument privacy | Hide process arguments from other users with systemd `ProtectProc=invisible`. By default, any local user can read another process's arguments in `/proc`. |
+| Retention policy and gap reporting | Configurable output limits with an explicit notice when history was truncated. |

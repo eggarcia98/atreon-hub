@@ -1,34 +1,44 @@
 # MVP: manage native agent sessions from a Mac
 
-One operator can select registered repositories, create an isolated task, explicitly launch Claude Code, Codex, or OpenCode on Ubuntu, and return later to the task and its recorded state. The manager does not make AI decisions.
+One developer can clone repositories into a managed catalog, create a task with one Git worktree per selected repository, explicitly launch Claude Code, Codex or OpenCode on Ubuntu, close the Mac client, and return later to the same live terminal or the task's recorded state. The manager does not make AI decisions.
+
+## Priorities
+
+The MVP is delivered **functionality first**: a working UI ↔ server loop comes before security hardening. Two classes of protection are treated differently:
+
+- **Kept in the MVP — data-loss protection.** Never force-remove worktrees, never delete branches, never touch base checkouts implicitly, never let development touch production. These are cheap and their failures are irreversible.
+- **Deferred — adversarial hardening.** Protection against a malicious agent or another local user (agent sandboxing, process-split privilege boundaries, systemd hardening, per-client revocable tokens). Each design document lists these under **Future hardening**. They are planned, not dropped.
+
+## Trust model
+
+The MVP is a developer tool for one trusted operator. Agents run as the instance's service user and have the same filesystem and network access as that user, including the ability to reach the manager server and to modify any branch in a task's repositories. The native tools' own approval prompts are the control over agent actions. Repository content, terminal output and agent output are still untrusted data and are rendered safely.
 
 ## Product flow
 
-1. Register a repository in its primary checkout and select one or more repositories and explicit base refs for a task.
-2. Provision one real linked Git worktree per selected repository. Show the task as ready only after all worktrees and private directories are verified.
-3. Select an agent and supported launch scope. Show its effective working directory and whether native resume is available. Start only on explicit user action.
-4. Reopen the client and inspect status, attach to a live run, or explicitly request a supported native resume. If neither is available, start a fresh session with reviewed handoff context.
-5. Record and view private, task-local findings. Close the task without deleting its worktrees or history; release worktrees separately when safe.
-6. Reach an Ubuntu development service from the Mac using a loopback SSH forward, optionally over Tailscale. Closing a tunnel is not stopping a service or agent.
+1. Explicitly clone a repository into the managed catalog. Fetch only on operator request; never adopt external checkouts or pull automatically.
+2. Create a task: select one or more repositories and base refs. Provision one real linked Git worktree per repository. Show the task as ready only after all worktrees and the private directory are verified.
+3. Select an agent and scope. Show the anchor worktree (the launch directory) and whether native resume is available. Start only on explicit user action.
+4. Close the browser or desktop client at any time; the agent keeps running. Reopen it, see the same terminal screen and continue. If the server restarted, the run is shown as interrupted; explicitly resume the native session when supported, or start a fresh session with reviewed handoff text.
+5. Record task-local findings from the UI, or ask the agent to record one; the agent uses the `ai-manager finding add` command. Close the task without deleting anything; release its worktrees later as a separate, confirmed operation.
+6. Reach the manager and any Ubuntu development port from the Mac through a loopback SSH forward, optionally over Tailscale. Closing a tunnel does not stop a service or agent.
 
-The MVP also supports an installed production instance and a separate development instance using the same codebase, with mandatory isolation as defined in [installation and deployment](INSTALLATION_AND_DEPLOYMENT.md).
+The MVP supports a production instance and a separate development instance from the same codebase, as defined in [installation and deployment](INSTALLATION_AND_DEPLOYMENT.md).
 
 ## Acceptance criteria
 
 | ID | Observable outcome |
 |---|---|
-| MVP-01 | One-repo and N-repo tasks use the same layout; Git reports each workspace as linked to the correct primary repository; no manager-created symlinks or mirrored task directory. |
-| MVP-02 | Each named adapter launches a supported native tool using the documented scope rules; an unsupported scope/version is refused visibly before launch. |
-| MVP-03 | Disconnecting and reopening the client preserves a healthy runtime's execution and replays recorded output without starting another agent. |
-| MVP-04 | A runtime interruption leaves durable history and a truthful interrupted/uncertain status; no implicit rerun or claim of recovering process memory. |
-| MVP-05 | Findings have stable IDs, associated repositories, type, severity, and status; they remain visible after closing a task or safely releasing worktrees. |
-| MVP-06 | Dirty, locked, active, unverified, or unpreserved worktrees are not removed; partial provisioning or cleanup is recoverable without deleting the primary checkout. |
-| MVP-07 | A chosen development port is accessible on Mac loopback through SSH, including over Tailscale where configured, without making the service public. |
-| MVP-08 | Manager operations and recovery work without model calls; agent launch and provider-native resume require user authorization. |
-
-| MVP-09 | Concurrent development and production instances have independent identities, roots, databases, Git stores, native agent state, ports and sockets; overlapping roots and unauthorized access are refused. |
-| MVP-10 | Local installation and upgrades preserve instance data; development builds and tests never mutate production. |
+| MVP-01 | One-repo and N-repo tasks use the same layout; Git reports each worktree as linked to the correct base repository; no manager-created symlinks or mirrored task directory. |
+| MVP-02 | Each named adapter launches its native tool from the anchor worktree using the documented scope rules. A mode the adapter does not support (for example multi-repo or resume) is refused visibly before launch. The tool version is shown and recorded per run. |
+| MVP-03 | Closing and reopening the client while the server runs keeps the agent running, restores a correct terminal screen and attaches without starting another agent. Only one client controls input and terminal size at a time; others watch. |
+| MVP-04 | A server restart or crash leaves the run history on disk and marks unfinished runs `interrupted`; nothing is rerun automatically and no process memory is claimed to be recovered. |
+| MVP-05 | Findings have stable IDs, a task repository, origin, type, severity and status; they remain visible after closing or releasing the task. |
+| MVP-06 | Release never removes a worktree that has an active run, tracked changes, untracked files, an unfinished Git operation, a lock, or commits not reachable from a branch. Ignored files that will be deleted are listed before confirmation. No forced removal; branches and base checkouts are never deleted. A failed release leaves the task closed and can be retried. |
+| MVP-07 | A chosen development port is reachable on Mac loopback through SSH, including over Tailscale where configured, without binding any service publicly. |
+| MVP-08 | Manager operations and recovery make no model calls. Agent launch, native resume and handoff delivery require explicit user action. |
+| MVP-09 | Development and production instances run concurrently with separate Linux users, configs, roots, databases, Git clones, native agent state, ports and tokens. Overlapping roots are refused at startup. A token for one instance is rejected by the other. |
+| MVP-10 | Installing or upgrading preserves instance data; development builds and tests never modify production. |
 
 ## Out of scope
 
-Global repository findings, cross-task finding search, ticket creation/promotion/sync, AI coordination or summaries, provider replacement APIs, cloud/multi-user orchestration, automatic push/PR/merge, transparent portability of native sessions across users or hosts, and guaranteed survival of host reboot. A task is not a session, and a finding is not a ticket.
+Global repository findings, cross-task finding search, ticket creation/promotion/sync, AI coordination or summaries, provider replacement APIs, cloud/multi-user orchestration, automatic push/PR/merge, portability of native sessions across users or hosts, and survival of agent processes across a server restart or host reboot. A task is not a session, and a finding is not a ticket.

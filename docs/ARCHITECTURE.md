@@ -1,29 +1,44 @@
 # Ubuntu owns execution; the Mac can disconnect
 
-The backend is Rust with Axum for the API and Tokio for asynchronous I/O and supervision. The hybrid client is a Svelte 5 / Vite frontend in a Tauri 2 Mac shell. Keep the UI portable across the desktop shell and a browser served through a trusted loopback endpoint; desktop-only helpers are optional enhancements, not prerequisites for core workflows.
+The backend is Rust: Axum for HTTP/WebSocket and Tokio for asynchronous I/O and process supervision. The client is a Svelte 5 / Vite web UI. In the MVP it is first used in a normal browser on the Mac through an SSH tunnel; a Tauri 2 desktop shell wraps the same UI later in the MVP. Desktop-only helpers are optional and never required for core workflows.
 
-## Responsibilities
+## One server process per instance
 
-| Component | Owns | Does not own |
+The MVP ships one versioned binary, `ai-manager`, with these subcommands:
+
+- `serve`: the long-running server. It contains the HTTP API, the run supervisor, task and storage services, and the native adapters. It also serves the built web UI.
+- `finding add`: a short-lived command used by operators or agents to record a finding (see [storage design](STORAGE_DESIGN.md#task-local-findings)).
+- `instance init` / `instance check`: create and validate an instance configuration and managed root.
+
+The API and the supervisor are separate **modules** with a narrow internal interface, so they can later be split into separate processes without redesign. In the MVP they share one process: closing the client or the SSH tunnel never stops an agent, but restarting or crashing `serve` ends its agents, and their runs are marked `interrupted`. This is the same trade-off a desktop daemon makes and is acceptable for the first version.
+
+| Module | Owns | Does not own |
 |---|---|---|
-| Mac client | Task UI, output rendering, reconnect cursor, user intent, optional local tunnel controls | Ubuntu paths, agent credentials, authoritative lifecycle |
-| Axum API | Authentication, validation, queries, authorized mutations, replay/live stream | Terminal lifetime or provider decisions |
-| Durable Ubuntu runtime | Run ownership, terminal/streams, process-group control, durable output and exit evidence | Automatic model calls or policy bypasses |
-| Workspace and storage services | Git worktrees, SQLite, task-private files, operation reconciliation | Agent-authored state transitions |
-| Native adapters | Capability checks, validated launch context, native session identity when available | Task allocation, Git cleanup, product status |
+| Web client | Task UI, terminal rendering (xterm.js), user intent, connection profile and token | Ubuntu paths, agent credentials, authoritative state |
+| API | Token authentication, validation, queries, mutations, terminal WebSocket | Process lifetime, provider decisions |
+| Supervisor | Runs, PTYs, process groups, terminal emulator state, output logs, exit status | Model calls, approval decisions |
+| Workspace and storage | Git clones and worktrees, SQLite, task-private files, startup reconciliation | Agent-authored state transitions |
+| Native adapters | Launch argument vectors, anchor and extra directories, native session IDs, version reporting | Task allocation, Git cleanup |
 
-The API and runtime are logical boundaries. Run the supervisor as an Ubuntu service independent of the Mac, SSH tunnel, browser connections, and API request lifetime. If the API restarts while the supervisor survives, reconnect to the supervisor and reconcile durable state. If the supervisor disappears, recover only from verifiable live ownership or exit evidence. Do not treat a stored PID as proof; see [session design](SESSION_DESIGN.md).
+A **PTY** (pseudo-terminal) is the virtual terminal device that makes a program like Claude Code believe it runs in a real terminal window. The supervisor owns one PTY per run.
+
+### Child process lifetime
+
+Agents are started in their own process group. The supervisor sets `PR_SET_PDEATHSIG` on each direct child; this Linux setting asks the kernel to kill the child when its parent process dies. Closing the PTY also sends a hang-up signal to the agent. Together these make agents end when `serve` ends. Descendants that detach themselves can survive; this is a documented MVP limitation, removed by the cgroup-based hardening below.
 
 ## Connection and trust
 
-- Bind the manager API to Ubuntu loopback. Authenticate API calls and streams, including through tunnels. For browser access, enforce an explicit origin policy and protect state-changing requests from cross-site requests. Restrict the Tauri bridge to intended operations and trusted origins.
-- Run the manager and native tools without root, under a dedicated Ubuntu identity per instance. Keep provider credentials on Ubuntu, out of the API payloads, logs, and handoff. Never transmit Mac credentials to an agent.
-- Use fixed executable resolution, explicit argument vectors, a controlled environment, and validated working directories. Never interpolate task names, refs, paths, or prompts into shell commands. Use native tool approval controls; repository isolation through Git is **not** a security sandbox.
-- The first release assumes trusted repositories and one operator. Repository content, terminal escapes, and agent output are still untrusted inputs. Sanitize terminal rendering, restrict access to logs, and do not expose the managed root as a general file server.
+- Bind the server to Ubuntu loopback only (`127.0.0.1`). Reach it from the Mac through SSH local forwarding.
+- Every API request carries the instance's **bearer token**: a long random secret stored in the instance `config.toml`, sent in the `Authorization` header. Browsers cannot set headers on WebSocket connections, so the terminal WebSocket authenticates with the token in its first message and is closed if that message is missing or wrong. Static UI assets need no token.
+- The browser UI keeps the token in `localStorage`. Browser storage is separated by origin, and the origin includes the port, so the production (`127.0.0.1:17400`) and development (`127.0.0.1:17401`) profiles never see each other's token. No cookies are used. That removes the need for CSRF protection: CSRF is an attack in which another website open in the browser triggers requests that automatically carry the user's cookies.
+- Run the server and agents as the instance's non-root service user. Keep provider credentials on Ubuntu, out of API payloads, logs and handoff text. Never transmit Mac credentials to an agent.
+- Launch tools by absolute executable path with an explicit argument vector and a controlled environment. Never build shell command strings from task names, refs, paths or prompts.
+- Treat repository content, terminal escape sequences and agent output as untrusted data. Do not expose the managed root as a general file server.
+- See the [trust model](PROJECT_SPEC.md#trust-model): agents can reach the server and use the service user's files. This is accepted for the MVP.
 
 ## Port forwarding
 
-Use an SSH local forward from the Mac. For example, assuming the manager listens on Ubuntu loopback production port 7400 and a dev server on 3000:
+Use an SSH local forward from the Mac. For example, with the production manager on Ubuntu loopback port 7400 and a dev server on 3000:
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes \
@@ -31,10 +46,23 @@ ssh -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:13000:127.0.0.1:3000 user@ubuntu-host
 ```
 
-Open the manager on Mac loopback port 17400 and the dev service on 13000. On a tailnet, replace `ubuntu-host` with its Tailscale address or DNS name and use an authorized SSH connection. Tailscale is an alternative network path, not a reason to bind either service publicly. Verify the SSH host identity; do not bypass host-key checking. Detect local port conflicts and report tunnel failure; separately check the remote service, since a successful forward setup does not prove that the service is listening. Persist only forwarding definitions and task association; derive live availability rather than trusting old connection state. No automatic firewall changes or public sharing.
+Open the manager at `http://127.0.0.1:17400` and the dev service at `http://127.0.0.1:13000` on the Mac. On a tailnet, replace `ubuntu-host` with the Tailscale name or address. Tailscale is an alternative network path, not a reason to bind either service publicly. Keep SSH host-key checking enabled. A successful forward does not prove that the remote service is listening; the UI checks reachability separately. The manager stores forward definitions per task and shows the matching `ssh` command; it does not run tunnels or change firewalls in the MVP.
 
 See [OpenSSH local forwarding](https://man.openbsd.org/ssh#L) and [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh).
 
 ## Deployment boundary
 
-The source checkout is separate from both managed roots. Production and development use distinct Linux identities, configurations, ports, sockets, databases, Git stores and native agent state. See [installation and deployment](INSTALLATION_AND_DEPLOYMENT.md) for the mandatory isolation and installer contract.
+The source checkout is separate from both managed roots. Production and development use distinct Linux users, configurations, ports, databases, Git clones, tokens and native agent state. See [installation and deployment](INSTALLATION_AND_DEPLOYMENT.md).
+
+## Future hardening
+
+These items are planned after the first functional UI ↔ server version. They are not MVP requirements.
+
+| Item | What it adds |
+|---|---|
+| Split `serve` into `api` and `runtime` processes | Restarting or upgrading the API no longer interrupts agents. Requires a Unix socket between the two, peer-credential checks (`SO_PEERCRED`, a Linux socket option that reports which user is on the other end) and a protocol version check. |
+| systemd `KillMode=control-group` for the runtime | A *cgroup* is a kernel group that contains a process and all its descendants. systemd can then stop every agent process and confirm it, replacing the best-effort `PR_SET_PDEATHSIG` approach. |
+| Agent confinement with Landlock | Landlock is a Linux kernel feature that lets a process restrict, without root, which directories it and its children can access. Limit agents to the anchor, the selected worktrees and their native state, excluding `.ai-manager/`, other tasks and the database. |
+| Per-client revocable tokens, Mac Keychain storage | Revoke one device without rotating the instance token. |
+| Origin and `Host` header checks | Defense against DNS-rebinding style access from a browser. |
+| Hardened Git invocation by the manager | Run Git with hooks disabled and risky repository config overridden, so content written by an agent into `.git/` cannot run code through the manager. |

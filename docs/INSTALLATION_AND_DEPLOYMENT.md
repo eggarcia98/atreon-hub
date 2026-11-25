@@ -1,64 +1,98 @@
 # Installation, deployment and instance isolation
 
-The GitHub repository is the source and distribution project, not an instance. One codebase produces the Ubuntu server/runtime and Mac client. Development and production may run concurrently on the same Ubuntu host, but must never share mutable state.
+The GitHub repository is the source project, not an instance. One codebase produces the Ubuntu server and the client. Development and production may run concurrently on the same Ubuntu host but never share mutable state.
 
 ## Three execution contexts
 
-| Context | Identity (example) | Purpose |
+| Context | Linux user (example) | Purpose |
 |---|---|---|
-| Source development agent | Developer's normal Linux user | Edits the AI Session Manager source checkout and runs builds/tests |
-| Development instance and its agents | `ai-manager-dev` | Exercises the manager using disposable fixture repositories |
+| Source development agent | The developer's normal user | Edits this repository and runs builds and tests |
+| Development instance and its agents | `ai-manager-dev` | Exercises the manager with disposable fixture repositories |
 | Production instance and its agents | `ai-manager-prod` | Manages real projects and sessions |
 
-Use distinct non-root Linux accounts for the two installed services, with separate homes and restrictive permissions. The developer and development service must not have routine write or read access to production state, credentials or runtime sockets. Administrative installation and upgrades are explicit privileged operations, not agent capabilities. Do not grant unrestricted sudo or shared writable groups to agents. Directory separation alone is not a security boundary.
+Each instance runs under its own non-root Linux user with its own home directory (`0700`). That keeps native agent state (for example `~/.claude`), Git credentials and instance files apart. The service users are created once by the operator; creating users is a privileged, manual step and never an agent action. The developer's normal user is not given the production token.
 
 ## Canonical example
 
 ```text
-/home/developer/development/ai-session-manager/  # GitHub source checkout
+/home/<developer>/development/ai-session-manager/  # source checkout
 /home/ai-manager-prod/
   .local/bin/ai-manager                         # installed release
   .config/ai-manager/config.toml
   .local/share/ai-manager/                      # production managed root
-    repositories/                              # real primary checkouts
-    tasks/                                     # real task worktrees and private artifacts
+    repositories/
+    tasks/
     data/manager.db
-  .local/state/ai-manager/                      # instance-owned logs/state as needed
+  .local/state/ai-manager/                      # logs
 /home/ai-manager-dev/
+  .local/bin/ai-manager                         # development build
   .config/ai-manager/config.toml
   .local/share/ai-manager/                      # development managed root
-    repositories/test-frontend/                 # disposable primary checkout
-    repositories/test-backend/
-    tasks/task-101/test-frontend/               # real test worktree
-    tasks/task-101/test-backend/
-    tasks/task-101/.ai-manager/                  # test findings and session artifacts
+    repositories/frontend/                      # fixture repository
+    repositories/backend/                       # fixture repository
+    tasks/task-101/frontend/
+    tasks/task-101/backend/
+    tasks/task-101/.ai-manager/
     data/manager.db
   .local/state/ai-manager/
 ```
 
-Paths are examples based on distinct service homes and XDG defaults; resolve absolute paths from explicit configuration, not the caller's shell or an AI model. Runtime sockets and locks live in independent protected runtime directories (for example systemd RuntimeDirectory paths). Native agent stores are separate from manager-owned session artifacts and belong to the corresponding service identity. The source development agent has its own native state under the developer's identity.
+Paths are examples. The server resolves every absolute path from its explicit configuration, never from the caller's shell or a model.
 
-## Instance contract
+## Instance contract (MVP)
 
-- Require an explicit instance identity and configuration at startup. Example ports: production 7400, development 7401, both on Ubuntu loopback. Use distinct service names, sockets, locks, logs, database files, credentials and forwarding records. Mac connection profiles must visibly identify the target instance; authenticate and verify its identity before mutations.
-- Canonicalize and validate roots and existing ancestors before creating files. Reject equal or nested roots, aliases, symlink escapes, shared database files, shared Git common directories, and paths overlapping the source checkout or another instance. Verify ownership and restrictive permissions; fail closed if isolation cannot be established. Check again before destructive operations. Use an exclusive instance lock; never infer production from a missing development config.
-- Task IDs are local to an instance. All API, runtime, and client references must carry instance identity or be bound to a verified instance connection. Never resolve a task by ID across instances.
-- Use independent Git clones or deterministically initialized fixture repos for development. Never create test worktrees from a production checkout, use shared Git object stores/alternates, or import production credentials or private findings. Fixture creation and cleanup must be deterministic and confined to development. Routine CI uses temporary roots and fake agents; live provider tests are opt-in with separately authorized test credentials.
-- Native adapter preflight must validate the effective user, home/config/state paths and supported isolation behavior. Do not share provider-native history, resume IDs, or credentials between contexts. If isolation cannot be verified, disable that adapter in the affected instance; never silently use a global production store. Provider account-level behavior is not guaranteed isolated merely by local files.
-- Source development agents work in the source checkout; test execution uses explicit development configuration and a controlled service invocation. Never give a coding agent production paths, secrets or access as a convenience. Production updates require explicit operator approval.
+- `serve` requires `--config <path>`. The config names the instance (`prod` or `dev`), a random instance ID, the managed root, the loopback port (examples: production 7400, development 7401) and the API token. A missing or invalid config stops startup; there is no default instance.
+- On startup, canonicalize the managed root and refuse to start if it is not owned by the current user, contains a symlink component, overlaps the source checkout, or overlaps the other instance's known root. Take an exclusive lock file in the managed root so two servers cannot use the same instance.
+- The instance ID is stored in `config.toml` and in SQLite on first start; a mismatch stops startup. This prevents pointing a config at the wrong database.
+- The API reports the instance name and ID. The client shows it prominently and refuses to continue if it differs from the connection profile.
+- Development uses fixture repositories created by a deterministic script, or its own independent clones. Never create development worktrees from a production checkout and never use Git alternates (a Git feature that lets one repository borrow objects from another's directory).
+- Routine CI runs as one unprivileged user with temporary roots and a fake agent process. Live provider tests are opt-in and use the development instance only.
+- Source development agents work only in the source checkout and never receive production paths, tokens or credentials.
 
-## Installation and release workflow
+## Running the instances
 
-MVP: document and implement a local installer after approval, with explicit instance selection, prerequisite checks, a versioned compiled binary, restrictive directory initialization, configuration, and separate systemd API/runtime services as appropriate. Build development from source and deploy only to the development identity; do not replace the installed production binary during a development build. The installer must be idempotent and must not overwrite existing configuration or data silently. The source repository contains code, migrations, packaging, scripts, fixtures and documentation, not instance data. Exclude generated state, secrets and build outputs from Git.
+**Development (MVP milestone 1).** Build from source as the developer, copy the binary into `/home/ai-manager-dev/.local/bin/`, and start it explicitly:
 
-Later: publish versioned, architecture-specific artifacts via GitHub Releases and CI, with verified checksums and trusted release provenance. No public installer URL or release infrastructure is assumed to exist yet.
+```sh
+sudo -u ai-manager-dev /home/ai-manager-dev/.local/bin/ai-manager serve \
+  --config /home/ai-manager-dev/.config/ai-manager/config.toml
+```
 
-Upgrade production explicitly from a tested release. Verify compatibility, take a consistent SQLite backup and coordinated task/Git/config backup, and apply versioned migrations. Drain or preserve verified live runs according to runtime compatibility; refuse incompatible upgrades while runs are active or uncertain. Rollback requires compatible binaries and schema or a coordinated restore, not blindly replacing a migrated database. Uninstall removes services and binaries by default, not repositories, tasks, findings, provider history or databases. Data deletion is a separate confirmed operation.
+A development build never replaces the production binary.
+
+**Production (end of MVP).** A local installer (`ai-manager install --instance prod`):
+
+- checks prerequisites (`git` ≥ 2.36 and the native tools);
+- creates the directories with owner-only permissions;
+- writes `config.toml` with a fresh instance ID and token, and never overwrites existing config or data;
+- installs one systemd unit per instance (`ai-manager@prod.service`) running `serve` as the service user.
+
+The installer is idempotent: running it again changes nothing that already exists.
+
+**Upgrade.** Stop production only when no run is active (the server refuses otherwise), take an SQLite online backup plus a copy of `config.toml`, replace the binary, and apply versioned migrations on start. Rollback means restoring the backup together with the previous binary. Uninstall removes the unit and binary only, never repositories, tasks, findings, provider history or databases.
+
+GitHub release artifacts are deferred.
 
 ## Mac access
 
-Use separate authenticated connection profiles and distinct Mac loopback ports, for example 17400 and 17401. Forward them over authorized SSH/Tailscale to Ubuntu loopback ports 7400 and 7401. Verify host identity and API instance identity. Keep development UI builds separate from the installed Mac client when testing UI changes. No public binding is required.
+Use one connection profile per instance, with distinct Mac loopback ports (for example 17400 → 7400 for production and 17401 → 7401 for development), each with its own token. Forward them over SSH, optionally through Tailscale, with host-key checking enabled. The UI clearly shows which instance it is connected to. No public binding is required.
 
-## Acceptance evidence
+## MVP acceptance evidence
 
-Run both instances concurrently using fixtures and separate service identities. Prove that creating identical task IDs does not share paths, database rows, native session references, sockets or Git common directories. Verify development cannot read/write production state, that overlapping/aliased roots are rejected, and that a development restart, migration, cleanup or uninstall leaves production untouched. Verify native state separation for each supported adapter or explicit unavailability. Test installer reruns, backup/restore and non-destructive upgrades with fixtures before production use.
+On the Ubuntu host with both service users:
+
+- Run both instances at once and create a task with the same ID (for example `task-101`) in each. Show separate paths, databases, Git clones and native session files.
+- Show that each instance rejects the other's token.
+- Show that overlapping roots and a mismatched instance ID stop startup.
+- Show that a development rebuild, restart or migration leaves production files unchanged (compare checksums or timestamps).
+- Show that installer reruns and an upgrade with backup preserve data.
+
+## Future hardening
+
+| Item | What it adds |
+|---|---|
+| systemd sandboxing options | `NoNewPrivileges=yes` (agents cannot gain privileges, for example through `sudo`), `PrivateTmp=yes` (a private `/tmp` per instance), `ProtectProc=invisible` (other users' processes are hidden), `ProtectSystem=strict` with explicit writable paths, `UMask=0077`. |
+| Separate api/runtime units | Upgrade the API without interrupting agents. |
+| Privileged integration VM | Automated proof of identity separation, confinement and cgroup termination in CI. |
+| Operator/developer separation | Require a sudo password, or use a separate operator account so the developer's daily user has no path to production. |
+| Signed release artifacts | GitHub Releases with checksums and provenance. |
