@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/aim-api",
     "crates/aim-core",
     "crates/aim-instance",
     "crates/aim-runtime",
@@ -16,6 +17,7 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+aim-api = { path = "crates/aim-api" }
 aim-core = { path = "crates/aim-core" }
 aim-instance = { path = "crates/aim-instance" }
 aim-runtime = { path = "crates/aim-runtime" }
@@ -23,8 +25,12 @@ aim-store = { path = "crates/aim-store" }
 aim-workspace = { path = "crates/aim-workspace" }
 
 anyhow = "1.0.105"
+axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
+futures-util = "0.3.34"
 getrandom = "0.4.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustix = { version = "1.1.6", features = ["fs", "process", "pty", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -33,7 +39,9 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
 tokio = { version = "1.54.1", features = ["sync"] }
+tokio-tungstenite = "0.30.0"
 toml = "1.2.3"
+tower-http = { version = "0.7.1", features = ["fs"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 vt100 = "0.18.1"
 

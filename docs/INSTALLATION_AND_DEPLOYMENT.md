@@ -56,10 +56,13 @@ Paths are examples. The server resolves every absolute path from its explicit co
 
 ```sh
 sudo -u ai-manager-dev /home/ai-manager-dev/.local/bin/ai-manager serve \
-  --config /home/ai-manager-dev/.config/ai-manager/config.toml
+  --config /home/ai-manager-dev/.config/ai-manager/config.toml \
+  --web-dir /home/ai-manager-dev/.local/share/ai-manager-web
 ```
 
-A development build never replaces the production binary.
+`--web-dir` points to a copy of the built UI (`pnpm web:build` produces `apps/web/dist`). Print the token to paste into the UI with `ai-manager instance token`; only the service user can read it. A development build never replaces the production binary.
+
+For UI development, `pnpm web:dev` serves the UI on `127.0.0.1:5173` and proxies `/api` (including the terminal WebSocket) to the development instance; set `AIM_API` to use another address.
 
 **Production (end of MVP).** A local installer (`ai-manager install --instance prod`):
 
@@ -73,6 +76,27 @@ The installer is idempotent: running it again changes nothing that already exist
 **Upgrade.** Stop production only when no run is active (the server refuses otherwise), take an SQLite online backup plus a copy of `config.toml`, replace the binary, and apply versioned migrations on start. Rollback means restoring the backup together with the previous binary. Uninstall removes the unit and binary only, never repositories, tasks, findings, provider history or databases.
 
 GitHub release artifacts are deferred.
+
+## JavaScript toolchain
+
+pnpm is the only JavaScript package manager in this repository; npm, npx, nvm and corepack are not used. pnpm 12 is a native executable that does not need Node.js to run. Install it once per developer account with its standalone installer, pinned to the version in the root `package.json` (`packageManager`):
+
+```sh
+curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=12.21.0 sh -
+```
+
+The root `package.json` pins Node.js through `devEngines.runtime`; `pnpm install` downloads that exact version and records its checksum in `pnpm-lock.yaml`. Packages are stored once in pnpm's content-addressable store and hard-linked into each project, so repeated installs do not duplicate files.
+
+Supply-chain rules live in `pnpm-workspace.yaml` and apply to every install:
+
+| Setting | Effect |
+|---|---|
+| `minimumReleaseAge: 10080` | Never install a version published less than 7 days ago. |
+| `trustPolicy: no-downgrade` | Fail when a package's publishing trust level drops between versions. |
+| `blockExoticSubdeps: true` | Only direct dependencies may come from git URLs or tarballs. |
+| `strictDepBuilds: true`, `allowBuilds: {}` | Dependency install scripts never run unless reviewed and listed; unreviewed ones fail the install. |
+
+Commit `pnpm-lock.yaml` and install with `pnpm install --frozen-lockfile` in CI. Common commands from the repository root: `pnpm install`, `pnpm web:build`, `pnpm web:check`, `pnpm web:dev`.
 
 ## Mac access
 

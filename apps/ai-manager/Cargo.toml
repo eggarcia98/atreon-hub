@@ -11,12 +11,15 @@ name = "ai-manager"
 path = "src/main.rs"
 
 [dependencies]
+aim-api.workspace = true
 aim-core.workspace = true
 aim-instance.workspace = true
+aim-runtime.workspace = true
 aim-store.workspace = true
 aim-workspace.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 
 [dev-dependencies]
 tempfile.workspace = true

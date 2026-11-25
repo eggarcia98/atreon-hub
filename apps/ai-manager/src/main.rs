@@ -2,6 +2,7 @@
 
 mod instance;
 mod repo;
+mod serve;
 mod task;
 
 use std::path::PathBuf;
@@ -36,6 +37,12 @@ enum Command {
     /// Create and manage tasks.
     #[command(subcommand)]
     Task(TaskCommand),
+    /// Run the server: HTTP API, terminal WebSocket and web UI on loopback.
+    Serve {
+        /// Directory with the built web UI (apps/web/dist).
+        #[arg(long)]
+        web_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -44,6 +51,8 @@ enum InstanceCommand {
     Init(InitArgs),
     /// Validate an existing instance without changing it.
     Check,
+    /// Print the API token, to paste into a client connection profile.
+    Token,
 }
 
 #[derive(Debug, Args)]
@@ -67,9 +76,11 @@ struct InitArgs {
 enum RepoCommand {
     /// Clone a remote into the catalog as repositories/<id>.
     Clone {
-        /// Repository ID: lowercase letters, digits and hyphens.
+        /// Repository ID: lowercase letters, digits and hyphens. Defaults to
+        /// the repository name in the URL (for example `frontend` for
+        /// `git@github.com:acme/frontend.git`).
         #[arg(long)]
-        id: RepoId,
+        id: Option<RepoId>,
         /// Remote URL (or a local path for fixtures).
         #[arg(long)]
         url: String,
@@ -150,6 +161,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Instance(InstanceCommand::Init(args)) => instance::init(&config, args),
         Command::Instance(InstanceCommand::Check) => instance::check(&config),
+        Command::Instance(InstanceCommand::Token) => instance::token(&config),
+        Command::Serve { web_dir } => serve::run(&config, web_dir),
         Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
         Command::Task(cmd) => task::run(&mut open_workspace(&config)?, cmd),
     }
@@ -158,7 +171,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
 /// Opens an instance for changes: validates config and root, takes the
 /// instance lock, verifies the database identity, then reconciles any
 /// operation an earlier process left unfinished.
-fn open_workspace(config_path: &std::path::Path) -> Result<Workspace> {
+pub(crate) fn open_workspace(config_path: &std::path::Path) -> Result<Workspace> {
     let config = Config::load(config_path).context("could not load config")?;
     let root = ManagedRoot::open(&config).context("managed root failed validation")?;
     let lock = InstanceLock::acquire(&root)?;

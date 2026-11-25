@@ -1,0 +1,24 @@
+# pnpm workspace for the JavaScript parts of the monorepo (the web UI now,
+# the Tauri desktop shell later). pnpm is the only JavaScript package
+# manager used in this repository; npm and npx are not used.
+packages:
+  - apps/web
+
+# ----- Supply-chain protection (see docs/INSTALLATION_AND_DEPLOYMENT.md) -----
+
+# Do not install any version published less than 7 days ago (in minutes).
+# Most malicious releases are detected and removed within days.
+minimumReleaseAge: 10080
+
+# Fail if a package's publishing trust level drops between versions, for
+# example a package that used provenance-verified publishing suddenly
+# publishing without it (a common sign of a hijacked account).
+trustPolicy: no-downgrade
+
+# Only direct dependencies may come from git URLs or tarballs.
+blockExoticSubdeps: true
+
+# Dependency install scripts never run unless listed here as reviewed.
+# Unreviewed build scripts make the install fail.
+strictDepBuilds: true
+allowBuilds: {}

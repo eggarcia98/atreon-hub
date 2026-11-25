@@ -2,14 +2,21 @@
 
 use std::process::ExitCode;
 
+use aim_core::RepoId;
 use aim_workspace::Workspace;
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::RepoCommand;
 
 pub fn run(ws: &mut Workspace, cmd: RepoCommand) -> Result<ExitCode> {
     match cmd {
         RepoCommand::Clone { id, url, frontend } => {
+            let id = match id {
+                Some(id) => id,
+                None => RepoId::from_remote_url(&url).with_context(|| {
+                    format!("could not derive a repository ID from {url:?}; pass --id")
+                })?,
+            };
             let rec = ws.clone_repository(id, &url, frontend)?;
             println!(
                 "Cloned {} into {}",

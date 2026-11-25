@@ -1,0 +1,17 @@
+{
+  "name": "ai-session-manager",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.13.1",
+      "onFail": "download"
+    }
+  },
+  "scripts": {
+    "web:dev": "pnpm --filter aim-web dev",
+    "web:build": "pnpm --filter aim-web build",
+    "web:check": "pnpm --filter aim-web check"
+  }
+}

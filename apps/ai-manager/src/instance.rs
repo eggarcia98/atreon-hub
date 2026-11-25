@@ -78,3 +78,9 @@ pub fn check(config_path: &Path) -> Result<ExitCode> {
     }
     Ok(ExitCode::SUCCESS)
 }
+
+pub fn token(config_path: &Path) -> Result<ExitCode> {
+    let config = Config::load(config_path).context("could not load config")?;
+    println!("{}", config.auth.token.expose());
+    Ok(ExitCode::SUCCESS)
+}

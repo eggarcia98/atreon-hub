@@ -178,6 +178,42 @@ impl fmt::Display for TaskId {
     }
 }
 
+impl RepoId {
+    /// Derives a repository ID from a remote URL or path: the last path
+    /// segment without `.git`, lowercased, with every run of other
+    /// characters replaced by one hyphen. For example
+    /// `git@github.com:acme/My_App.git` becomes `my-app`. Deterministic;
+    /// fails if nothing usable remains.
+    pub fn from_remote_url(url: &str) -> Result<Self, IdError> {
+        let without_query = url.trim().split(['?', '#']).next().unwrap_or("");
+        let trimmed = without_query.trim_end_matches(['/', '\\']);
+        // In `scheme://host/path`, the host alone is not a repository name.
+        if let Some((_, rest)) = trimmed.split_once("://")
+            && !rest.contains('/')
+        {
+            return Err(IdError::Empty {
+                kind: "repository ID",
+            });
+        }
+        let last = trimmed.rsplit(['/', ':', '\\']).next().unwrap_or("");
+        let name = match last.len().checked_sub(4) {
+            Some(cut) if last[cut..].eq_ignore_ascii_case(".git") => &last[..cut],
+            _ => last,
+        };
+        let mut id = String::with_capacity(name.len());
+        for c in name.chars() {
+            let c = c.to_ascii_lowercase();
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                id.push(c);
+            } else if !id.is_empty() && !id.ends_with('-') {
+                id.push('-');
+            }
+        }
+        id.truncate(Self::MAX_LEN);
+        Self::new(id.trim_end_matches('-'))
+    }
+}
+
 macro_rules! uuid_id {
     ($(#[$meta:meta])* $name:ident, $kind:literal) => {
         $(#[$meta])*
@@ -230,6 +266,39 @@ mod tests {
         for ok in ["frontend", "backend-api", "a", "repo2", "x-1-y"] {
             assert!(RepoId::new(ok).is_ok(), "{ok} should be valid");
         }
+    }
+
+    #[test]
+    fn repo_id_derives_from_remote_urls() {
+        let cases = [
+            ("https://github.com/acme/frontend.git", "frontend"),
+            ("https://github.com/acme/frontend", "frontend"),
+            ("https://github.com/acme/frontend/", "frontend"),
+            ("git@github.com:acme/My_App.git", "my-app"),
+            ("git@host:backend.GIT", "backend"),
+            ("ssh://git@host:2222/team/api-server.git", "api-server"),
+            ("/srv/fixtures/test-frontend", "test-frontend"),
+            ("https://host/org/repo.git?ref=main#readme", "repo"),
+            ("https://host/org/Web.App--v2.git", "web-app-v2"),
+            ("  https://host/x/__lib__.git  ", "lib"),
+        ];
+        for (url, expected) in cases {
+            assert_eq!(
+                RepoId::from_remote_url(url).unwrap().as_str(),
+                expected,
+                "{url}"
+            );
+        }
+        for bad in [
+            "",
+            "https://host/",
+            "https://host/org/.git",
+            "https://host/org/___",
+        ] {
+            assert!(RepoId::from_remote_url(bad).is_err(), "{bad:?}");
+        }
+        let long = format!("https://host/{}.git", "a".repeat(100));
+        assert_eq!(RepoId::from_remote_url(&long).unwrap().as_str().len(), 64);
     }
 
     #[test]

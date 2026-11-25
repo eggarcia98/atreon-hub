@@ -22,7 +22,9 @@ tasks/task-102/
 
 ## Adapters
 
-Delivery order: Claude Code first (milestone 1 of the [implementation plan](IMPLEMENTATION_PLAN.md)), then Codex, then OpenCode.
+Delivery order: Claude Code first, then Codex, then OpenCode.
+
+Before native adapters exist, the server offers one built-in tool, `shell`: an interactive login shell (`/bin/bash -l`, or `/bin/sh`) started in the anchor worktree with the server's `HOME`, `USER`, `LOGNAME`, `PATH` and `LANG`. It follows the same launch rules (anchor only, ready task, one active run) and is useful for manual work in a worktree and for end-to-end testing.
 
 | Adapter | Single worktree | Multi-repo | Native resume | Initial prompt |
 |---|---|---|---|---|

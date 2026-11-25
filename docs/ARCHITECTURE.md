@@ -40,6 +40,23 @@ The pre-exec step that makes the PTY the controlling terminal requires `unsafe` 
 - Treat repository content, terminal escape sequences and agent output as untrusted data. Do not expose the managed root as a general file server.
 - See the [trust model](PROJECT_SPEC.md#trust-model): agents can reach the server and use the service user's files. This is accepted for the MVP.
 
+## HTTP API
+
+All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"error": {"code": "...", "message": "..."}}` with codes such as `unauthorized`, `not_found`, `invalid_input`, `conflict`, `release_blocked` and `git_error`.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /instance` | Instance name, ID and version; the client shows it and confirms the profile |
+| `GET, POST /repositories`, `POST /repositories/{id}/fetch` | Catalog: list, clone, explicit fetch |
+| `GET, POST /tasks`, `GET /tasks/{id}` | List, create (provision) and inspect tasks |
+| `POST /tasks/{id}/close`, `/reopen`, `/retry` | Lifecycle transitions |
+| `GET /tasks/{id}/release-plan`, `POST /tasks/{id}/release` | Release checks (read-only), then removal |
+| `GET, POST /tasks/{id}/runs` | List runs; launch with an idempotency key |
+| `GET /runs/{id}`, `POST /runs/{id}/stop` | Inspect and stop a run |
+| `GET /runs/{id}/terminal` | Terminal WebSocket (protocol documented in `crates/aim-api/src/terminal.rs`) |
+
+Blocking work (Git, SQLite, process control) runs on a blocking thread pool, never on the async request threads. Workspace operations are serialized by one lock per server.
+
 ## Port forwarding
 
 Use an SSH local forward from the Mac. For example, with the production manager on Ubuntu loopback port 7400 and a dev server on 3000:

@@ -80,6 +80,12 @@ fn clone_create_close_release_flow() {
         ],
     ));
     assert!(ok(run(&config, &["repo", "list"])).contains("frontend [frontend]  ready"));
+    // Without --id, the ID is the repository name from the URL.
+    let out = ok(run(
+        &config,
+        &["repo", "clone", "--url", origin.to_str().unwrap()],
+    ));
+    assert!(out.starts_with("Cloned origin-frontend "), "{out}");
 
     let out = ok(run(
         &config,
