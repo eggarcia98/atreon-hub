@@ -59,10 +59,12 @@ For each run, the supervisor feeds all output into an in-memory **terminal emula
 | `provisioning` | A step fails, or startup reconciliation cannot confirm completion | `provision_failed` |
 | `provision_failed` | Retry; only missing worktrees are created | `provisioning` |
 | `ready` | Close; no active run | `closed` |
-| `closed` | Reopen | `ready` |
+| `closed` | Reopen; every worktree is still present (none removed by a partial release) | `ready` |
 | `closed` or `provision_failed` | Release; every remaining worktree passes the checks below and is removed | `released` |
 | `closed` or `provision_failed` | Release fails or is blocked | unchanged; the UI shows the reason |
 | `released` | Any reopen, retry or launch | refused; create a new task |
+
+A retry never adopts a task directory that lacks `.ai-manager/`, because that proves the manager did not create it. A worktree found registered on the task branch after an interruption is recorded as created rather than created again.
 
 Close stops new launches and keeps everything. Release is a separate, confirmed operation on the whole task. If a release stops partway, the task stays in its previous state; already-removed worktrees are recorded, and the next release attempt continues with the remaining ones only.
 

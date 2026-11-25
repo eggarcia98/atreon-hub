@@ -14,6 +14,7 @@ path = "src/main.rs"
 aim-core.workspace = true
 aim-instance.workspace = true
 aim-store.workspace = true
+aim-workspace.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 

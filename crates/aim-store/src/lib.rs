@@ -8,12 +8,21 @@ use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use aim_core::{InstanceId, InstanceName};
+use aim_core::{InstanceId, InstanceName, TaskId, TransitionError};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+
+mod catalog;
+
+pub use catalog::{
+    MemberRecord, NewMember, OperationId, OperationRecord, RepositoryRecord, TaskRecord,
+};
 
 /// Ordered schema migrations. Never edit or reorder an applied entry; append
 /// a new file instead.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_instance.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_instance.sql"),
+    include_str!("../migrations/0002_catalog_tasks.sql"),
+];
 
 /// Errors raised by the store.
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +54,16 @@ pub enum StoreError {
     },
     #[error("database has no instance identity; it was not initialized by `instance init`")]
     Unbound,
+    #[error("repository {0} already exists in the catalog")]
+    RepositoryExists(String),
+    #[error("task {0} does not exist")]
+    TaskNotFound(TaskId),
+    #[error("task {0} was changed concurrently; retry the operation")]
+    ConcurrentChange(TaskId),
+    #[error(transparent)]
+    Transition(#[from] TransitionError),
+    #[error("database contains an invalid record: {0}")]
+    InvalidRecord(String),
 }
 
 /// Result of binding the database to an instance.

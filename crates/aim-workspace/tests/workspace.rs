@@ -1,0 +1,632 @@
+//! Phase P2 acceptance tests: catalog, provisioning, close/reopen, release
+//! and reconciliation, using real Git repositories in temporary directories.
+
+mod common;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use aim_core::{RepoState, TaskId, TaskState, WorktreeState};
+use aim_store::StoreError;
+use aim_workspace::{Blocker, WorkspaceError};
+use common::{Fixture, git, git_ok, member, repo};
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// Asserts no symlink exists anywhere under `dir` (except inside `.git`
+/// directories, which the manager does not create).
+fn assert_no_symlinks(dir: &Path) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let ty = entry.file_type().unwrap();
+        assert!(
+            !ty.is_symlink(),
+            "unexpected symlink {}",
+            entry.path().display()
+        );
+        if ty.is_dir() && entry.file_name() != ".git" {
+            assert_no_symlinks(&entry.path());
+        }
+    }
+}
+
+// ----- catalog ---------------------------------------------------------------
+
+#[test]
+fn clone_creates_verified_repository() {
+    let mut f = Fixture::new();
+    let id = f.add_repo("frontend");
+    let rec = f.ws().store().repository(&id).unwrap().unwrap();
+    assert_eq!(rec.state, RepoState::Ready);
+    let base = f.base_path("frontend");
+    assert!(base.join(".git").is_dir());
+    assert!(!base.join(".git/objects/info/alternates").exists());
+    assert_eq!(git(&base, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    assert!(f.ws().store().running_operations().unwrap().is_empty());
+}
+
+#[test]
+fn clone_rejects_duplicates_and_records_failures() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let origin = f.origin("again");
+    let err = f
+        .ws()
+        .clone_repository(repo("frontend"), origin.to_str().unwrap(), false)
+        .unwrap_err();
+    assert!(
+        matches!(err, WorkspaceError::Store(StoreError::RepositoryExists(_))),
+        "{err}"
+    );
+
+    let missing = f.tmp.path().join("does-not-exist");
+    let err = f
+        .ws()
+        .clone_repository(repo("broken"), missing.to_str().unwrap(), false)
+        .unwrap_err();
+    assert!(matches!(err, WorkspaceError::Git(_)), "{err}");
+    let rec = f.ws().store().repository(&repo("broken")).unwrap().unwrap();
+    assert_eq!(rec.state, RepoState::CloneFailed);
+    assert!(rec.last_error.is_some());
+
+    let err = f
+        .ws()
+        .clone_repository(repo("dash"), "--upload-pack=evil", false)
+        .unwrap_err();
+    assert!(matches!(err, WorkspaceError::InvalidInput(_)), "{err}");
+}
+
+#[test]
+fn fetch_updates_remote_refs_without_touching_base_checkout() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let origin = f.tmp.path().join("origins/frontend");
+    fs::write(origin.join("new.txt"), "new").unwrap();
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "-q", "-m", "second"]);
+    let base = f.base_path("frontend");
+    let head_before = git(&base, &["rev-parse", "HEAD"]);
+
+    f.ws().fetch_repository(&repo("frontend")).unwrap();
+    assert_eq!(git(&base, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        git(&base, &["rev-parse", "origin/main"]),
+        git(&origin, &["rev-parse", "HEAD"])
+    );
+    assert!(!base.join("new.txt").exists());
+}
+
+// ----- provisioning ------------------------------------------------------------
+
+#[test]
+fn single_repo_task_layout() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let task = f
+        .ws()
+        .create_task("Fix login", &[member("frontend", "origin/main")])
+        .unwrap();
+    assert_eq!(task.state, TaskState::Ready);
+    assert_eq!(task.members[0].branch, "ai/task-1");
+    assert_eq!(task.members[0].state, WorktreeState::Created);
+
+    let wt = f.wt(task.id, "frontend");
+    let base = f.base_path("frontend");
+    // Git reports the worktree as linked to the right base repository.
+    let list = git(&base, &["worktree", "list", "--porcelain"]);
+    assert!(
+        list.contains(&format!("worktree {}", wt.display())),
+        "{list}"
+    );
+    assert!(list.contains("branch refs/heads/ai/task-1"), "{list}");
+    assert!(wt.join(".git").is_file(), ".git must be a pointer file");
+    assert_eq!(
+        git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "ai/task-1"
+    );
+
+    let task_dir = f.ws().task_dir(task.id);
+    let private = task_dir.join(".ai-manager");
+    assert_eq!(mode(&task_dir), 0o700);
+    assert_eq!(mode(&private), 0o700);
+    assert!(private.join("findings").is_dir());
+    assert!(private.join("sessions").is_dir());
+    let handoff = private.join("handoff.json");
+    assert_eq!(mode(&handoff), 0o600);
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&handoff).unwrap()).unwrap();
+    assert_eq!(json["version"], 1);
+    assert_eq!(json["task_id"], 1);
+    assert_eq!(json["repositories"], serde_json::json!(["frontend"]));
+
+    assert!(
+        !git_ok(&task_dir, &["rev-parse", "--show-toplevel"]) || {
+            // The task root must not itself be a repository.
+            git(&task_dir, &["rev-parse", "--show-toplevel"]) != task_dir.display().to_string()
+        }
+    );
+    assert!(!f.tmp.path().join("root/data/tasks").exists());
+    assert_no_symlinks(&task_dir);
+}
+
+#[test]
+fn multi_repo_task_uses_same_layout() {
+    let mut f = Fixture::new();
+    for name in ["frontend", "backend", "shared"] {
+        f.add_repo(name);
+    }
+    let task = f
+        .ws()
+        .create_task(
+            "Cross-repo change",
+            &[
+                member("frontend", "origin/main"),
+                member("backend", "main"),
+                member("shared", "origin/main"),
+            ],
+        )
+        .unwrap();
+    assert_eq!(task.state, TaskState::Ready);
+    for name in ["frontend", "backend", "shared"] {
+        let wt = f.wt(task.id, name);
+        let base = f.base_path(name);
+        assert_eq!(
+            git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "ai/task-1"
+        );
+        let common = git(
+            &wt,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        );
+        assert_eq!(Path::new(&common), base.join(".git"), "{name}");
+    }
+    let task_dir = f.ws().task_dir(task.id);
+    assert_no_symlinks(&task_dir);
+}
+
+#[test]
+fn task_creation_validates_before_writing() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let cases = [
+        f.ws()
+            .create_task("t", &[member("frontend", "no-such-ref")]),
+        f.ws().create_task("t", &[member("missing", "main")]),
+        f.ws().create_task("t", &[]),
+        f.ws().create_task("   ", &[member("frontend", "main")]),
+        f.ws().create_task(
+            "t",
+            &[member("frontend", "main"), member("frontend", "main")],
+        ),
+        f.ws().create_task("t", &[member("frontend", "--all")]),
+    ];
+    for result in cases {
+        assert!(result.is_err());
+    }
+    assert!(
+        f.ws().tasks().unwrap().is_empty(),
+        "no task may be recorded"
+    );
+    assert!(
+        fs::read_dir(f.tmp.path().join("root/tasks"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
+fn failure_on_second_of_three_repos_is_recoverable() {
+    let mut f = Fixture::new();
+    for name in ["alpha", "bravo", "charlie"] {
+        f.add_repo(name);
+    }
+    // Inject a failure: the task branch already exists in "bravo".
+    let bravo = f.base_path("bravo");
+    git(&bravo, &["branch", "ai/task-1"]);
+    let bravo_head = git(&bravo, &["rev-parse", "HEAD"]);
+
+    let err = f
+        .ws()
+        .create_task(
+            "Three repos",
+            &[
+                member("alpha", "main"),
+                member("bravo", "main"),
+                member("charlie", "main"),
+            ],
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, WorkspaceError::ProvisionFailed { .. }),
+        "{err}"
+    );
+    assert!(err.to_string().contains("will not be reused"), "{err}");
+
+    let id = TaskId::new(1).unwrap();
+    let task = f.ws().task(id).unwrap();
+    assert_eq!(task.state, TaskState::ProvisionFailed);
+    let states: Vec<_> = task.members.iter().map(|m| m.state).collect();
+    assert_eq!(
+        states,
+        [
+            WorktreeState::Created,
+            WorktreeState::Pending,
+            WorktreeState::Pending
+        ]
+    );
+    // The base checkout of the failed repo is untouched.
+    assert_eq!(git(&bravo, &["rev-parse", "HEAD"]), bravo_head);
+    assert_eq!(git(&bravo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    assert_eq!(git(&bravo, &["status", "--porcelain"]), "");
+    assert!(f.ws().store().running_operations().unwrap().is_empty());
+
+    // Retry without fixing: still refused, nothing forced.
+    assert!(f.ws().retry_provision(id).is_err());
+    // The operator resolves the collision, then retries.
+    git(&bravo, &["branch", "-D", "ai/task-1"]);
+    let task = f.ws().retry_provision(id).unwrap();
+    assert_eq!(task.state, TaskState::Ready);
+    assert!(
+        task.members
+            .iter()
+            .all(|m| m.state == WorktreeState::Created)
+    );
+}
+
+#[test]
+fn unexpected_task_directory_is_not_adopted() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let stray = f.tmp.path().join("root/tasks/task-1");
+    fs::create_dir(&stray).unwrap();
+    fs::write(stray.join("keep.txt"), "operator data").unwrap();
+
+    let err = f
+        .ws()
+        .create_task("t", &[member("frontend", "main")])
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("unexpected existing path"),
+        "{err}"
+    );
+    let id = TaskId::new(1).unwrap();
+    assert_eq!(f.ws().task(id).unwrap().state, TaskState::ProvisionFailed);
+    // Retrying must not adopt a directory without .ai-manager/.
+    assert!(f.ws().retry_provision(id).is_err());
+    assert_eq!(
+        fs::read_to_string(stray.join("keep.txt")).unwrap(),
+        "operator data"
+    );
+}
+
+// ----- close / reopen ----------------------------------------------------------------
+
+#[test]
+fn close_and_reopen() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let id = f
+        .ws()
+        .create_task("t", &[member("frontend", "main")])
+        .unwrap()
+        .id;
+    assert!(matches!(
+        f.ws().reopen_task(id),
+        Err(WorkspaceError::InvalidTaskState { .. })
+    ));
+    assert_eq!(f.ws().close_task(id).unwrap().state, TaskState::Closed);
+    assert!(f.wt(id, "frontend").is_dir(), "close keeps worktrees");
+    assert!(matches!(
+        f.ws().close_task(id),
+        Err(WorkspaceError::InvalidTaskState { .. })
+    ));
+    // An agent may have switched branches; reopen still works.
+    git(&f.wt(id, "frontend"), &["switch", "-q", "-c", "feature/x"]);
+    assert_eq!(f.ws().reopen_task(id).unwrap().state, TaskState::Ready);
+}
+
+// ----- release -------------------------------------------------------------------
+
+fn closed_task(f: &mut Fixture, names: &[&str]) -> TaskId {
+    for name in names {
+        f.add_repo(name);
+    }
+    let members: Vec<_> = names.iter().map(|n| member(n, "main")).collect();
+    let id = f.ws().create_task("t", &members).unwrap().id;
+    f.ws().close_task(id).unwrap();
+    id
+}
+
+fn blockers(f: &mut Fixture, id: TaskId) -> Vec<Blocker> {
+    f.ws()
+        .plan_release(id)
+        .unwrap()
+        .worktrees
+        .into_iter()
+        .flat_map(|w| w.blockers)
+        .collect()
+}
+
+#[test]
+fn release_requires_closed_task() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let id = f
+        .ws()
+        .create_task("t", &[member("frontend", "main")])
+        .unwrap()
+        .id;
+    assert!(matches!(
+        f.ws().release_task(id),
+        Err(WorkspaceError::InvalidTaskState { .. })
+    ));
+}
+
+#[test]
+fn release_blocks_on_tracked_and_untracked_changes() {
+    let mut f = Fixture::new();
+    let id = closed_task(&mut f, &["frontend"]);
+    let wt = f.wt(id, "frontend");
+
+    fs::write(wt.join("README.md"), "changed").unwrap();
+    assert!(matches!(blockers(&mut f, id)[..], [Blocker::Changes(_)]));
+    git(&wt, &["checkout", "--", "README.md"]);
+
+    fs::write(wt.join("notes.txt"), "untracked").unwrap();
+    assert!(matches!(blockers(&mut f, id)[..], [Blocker::Changes(_)]));
+    let err = f.ws().release_task(id).unwrap_err();
+    assert!(matches!(err, WorkspaceError::ReleaseBlocked(_)), "{err}");
+    assert!(wt.join("notes.txt").exists(), "nothing may be removed");
+    let task = f.ws().task(id).unwrap();
+    assert_eq!(task.state, TaskState::Closed);
+    assert!(task.last_error.unwrap().contains("untracked"));
+}
+
+#[test]
+fn release_blocks_on_lock() {
+    let mut f = Fixture::new();
+    let id = closed_task(&mut f, &["frontend"]);
+    let wt = f.wt(id, "frontend");
+    let base = f.base_path("frontend");
+    git(&base, &["worktree", "lock", wt.to_str().unwrap()]);
+    assert_eq!(blockers(&mut f, id), [Blocker::Locked]);
+    assert!(f.ws().release_task(id).is_err());
+    assert!(wt.is_dir());
+}
+
+#[test]
+fn release_blocks_on_merge_in_progress() {
+    let mut f = Fixture::new();
+    let id = closed_task(&mut f, &["frontend"]);
+    let wt = f.wt(id, "frontend");
+    git(&wt, &["switch", "-q", "-c", "side"]);
+    fs::write(wt.join("README.md"), "side\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "side"]);
+    git(&wt, &["switch", "-q", "ai/task-1"]);
+    fs::write(wt.join("README.md"), "task\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "task"]);
+    assert!(
+        !git_ok(&wt, &["merge", "-q", "side"]),
+        "merge must conflict"
+    );
+
+    let found = blockers(&mut f, id);
+    assert!(
+        found.contains(&Blocker::OperationInProgress("merge")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn release_blocks_on_unreachable_detached_head() {
+    let mut f = Fixture::new();
+    let id = closed_task(&mut f, &["frontend"]);
+    let wt = f.wt(id, "frontend");
+
+    // Detached at a commit that a branch contains: allowed.
+    git(&wt, &["switch", "-q", "--detach"]);
+    assert!(blockers(&mut f, id).is_empty());
+
+    // A new commit on the detached HEAD would be lost: blocked.
+    fs::write(wt.join("README.md"), "detached work\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "detached"]);
+    assert!(matches!(
+        blockers(&mut f, id)[..],
+        [Blocker::DetachedUnreachable(_)]
+    ));
+}
+
+#[test]
+fn release_lists_ignored_files_then_removes_and_keeps_history() {
+    let mut f = Fixture::new();
+    let id = closed_task(&mut f, &["frontend", "backend"]);
+    let fe = f.wt(id, "frontend");
+    fs::create_dir_all(fe.join("node_modules/pkg")).unwrap();
+    fs::write(fe.join("node_modules/pkg/index.js"), "x").unwrap();
+    // Committed work on the task branch must survive release.
+    fs::write(fe.join("feature.txt"), "work").unwrap();
+    git(&fe, &["add", "feature.txt"]);
+    git(&fe, &["commit", "-q", "-m", "feature"]);
+    let task_commit = git(&fe, &["rev-parse", "HEAD"]);
+
+    let plan = f.ws().plan_release(id).unwrap();
+    assert!(!plan.is_blocked());
+    let fe_check = &plan.worktrees[0];
+    assert_eq!(fe_check.ignored, [Path::new("node_modules/")]);
+
+    let task = f.ws().release_task(id).unwrap();
+    assert_eq!(task.state, TaskState::Released);
+    assert!(
+        task.members
+            .iter()
+            .all(|m| m.state == WorktreeState::Removed)
+    );
+    for name in ["frontend", "backend"] {
+        let base = f.base_path(name);
+        assert!(!f.wt(id, name).exists());
+        assert!(
+            !git(&base, &["worktree", "list", "--porcelain"]).contains("task-1/"),
+            "{name} still lists the worktree"
+        );
+        assert!(git_ok(
+            &base,
+            &["show-ref", "--verify", "refs/heads/ai/task-1"]
+        ));
+    }
+    let fe_base = f.base_path("frontend");
+    assert_eq!(git(&fe_base, &["rev-parse", "ai/task-1"]), task_commit);
+    let private = f.ws().private_dir(id);
+    assert!(
+        private.join("handoff.json").is_file(),
+        ".ai-manager is kept"
+    );
+
+    // Released is final.
+    assert!(f.ws().release_task(id).is_err());
+    assert!(f.ws().reopen_task(id).is_err());
+}
+
+#[test]
+fn provision_failed_task_can_be_released() {
+    let mut f = Fixture::new();
+    for name in ["alpha", "bravo"] {
+        f.add_repo(name);
+    }
+    git(&f.base_path("bravo"), &["branch", "ai/task-1"]);
+    let _ = f
+        .ws()
+        .create_task("t", &[member("alpha", "main"), member("bravo", "main")]);
+    let id = TaskId::new(1).unwrap();
+    let plan = f.ws().plan_release(id).unwrap();
+    assert_eq!(plan.worktrees.len(), 1, "only the created worktree");
+    let task = f.ws().release_task(id).unwrap();
+    assert_eq!(task.state, TaskState::Released);
+    assert!(!f.wt(id, "alpha").exists());
+    // The pre-existing branch in bravo was never touched.
+    assert!(git_ok(
+        &f.base_path("bravo"),
+        &["show-ref", "--verify", "refs/heads/ai/task-1"]
+    ));
+}
+
+// ----- reconciliation -------------------------------------------------------------
+
+#[test]
+fn reconcile_completes_interrupted_provisioning() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    f.add_repo("backend");
+    let id = f
+        .ws()
+        .create_task(
+            "t",
+            &[member("frontend", "main"), member("backend", "main")],
+        )
+        .unwrap()
+        .id;
+    // Simulate a crash right after `git worktree add` for backend, before
+    // its success was recorded.
+    let db = f.raw_db();
+    db.execute_batch(
+        "UPDATE tasks SET state = 'provisioning' WHERE id = 1;
+         UPDATE task_repositories SET worktree_state = 'pending' WHERE repo_id = 'backend';
+         INSERT INTO operations (kind, task_id, state, started_at)
+           VALUES ('provision', 1, 'running', 'x');",
+    )
+    .unwrap();
+    drop(db);
+    f.restart();
+
+    let report = f.ws().reconcile().unwrap();
+    assert_eq!(report.actions.len(), 1, "{:?}", report.actions);
+    let task = f.ws().task(id).unwrap();
+    assert_eq!(task.state, TaskState::Ready);
+    assert!(
+        task.members
+            .iter()
+            .all(|m| m.state == WorktreeState::Created)
+    );
+    assert!(f.ws().store().running_operations().unwrap().is_empty());
+    assert!(f.ws().reconcile().unwrap().actions.is_empty(), "idempotent");
+}
+
+#[test]
+fn reconcile_fails_incomplete_provisioning() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    // Crash after recording intent, before any worktree existed.
+    let db = f.raw_db();
+    let commit = git(&f.base_path("frontend"), &["rev-parse", "main"]);
+    db.execute_batch(&format!(
+        "INSERT INTO tasks (id, title, state, created_at, updated_at)
+           VALUES (1, 't', 'provisioning', 'x', 'x');
+         INSERT INTO task_repositories
+           (task_id, repo_id, position, base_ref, base_commit, branch, worktree_state)
+           VALUES (1, 'frontend', 0, 'main', '{commit}', 'ai/task-1', 'pending');
+         INSERT INTO operations (kind, task_id, state, started_at)
+           VALUES ('provision', 1, 'running', 'x');"
+    ))
+    .unwrap();
+    drop(db);
+    f.restart();
+
+    f.ws().reconcile().unwrap();
+    let id = TaskId::new(1).unwrap();
+    assert_eq!(f.ws().task(id).unwrap().state, TaskState::ProvisionFailed);
+    let task = f.ws().retry_provision(id).unwrap();
+    assert_eq!(task.state, TaskState::Ready);
+}
+
+#[test]
+fn reconcile_interrupted_release_then_continue() {
+    let mut f = Fixture::new();
+    let id = closed_task(&mut f, &["frontend", "backend"]);
+    // Simulate a crash after removing frontend, before recording it.
+    let fe = f.wt(id, "frontend");
+    git(
+        &f.base_path("frontend"),
+        &["worktree", "remove", fe.to_str().unwrap()],
+    );
+    let db = f.raw_db();
+    db.execute_batch(
+        "UPDATE task_repositories SET worktree_state = 'removing' WHERE repo_id = 'frontend';
+         INSERT INTO operations (kind, task_id, state, started_at)
+           VALUES ('release', 1, 'running', 'x');",
+    )
+    .unwrap();
+    drop(db);
+    f.restart();
+
+    f.ws().reconcile().unwrap();
+    let task = f.ws().task(id).unwrap();
+    assert_eq!(task.state, TaskState::Closed, "backend still exists");
+    assert_eq!(task.members[0].state, WorktreeState::Removed);
+    assert_eq!(task.members[1].state, WorktreeState::Created);
+    assert!(task.last_error.unwrap().contains("interrupted"));
+
+    let task = f.ws().release_task(id).unwrap();
+    assert_eq!(task.state, TaskState::Released);
+}
+
+#[test]
+fn reconcile_interrupted_clone() {
+    let mut f = Fixture::new();
+    let db = f.raw_db();
+    db.execute_batch(
+        "INSERT INTO repositories (id, remote_url, state, created_at, updated_at)
+           VALUES ('ghost', 'u', 'cloning', 'x', 'x');
+         INSERT INTO operations (kind, repo_id, state, started_at)
+           VALUES ('clone', 'ghost', 'running', 'x');",
+    )
+    .unwrap();
+    drop(db);
+    f.restart();
+    let report = f.ws().reconcile().unwrap();
+    assert!(report.actions[0].contains("nothing was left on disk"));
+    let rec = f.ws().store().repository(&repo("ghost")).unwrap().unwrap();
+    assert_eq!(rec.state, RepoState::CloneFailed);
+}

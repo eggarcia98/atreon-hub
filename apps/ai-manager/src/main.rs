@@ -1,17 +1,26 @@
 //! `ai-manager` command-line entry point.
 
+mod instance;
+mod repo;
+mod task;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aim_core::InstanceName;
+use aim_core::{InstanceName, RepoId};
 use aim_instance::{Config, InstanceLock, ManagedRoot};
 use aim_store::Store;
+use aim_workspace::{Git, Workspace};
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(name = "ai-manager", version, about = "AI Session Manager")]
 struct Cli {
+    /// Path of the instance config file.
+    #[arg(long, global = true, env = "AI_MANAGER_CONFIG")]
+    config: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -21,6 +30,12 @@ enum Command {
     /// Create or validate an instance.
     #[command(subcommand)]
     Instance(InstanceCommand),
+    /// Manage the repository catalog.
+    #[command(subcommand)]
+    Repo(RepoCommand),
+    /// Create and manage tasks.
+    #[command(subcommand)]
+    Task(TaskCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -28,14 +43,11 @@ enum InstanceCommand {
     /// Create a new instance: config file, managed root and database.
     Init(InitArgs),
     /// Validate an existing instance without changing it.
-    Check(CheckArgs),
+    Check,
 }
 
 #[derive(Debug, Args)]
 struct InitArgs {
-    /// Path of the config file to create (must not exist).
-    #[arg(long)]
-    config: PathBuf,
     /// Instance name, for example `dev` or `prod`.
     #[arg(long)]
     name: InstanceName,
@@ -51,21 +63,79 @@ struct InitArgs {
     exclude: Vec<PathBuf>,
 }
 
-#[derive(Debug, Args)]
-struct CheckArgs {
-    /// Path of the instance config file.
-    #[arg(long)]
-    config: PathBuf,
+#[derive(Debug, Subcommand)]
+enum RepoCommand {
+    /// Clone a remote into the catalog as repositories/<id>.
+    Clone {
+        /// Repository ID: lowercase letters, digits and hyphens.
+        #[arg(long)]
+        id: RepoId,
+        /// Remote URL (or a local path for fixtures).
+        #[arg(long)]
+        url: String,
+        /// Label the repository as frontend (preferred launch anchor).
+        #[arg(long)]
+        frontend: bool,
+    },
+    /// Fetch from origin. Never pulls or changes the base checkout.
+    Fetch {
+        #[arg(long)]
+        id: RepoId,
+    },
+    /// List repositories in the catalog.
+    List,
+}
+
+#[derive(Debug, Subcommand)]
+enum TaskCommand {
+    /// Create a task with one worktree per repository.
+    Create {
+        /// Task title.
+        #[arg(long)]
+        title: String,
+        /// Repository and base ref as `<repo-id>=<ref>`, for example
+        /// `frontend=origin/main` (repeatable; order is kept).
+        #[arg(long = "repo", value_name = "REPO=REF", required = true)]
+        repos: Vec<String>,
+    },
+    /// List tasks, newest first.
+    List,
+    /// Show one task with its worktrees.
+    Show {
+        #[arg(long)]
+        id: u64,
+    },
+    /// Retry provisioning a task that failed.
+    Retry {
+        #[arg(long)]
+        id: u64,
+    },
+    /// Close a ready task. Nothing is deleted.
+    Close {
+        #[arg(long)]
+        id: u64,
+    },
+    /// Reopen a closed task.
+    Reopen {
+        #[arg(long)]
+        id: u64,
+    },
+    /// Check, and with --confirm perform, removal of a task's worktrees.
+    /// Branches, base checkouts and .ai-manager/ are always kept.
+    Release {
+        #[arg(long)]
+        id: u64,
+        /// Remove the worktrees after showing the checks.
+        #[arg(long)]
+        confirm: bool,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let result = match cli.command {
-        Command::Instance(InstanceCommand::Init(args)) => init(args),
-        Command::Instance(InstanceCommand::Check(args)) => check(args),
-    };
+    let result = run(cli);
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(err) => {
             eprintln!("error: {err:#}");
             ExitCode::FAILURE
@@ -73,68 +143,32 @@ fn main() -> ExitCode {
     }
 }
 
-fn init(args: InitArgs) -> Result<()> {
-    let config = Config::generate(args.name, args.port, args.root, args.exclude)?;
-    config
-        .validate()
-        .map_err(anyhow::Error::msg)
-        .context("invalid arguments")?;
-
-    // Validate the managed root before writing anything, so a bad root never
-    // leaves an orphan config behind.
-    ManagedRoot::preflight_create(&config).context("managed root failed validation")?;
-
-    // Write the config next: it records intent, and `create_new` guarantees
-    // an existing instance is never overwritten.
-    config
-        .write_new(&args.config)
-        .context("could not write config")?;
-
-    let created = (|| -> Result<ManagedRoot> {
-        let root = ManagedRoot::create(&config).context("could not create managed root")?;
-        let _lock = InstanceLock::acquire(&root)?;
-        let mut store =
-            Store::create(&root.database_path()).context("could not create database")?;
-        store.bind_instance(config.instance.id, &config.instance.name)?;
-        Ok(root)
-    })();
-
-    let root = created.with_context(|| {
-        format!(
-            "instance initialization failed after writing {}; \
-             inspect the managed root, then remove the config to retry",
-            args.config.display()
-        )
-    })?;
-
-    println!(
-        "Initialized instance {} ({})",
-        config.instance.name, config.instance.id
-    );
-    println!("  config:       {}", args.config.display());
-    println!("  managed root: {}", root.path().display());
-    println!("  port:         {}", config.server.port);
-    println!("  token:        stored in the config file (not printed)");
-    Ok(())
+fn run(cli: Cli) -> Result<ExitCode> {
+    let config = cli
+        .config
+        .context("--config (or AI_MANAGER_CONFIG) is required")?;
+    match cli.command {
+        Command::Instance(InstanceCommand::Init(args)) => instance::init(&config, args),
+        Command::Instance(InstanceCommand::Check) => instance::check(&config),
+        Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
+        Command::Task(cmd) => task::run(&mut open_workspace(&config)?, cmd),
+    }
 }
 
-fn check(args: CheckArgs) -> Result<()> {
-    let config = Config::load(&args.config).context("could not load config")?;
+/// Opens an instance for changes: validates config and root, takes the
+/// instance lock, verifies the database identity, then reconciles any
+/// operation an earlier process left unfinished.
+fn open_workspace(config_path: &std::path::Path) -> Result<Workspace> {
+    let config = Config::load(config_path).context("could not load config")?;
     let root = ManagedRoot::open(&config).context("managed root failed validation")?;
-    let _lock = InstanceLock::acquire(&root)?;
+    let lock = InstanceLock::acquire(&root)?;
     let store = Store::open_existing(&root.database_path())?;
     store.verify_instance(config.instance.id, &config.instance.name)?;
-
-    println!(
-        "Instance {} ({}) is valid",
-        config.instance.name, config.instance.id
-    );
-    println!("  managed root:   {}", root.path().display());
-    println!("  port:           {}", config.server.port);
-    println!(
-        "  schema version: {} (supported {})",
-        store.schema_version()?,
-        Store::supported_schema_version()
-    );
-    Ok(())
+    let git = Git::discover()?;
+    let mut ws = Workspace::new(root, store, git, lock);
+    let report = ws.reconcile().context("startup reconciliation failed")?;
+    for action in report.actions {
+        eprintln!("reconciled: {action}");
+    }
+    Ok(ws)
 }

@@ -222,6 +222,76 @@ impl RunState {
     }
 }
 
+/// State of a repository in the managed catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepoState {
+    /// A clone was started and has not been confirmed.
+    Cloning,
+    /// The clone exists and was verified.
+    Ready,
+    /// The clone failed or was interrupted; the operator must inspect it.
+    CloneFailed,
+}
+
+string_enum!(RepoState, "repository" {
+    Cloning => "cloning",
+    Ready => "ready",
+    CloneFailed => "clone_failed",
+});
+
+/// Progress of one task worktree. Used to resume or reconcile provisioning
+/// and release after a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeState {
+    /// Recorded but not yet confirmed to exist.
+    Pending,
+    /// Created and verified with Git.
+    Created,
+    /// Removal was started and has not been confirmed.
+    Removing,
+    /// Removed by a release; the branch is kept.
+    Removed,
+}
+
+string_enum!(WorktreeState, "worktree" {
+    Pending => "pending",
+    Created => "created",
+    Removing => "removing",
+    Removed => "removed",
+});
+
+/// Kind of journaled operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationKind {
+    Clone,
+    Provision,
+    Release,
+}
+
+string_enum!(OperationKind, "operation kind" {
+    Clone => "clone",
+    Provision => "provision",
+    Release => "release",
+});
+
+/// State of a journaled operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationState {
+    Running,
+    Succeeded,
+    Failed,
+}
+
+string_enum!(OperationState, "operation" {
+    Running => "running",
+    Succeeded => "succeeded",
+    Failed => "failed",
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;
