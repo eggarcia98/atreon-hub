@@ -20,6 +20,8 @@ pub enum IdError {
     InvalidTaskId,
     #[error("invalid instance ID: {0}")]
     InvalidInstanceId(String),
+    #[error("invalid {kind}: {message}")]
+    InvalidUuid { kind: &'static str, message: String },
 }
 
 /// Validates a normalized slug: lowercase ASCII letters, digits and hyphens,
@@ -176,6 +178,49 @@ impl fmt::Display for TaskId {
     }
 }
 
+macro_rules! uuid_id {
+    ($(#[$meta:meta])* $name:ident, $kind:literal) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            /// Generates a new random ID.
+            pub fn generate() -> Self {
+                Self(Uuid::new_v4())
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = IdError;
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                Uuid::parse_str(s)
+                    .map(Self)
+                    .map_err(|e| IdError::InvalidUuid { kind: $kind, message: e.to_string() })
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.hyphenated().fmt(f)
+            }
+        }
+    };
+}
+
+uuid_id!(
+    /// Manager session ID: one logical conversation with one tool.
+    SessionId,
+    "session ID"
+);
+
+uuid_id!(
+    /// Run ID: one process execution within a session.
+    RunId,
+    "run ID"
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +305,14 @@ mod tests {
         let id = TaskId::new(101).unwrap();
         assert_eq!(id.dir_name(), "task-101");
         assert_eq!(id.branch_name(), "ai/task-101");
+    }
+
+    #[test]
+    fn run_and_session_ids_round_trip() {
+        let run = RunId::generate();
+        assert_eq!(run.to_string().parse::<RunId>().unwrap(), run);
+        assert!("x".parse::<SessionId>().is_err());
+        assert_ne!(SessionId::generate(), SessionId::generate());
     }
 
     #[test]

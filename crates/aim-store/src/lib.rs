@@ -12,16 +12,19 @@ use aim_core::{InstanceId, InstanceName, TaskId, TransitionError};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 mod catalog;
+mod runs;
 
 pub use catalog::{
     MemberRecord, NewMember, OperationId, OperationRecord, RepositoryRecord, TaskRecord,
 };
+pub use runs::{BeginRun, NewRun, RunEnd, RunRecord};
 
 /// Ordered schema migrations. Never edit or reorder an applied entry; append
 /// a new file instead.
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_instance.sql"),
     include_str!("../migrations/0002_catalog_tasks.sql"),
+    include_str!("../migrations/0003_sessions_runs.sql"),
 ];
 
 /// Errors raised by the store.
@@ -64,6 +67,15 @@ pub enum StoreError {
     Transition(#[from] TransitionError),
     #[error("database contains an invalid record: {0}")]
     InvalidRecord(String),
+    #[error("task {task} is {state}; agents can only be launched in a ready task")]
+    TaskNotReady {
+        task: TaskId,
+        state: aim_core::TaskState,
+    },
+    #[error("task {task} already has an active run ({run})")]
+    ActiveRun { task: TaskId, run: aim_core::RunId },
+    #[error("run {0} does not exist")]
+    RunNotFound(aim_core::RunId),
 }
 
 /// Result of binding the database to an instance.

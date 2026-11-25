@@ -22,7 +22,7 @@ If any step fails, keep what was created, record it, and mark the task `provisio
 
 1. On an explicit launch or resume, validate the task state, the adapter, the scope and the [anchor worktree](AGENT_ADAPTERS.md).
 2. Record the run (ID, session, tool, version, anchor, extra directories) before starting the process. Each launch request carries an *idempotency key*, a client-generated unique value. A repeated request with the same key returns the existing run instead of starting a second process, which protects against double clicks and network retries.
-3. The supervisor starts the tool in a new PTY and process group in the anchor worktree.
+3. The supervisor starts the tool in a new PTY and process group. It refuses any working directory other than the anchor's task worktree (`tasks/task-<id>/<anchor>`), and records the run in the same database transaction that confirms the task is `ready` and has no other unfinished run.
 4. Raw terminal output is appended to `.ai-manager/sessions/<session-id>/<run-id>/output.log` (size-capped) and the exit status is recorded when the process ends.
 5. **Stop** is explicit: send `SIGTERM` to the run's process group, wait a fixed grace period, then send `SIGKILL`. Closing a client or tunnel is never Stop.
 
@@ -33,6 +33,8 @@ For each run, the supervisor feeds all output into an in-memory **terminal emula
 - **Attach:** the client receives a snapshot that redraws the current screen, then live output from the exact point the snapshot was taken, with no gaps or duplicates.
 - **Control:** one client controls a run at a time. Only it can type and resize; others watch read-only. A watcher becomes the controller with an explicit "Take control" action. If the controller disconnects, control is free for the next client that takes it. The PTY size follows the controller.
 - **History:** scrollback beyond the screen comes from a bounded in-memory buffer. The full raw log stays on disk for later inspection.
+- **Slow clients:** each client has a bounded event queue. A client that falls behind is disconnected instead of silently missing output, and attaches again to get a fresh snapshot.
+- **Snapshot limits (MVP):** while a program uses the alternate screen, the snapshot reproduces that screen only; the main-screen contents underneath are not restored when the program leaves it. Scrollback is kept on the server but not yet sent to clients.
 
 ## Run states
 

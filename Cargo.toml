@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/aim-core",
     "crates/aim-instance",
+    "crates/aim-runtime",
     "crates/aim-store",
     "crates/aim-workspace",
     "apps/ai-manager",
@@ -17,6 +18,7 @@ publish = false
 [workspace.dependencies]
 aim-core = { path = "crates/aim-core" }
 aim-instance = { path = "crates/aim-instance" }
+aim-runtime = { path = "crates/aim-runtime" }
 aim-store = { path = "crates/aim-store" }
 aim-workspace = { path = "crates/aim-workspace" }
 
@@ -24,17 +26,21 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 getrandom = "0.4.3"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
-rustix = { version = "1.1.6", features = ["process"] }
+rustix = { version = "1.1.6", features = ["fs", "process", "pty", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
+tokio = { version = "1.54.1", features = ["sync"] }
 toml = "1.2.3"
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
+vt100 = "0.18.1"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# Denied everywhere; the only exception is the documented pre-exec block
+# in crates/aim-runtime/src/pty.rs.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"

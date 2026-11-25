@@ -6,7 +6,7 @@
 mod ids;
 mod state;
 
-pub use ids::{IdError, InstanceId, InstanceName, RepoId, TaskId};
+pub use ids::{IdError, InstanceId, InstanceName, RepoId, RunId, SessionId, TaskId};
 pub use state::{
     OperationKind, OperationState, RepoState, RunEvent, RunState, TaskEvent, TaskState,
     TransitionError, UnknownState, WorktreeState,

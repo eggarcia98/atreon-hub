@@ -24,7 +24,11 @@ A **PTY** (pseudo-terminal) is the virtual terminal device that makes a program 
 
 ### Child process lifetime
 
-Agents are started in their own process group. The supervisor sets `PR_SET_PDEATHSIG` on each direct child; this Linux setting asks the kernel to kill the child when its parent process dies. Closing the PTY also sends a hang-up signal to the agent. Together these make agents end when `serve` ends. Descendants that detach themselves can survive; this is a documented MVP limitation, removed by the cgroup-based hardening below.
+Agents are started in their own session and process group, with the PTY as their controlling terminal. The supervisor sets `PR_SET_PDEATHSIG` on each direct child; this Linux setting asks the kernel to kill the child when its parent dies. Linux ties it to the parent *thread*, not the process, so every agent is spawned from one dedicated thread that lives exactly as long as the supervisor. Closing the PTY also sends a hang-up signal to the agent. Together these make agents end when `serve` ends. Descendants that detach themselves can survive; this is a documented MVP limitation, removed by the cgroup-based hardening below.
+
+The supervisor waits for a process to exit without reaping it (`waitid` with `WNOWAIT`) and records the outcome under the run's lock before reaping. Stop only signals the process group while the leader is unreaped, so the group ID cannot have been reused by an unrelated process.
+
+The pre-exec step that makes the PTY the controlling terminal requires `unsafe` Rust. The workspace denies `unsafe` code; this block in `crates/aim-runtime/src/pty.rs` is the only exception and documents why it is sound.
 
 ## Connection and trust
 

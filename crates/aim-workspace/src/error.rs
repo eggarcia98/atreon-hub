@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use aim_core::{RepoId, RepoState, TaskId, TaskState};
+use aim_core::{RepoId, RepoState, RunId, TaskId, TaskState};
 use aim_store::StoreError;
 
 use crate::{GitError, ReleasePlan};
@@ -39,6 +39,8 @@ pub enum WorkspaceError {
         state: TaskState,
         action: &'static str,
     },
+    #[error("task {task} has an active run ({run}); stop it first")]
+    ActiveRun { task: TaskId, run: RunId },
     #[error("{0}")]
     Unexpected(String),
     #[error("provisioning task {task} failed: {message}")]

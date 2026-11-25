@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use crate::{Store, StoreError};
 
 /// SQL expression for the current UTC time with millisecond precision.
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+pub(crate) const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// Identifier of a journaled operation.
 pub type OperationId = i64;
@@ -69,24 +69,24 @@ pub struct OperationRecord {
     pub started_at: String,
 }
 
-fn invalid(e: impl std::fmt::Display) -> StoreError {
+pub(crate) fn invalid(e: impl std::fmt::Display) -> StoreError {
     StoreError::InvalidRecord(e.to_string())
 }
 
-fn parse<T: FromStr>(value: String) -> Result<T, StoreError>
+pub(crate) fn parse<T: FromStr>(value: String) -> Result<T, StoreError>
 where
     T::Err: std::fmt::Display,
 {
     value.parse().map_err(invalid)
 }
 
-fn task_id(value: i64) -> Result<TaskId, StoreError> {
+pub(crate) fn task_id(value: i64) -> Result<TaskId, StoreError> {
     u64::try_from(value)
         .map_err(invalid)
         .and_then(|v| TaskId::new(v).map_err(invalid))
 }
 
-fn task_param(id: TaskId) -> i64 {
+pub(crate) fn task_param(id: TaskId) -> i64 {
     // Task IDs come from SQLite INTEGER values, so they always fit.
     i64::try_from(id.get()).unwrap_or(i64::MAX)
 }

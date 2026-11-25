@@ -306,6 +306,47 @@ fn unexpected_task_directory_is_not_adopted() {
 // ----- close / reopen ----------------------------------------------------------------
 
 #[test]
+fn close_is_refused_while_a_run_is_active_and_launch_dir_is_the_anchor() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    f.add_repo("backend");
+    let id = f
+        .ws()
+        .create_task(
+            "t",
+            &[member("frontend", "main"), member("backend", "main")],
+        )
+        .unwrap()
+        .id;
+    assert_eq!(
+        f.ws().launch_dir(id, &repo("backend")).unwrap(),
+        f.wt(id, "backend")
+    );
+    assert!(f.ws().launch_dir(id, &repo("other")).is_err());
+
+    let db = f.raw_db();
+    db.execute_batch(
+        "INSERT INTO sessions (id, task_id, tool, anchor_repo, created_at)
+           VALUES ('00000000-0000-4000-8000-000000000001', 1, 'fake', 'frontend', 'x');
+         INSERT INTO runs (id, session_id, task_id, idempotency_key, state, program, cwd, started_at)
+           VALUES ('00000000-0000-4000-8000-000000000002',
+                   '00000000-0000-4000-8000-000000000001', 1, 'k', 'running', '/bin/sh', '/', 'x');",
+    )
+    .unwrap();
+    let err = f.ws().close_task(id).unwrap_err();
+    assert!(matches!(err, WorkspaceError::ActiveRun { .. }), "{err}");
+    assert_eq!(f.ws().task(id).unwrap().state, TaskState::Ready);
+
+    db.execute_batch("UPDATE runs SET state = 'stopped'")
+        .unwrap();
+    f.ws().close_task(id).unwrap();
+    assert!(matches!(
+        f.ws().launch_dir(id, &repo("frontend")),
+        Err(WorkspaceError::InvalidTaskState { .. })
+    ));
+}
+
+#[test]
 fn close_and_reopen() {
     let mut f = Fixture::new();
     f.add_repo("frontend");

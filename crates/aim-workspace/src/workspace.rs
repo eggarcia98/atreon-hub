@@ -485,6 +485,31 @@ impl Workspace {
         Ok(())
     }
 
+    /// The directory an agent for `task` must start in: the verified task
+    /// worktree of `anchor`. Requires a ready task. Never the task root or a
+    /// base checkout.
+    pub fn launch_dir(&self, task: TaskId, anchor: &RepoId) -> Result<PathBuf, WorkspaceError> {
+        let record = self.task(task)?;
+        if !record.state.allows_launch() {
+            return Err(WorkspaceError::InvalidTaskState {
+                task,
+                state: record.state,
+                action: "launch an agent",
+            });
+        }
+        let member = record
+            .members
+            .iter()
+            .find(|m| &m.repo_id == anchor)
+            .ok_or_else(|| {
+                WorkspaceError::InvalidInput(format!(
+                    "repository {anchor} is not part of task {task}"
+                ))
+            })?;
+        self.verify_member(task, member, false)?;
+        Ok(self.worktree_path(task, anchor))
+    }
+
     /// Closes a ready task. Worktrees and files are kept.
     pub fn close_task(&mut self, task: TaskId) -> Result<TaskRecord, WorkspaceError> {
         let record = self.task(task)?;
@@ -495,7 +520,9 @@ impl Workspace {
                 action: "close",
             });
         }
-        // Active-run checks are added with the runtime (phase P3).
+        if let Some(run) = self.store.active_run(task)? {
+            return Err(WorkspaceError::ActiveRun { task, run });
+        }
         self.store.apply_task_event(task, TaskEvent::Close, None)?;
         self.task(task)
     }
