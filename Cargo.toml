@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aim-core",
+    "crates/aim-instance",
+    "crates/aim-store",
+    "apps/ai-manager",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+aim-core = { path = "crates/aim-core" }
+aim-instance = { path = "crates/aim-instance" }
+aim-store = { path = "crates/aim-store" }
+
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+getrandom = "0.4.3"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+rustix = { version = "1.1.6", features = ["process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+toml = "1.2.3"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

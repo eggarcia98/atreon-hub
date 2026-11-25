@@ -1,0 +1,24 @@
+[package]
+name = "ai-manager"
+description = "AI Session Manager command-line entry point"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ai-manager"
+path = "src/main.rs"
+
+[dependencies]
+aim-core.workspace = true
+aim-instance.workspace = true
+aim-store.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

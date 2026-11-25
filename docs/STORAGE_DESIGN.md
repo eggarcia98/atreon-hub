@@ -33,7 +33,7 @@ A *linked worktree* is an extra working directory of an existing repository, cre
 
 | Owner | Records |
 |---|---|
-| Instance `config.toml` | Instance name and ID, managed root, listen port, API token. Read at startup; never changed by the server. |
+| Instance `config.toml` | Instance name and ID, managed root, excluded paths, listen port, API token. Read at startup; never changed by the server. |
 | SQLite `data/manager.db` | Repository catalog, tasks and lifecycle, task/repo membership and pinned base commits, worktree branch/path/state, sessions (native ID, tool, version, anchor, scope), runs and status, port-forward definitions, repository labels (such as "frontend"), and the operation journal |
 | Git | Files, refs, commits and registered worktrees |
 | `.ai-manager/findings/` | Canonical finding documents; no second copy in SQLite |
