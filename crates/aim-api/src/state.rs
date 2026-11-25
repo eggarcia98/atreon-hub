@@ -1,9 +1,8 @@
 //! Shared server state.
 
-use std::ffi::OsString;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use aim_adapters::{ClaudeCode, Shell};
 use aim_core::{InstanceId, InstanceName};
 use aim_instance::ApiToken;
 use aim_runtime::Supervisor;
@@ -18,35 +17,23 @@ pub struct InstanceInfo {
     pub version: String,
 }
 
-/// The built-in `shell` tool: an interactive shell in the anchor worktree.
-/// Used for manual work and as the test program until native adapters exist.
+/// The tools this server can launch, detected at startup for the service
+/// user.
 #[derive(Debug, Clone)]
-pub struct ShellTool {
-    pub program: PathBuf,
-    pub args: Vec<OsString>,
-    pub env: Vec<(OsString, OsString)>,
+pub struct Tools {
+    pub shell: Shell,
+    /// `Err` holds why Claude Code is unavailable (for example, not
+    /// installed for the service user).
+    pub claude: Result<ClaudeCode, String>,
 }
 
-impl ShellTool {
-    /// Uses `/bin/bash -l` (or `/bin/sh`) with a minimal environment taken
-    /// from the server's own `HOME`, `USER`, `LOGNAME`, `PATH` and `LANG`.
-    pub fn detect() -> Self {
-        let program = ["/bin/bash", "/usr/bin/bash", "/bin/sh"]
-            .into_iter()
-            .map(PathBuf::from)
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| PathBuf::from("/bin/sh"));
-        let args = if program.ends_with("bash") {
-            vec![OsString::from("-l")]
-        } else {
-            Vec::new()
-        };
-        let mut env: Vec<(OsString, OsString)> = ["HOME", "USER", "LOGNAME", "PATH", "LANG"]
-            .into_iter()
-            .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
-            .collect();
-        env.push(("SHELL".into(), program.clone().into_os_string()));
-        Self { program, args, env }
+impl Tools {
+    /// Detects every tool for the user whose home is `home`.
+    pub fn detect(home: &std::path::Path) -> Self {
+        Self {
+            shell: Shell::detect(),
+            claude: ClaudeCode::detect(home).map_err(|e| e.to_string()),
+        }
     }
 }
 
@@ -55,7 +42,7 @@ pub(crate) struct StateInner {
     pub(crate) supervisor: Supervisor,
     pub(crate) token: ApiToken,
     pub(crate) instance: InstanceInfo,
-    pub(crate) shell: ShellTool,
+    pub(crate) tools: Tools,
 }
 
 impl StateInner {
@@ -76,7 +63,7 @@ impl AppState {
         supervisor: Supervisor,
         token: ApiToken,
         instance: InstanceInfo,
-        shell: ShellTool,
+        tools: Tools,
     ) -> Self {
         Self {
             inner: Arc::new(StateInner {
@@ -84,7 +71,7 @@ impl AppState {
                 supervisor,
                 token,
                 instance,
-                shell,
+                tools,
             }),
         }
     }

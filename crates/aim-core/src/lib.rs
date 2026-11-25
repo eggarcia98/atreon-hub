@@ -8,6 +8,6 @@ mod state;
 
 pub use ids::{IdError, InstanceId, InstanceName, RepoId, RunId, SessionId, TaskId};
 pub use state::{
-    OperationKind, OperationState, RepoState, RunEvent, RunState, TaskEvent, TaskState,
-    TransitionError, UnknownState, WorktreeState,
+    OperationKind, OperationState, RepoState, RunEvent, RunState, SessionScope, TaskEvent,
+    TaskState, TransitionError, UnknownState, WorktreeState,
 };

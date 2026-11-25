@@ -17,7 +17,7 @@ mod runs;
 pub use catalog::{
     MemberRecord, NewMember, OperationId, OperationRecord, RepositoryRecord, TaskRecord,
 };
-pub use runs::{BeginRun, NewRun, RunEnd, RunRecord};
+pub use runs::{BeginRun, NewRun, RunEnd, RunRecord, SessionRecord};
 
 /// Ordered schema migrations. Never edit or reorder an applied entry; append
 /// a new file instead.
@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_instance.sql"),
     include_str!("../migrations/0002_catalog_tasks.sql"),
     include_str!("../migrations/0003_sessions_runs.sql"),
+    include_str!("../migrations/0004_session_scope_tool_version.sql"),
 ];
 
 /// Errors raised by the store.
@@ -76,6 +77,10 @@ pub enum StoreError {
     ActiveRun { task: TaskId, run: aim_core::RunId },
     #[error("run {0} does not exist")]
     RunNotFound(aim_core::RunId),
+    #[error("session {0} does not exist")]
+    SessionNotFound(aim_core::SessionId),
+    #[error("session {0} cannot be resumed with a different task, tool, anchor or scope")]
+    SessionMismatch(aim_core::SessionId),
 }
 
 /// Result of binding the database to an instance.

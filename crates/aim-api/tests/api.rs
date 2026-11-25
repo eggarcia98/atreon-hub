@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use aim_api::{AppState, InstanceInfo, ShellTool};
+use aim_adapters::{ClaudeCode, Shell};
+use aim_api::{AppState, InstanceInfo, Tools};
 use aim_core::InstanceName;
 use aim_instance::{Config, InstanceLock, ManagedRoot};
 use aim_runtime::{RuntimeConfig, Supervisor};
@@ -45,6 +46,29 @@ fn git(dir: &Path, args: &[&str]) {
         .unwrap()
         .success();
     assert!(ok, "git {args:?}");
+}
+
+/// A stand-in for Claude Code: answers `--version`, then shows its arguments,
+/// working directory and selected environment, and waits for input.
+fn fake_claude(dir: &Path) -> ClaudeCode {
+    let home = dir.join("claude-home");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+    let script = bin.join("claude");
+    fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = --version ]; then echo '2.1.332 (Claude Code)'; exit 0; fi\n\
+         printf 'FAKE-CLAUDE ARGS:%s|\\n' \"$*\"\n\
+         printf 'CWD:%s|\\n' \"$(pwd)\"\n\
+         printf 'AUTOUPDATER:%s|\\n' \"$DISABLE_AUTOUPDATER\"\n\
+         read line\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    ClaudeCode::detect(&home).unwrap()
 }
 
 async fn start() -> Server {
@@ -86,10 +110,13 @@ async fn start() -> Server {
         },
     )
     .unwrap();
-    let shell = ShellTool {
-        program: PathBuf::from("/bin/sh"),
-        args: vec![],
-        env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+    let tools = Tools {
+        shell: Shell {
+            program: PathBuf::from("/bin/sh"),
+            args: vec![],
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        },
+        claude: Ok(fake_claude(tmp.path())),
     };
     let state = AppState::new(
         workspace,
@@ -100,7 +127,7 @@ async fn start() -> Server {
             id: config.instance.id,
             version: "test".into(),
         },
-        shell,
+        tools,
     );
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -451,6 +478,157 @@ async fn terminal_reconnect_shows_the_same_session() {
             .0,
         200
     );
+}
+
+/// Launches through the API and returns the run, asserting success.
+async fn launch_body(server: &Server, task: u64, body: Value) -> Value {
+    let (s, run) = server.post(&format!("/tasks/{task}/runs"), body).await;
+    assert_eq!(s, 201, "{run}");
+    run
+}
+
+/// Reads a run's terminal output until it contains `needle`.
+async fn output_until(server: &Server, run: &str, needle: &str) -> String {
+    let mut ws = connect(server, run, &server.token).await;
+    let snap = recv(&mut ws).await.unwrap();
+    let mut screen =
+        String::from_utf8_lossy(&B64.decode(snap["data"].as_str().unwrap()).unwrap()).into_owned();
+    read_until(&mut ws, &mut screen, needle).await;
+    screen
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_code_sessions_start_and_resume_by_exact_id() {
+    let server = start().await;
+    let (_, tools) = server.get("/tools").await;
+    let claude = &tools[0];
+    assert_eq!(claude["name"], "claude-code");
+    assert_eq!(claude["available"], true);
+    assert_eq!(claude["version"], "2.1.332");
+    assert_eq!(claude["tested"], true);
+    assert_eq!(claude["credentials_found"], true);
+    assert_eq!(tools[1]["name"], "shell");
+
+    // A two-repository task: the second repository gets its own ID.
+    let task = server.ready_task().await;
+    let url = server.origin.to_str().unwrap();
+    let (s, _) = server
+        .post("/repositories", json!({"id": "backend", "url": url}))
+        .await;
+    assert_eq!(s, 201);
+    let (s, multi) = server
+        .post(
+            "/tasks",
+            json!({"title": "Both", "repositories": [
+                {"repo_id": "frontend", "base_ref": "origin/main"},
+                {"repo_id": "backend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    assert_eq!(s, 201, "{multi}");
+    let multi = multi["id"].as_u64().unwrap();
+    assert_ne!(multi, task);
+
+    // New session, task-wide scope: anchor cwd, other worktree added, the
+    // native ID pre-assigned, auto-update disabled, version recorded.
+    let run = launch_body(
+        &server,
+        multi,
+        json!({"tool": "claude-code", "anchor": "frontend", "idempotency_key": "c1",
+               "rows": 40, "cols": 200}),
+    )
+    .await;
+    assert_eq!(run["tool_version"], "2.1.332");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let (_, sessions) = server.get(&format!("/tasks/{multi}/sessions")).await;
+    let session = &sessions[0];
+    assert_eq!(session["tool"], "claude-code");
+    assert_eq!(session["scope"], "task");
+    let native = session["native_session_id"].as_str().unwrap().to_owned();
+    assert_eq!(native.len(), 36);
+    let screen = output_until(&server, &run_id, "AUTOUPDATER:1|").await;
+    assert!(
+        screen.contains(&format!("--session-id {native}")),
+        "{screen}"
+    );
+    assert!(
+        screen.contains(&format!("tasks/task-{multi}/backend --session-id")),
+        "{screen}"
+    );
+    assert!(
+        screen.contains(&format!("tasks/task-{multi}/frontend|")),
+        "cwd is the anchor: {screen}"
+    );
+
+    // The shell cannot resume, and a Claude session cannot change tool or scope.
+    let sid = session["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        server
+            .post(&format!("/runs/{run_id}/stop"), json!({}))
+            .await
+            .0,
+        200
+    );
+    for (body, why) in [
+        (
+            json!({"tool": "shell", "resume_session": sid, "idempotency_key": "x1",
+                "rows": 24, "cols": 80}),
+            "other tool",
+        ),
+        (
+            json!({"tool": "claude-code", "resume_session": sid, "scope": "anchor",
+                "idempotency_key": "x2", "rows": 24, "cols": 80}),
+            "other scope",
+        ),
+        (
+            json!({"tool": "claude-code", "resume_session": sid, "anchor": "backend",
+                "idempotency_key": "x3", "rows": 24, "cols": 80}),
+            "other anchor",
+        ),
+    ] {
+        let (s, b) = server.post(&format!("/tasks/{multi}/runs"), body).await;
+        assert_eq!(s, 422, "{why}: {b}");
+    }
+
+    // Resume: a new run in the same session, targeting the exact native ID.
+    let resumed = launch_body(
+        &server,
+        multi,
+        json!({"tool": "claude-code", "resume_session": sid, "idempotency_key": "c2",
+               "rows": 40, "cols": 200}),
+    )
+    .await;
+    assert_eq!(resumed["session_id"], sid);
+    let resumed_id = resumed["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &resumed_id, "AUTOUPDATER:1|").await;
+    assert!(screen.contains(&format!("--resume {native}")), "{screen}");
+    assert!(!screen.contains("--session-id"), "{screen}");
+    server
+        .post(&format!("/runs/{resumed_id}/stop"), json!({}))
+        .await;
+
+    let (_, sessions) = server.get(&format!("/tasks/{multi}/sessions")).await;
+    assert_eq!(sessions.as_array().unwrap().len(), 1);
+    assert_eq!(sessions[0]["runs"], 2);
+    assert_eq!(sessions[0]["last_run"]["id"], resumed_id.as_str());
+
+    // Anchor-only scope: no other worktree is granted.
+    let anchored = launch_body(
+        &server,
+        multi,
+        json!({"tool": "claude-code", "anchor": "backend", "scope": "anchor",
+               "idempotency_key": "c3", "rows": 40, "cols": 200}),
+    )
+    .await;
+    let anchored_id = anchored["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &anchored_id, "AUTOUPDATER:1|").await;
+    assert!(!screen.contains("--add-dir"), "{screen}");
+    assert!(
+        screen.contains(&format!("tasks/task-{multi}/backend|")),
+        "{screen}"
+    );
+    server
+        .post(&format!("/runs/{anchored_id}/stop"), json!({}))
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

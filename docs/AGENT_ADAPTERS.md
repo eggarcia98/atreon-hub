@@ -32,13 +32,29 @@ Before native adapters exist, the server offers one built-in tool, `shell`: an i
 | Codex | Start in the anchor | `--add-dir` for other worktrees, if confirmed on the installed version | Exact-ID resume, if the ID can be captured reliably | Positional prompt argument |
 | OpenCode | Start in the anchor | Unavailable until a supported mechanism is confirmed | Exact-ID session option, if confirmed | Prompt option, if confirmed |
 
-Every flag above must be confirmed against the installed version during the adapter's slice. Anything not confirmed is shown as unavailable for that adapter, never guessed. References: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), Codex CLI reference (official link to be confirmed in the Codex slice), [OpenCode CLI](https://opencode.ai/docs/cli/).
+### Claude Code (implemented)
+
+Verified against Claude Code 2.1.332 and its [CLI reference](https://code.claude.com/docs/en/cli-reference):
+
+| Aspect | Behavior |
+|---|---|
+| Executable | `~/.local/bin/claude` of the service user (native installer), else `PATH`. The symlink is resolved, and `--version` is read again before every launch; the version is stored with each run. |
+| Working directory | The anchor worktree. |
+| Scope `task` (default) | One `--add-dir <worktree>` per other task worktree. Each directory gets its own flag because `--add-dir` accepts several values, so a later argument could otherwise be read as another directory. |
+| Scope `anchor` | No `--add-dir`. |
+| New session | `--session-id <uuid>`; the manager generates the UUID and stores it as the session's native ID before the process starts. |
+| Resume | `--resume <stored uuid>` in a new run of the same session, with the same anchor and scope. Never `--continue` or "latest". |
+| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM`, plus `DISABLE_AUTOUPDATER=1` (no background self-update) and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (read `CLAUDE.md` in added worktrees). No API keys or other variables are passed. |
+| Readiness | Reports whether `~/.claude/.credentials.json` exists (checks presence only, never reads it) and whether the version is in the tested list. Neither blocks a launch; both are shown as warnings. |
+| Initial prompt | Not used yet; added with confirmed handoff delivery (phase P6). |
+
+Every flag in the table above must be confirmed against the installed version during the adapter's slice. Anything not confirmed is shown as unavailable for that adapter, never guessed. References: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), Codex CLI reference (official link to be confirmed in the Codex slice), [OpenCode CLI](https://opencode.ai/docs/cli/).
 
 ## Version policy (MVP)
 
 - Resolve the executable to its real absolute path once per launch and record the path and `--version` output with the run. Claude Code's native installer places a symlink in `~/.local/bin/` that points into a versions directory; recording the resolved path shows which version actually ran.
-- Each adapter has a compiled-in list of tested versions. An untested version still launches, with a visible "untested version" warning. Modes the adapter cannot perform (see table) are refused before launch.
-- Turn off tool self-updates for service users where the tool supports it, so the version does not change between launches without the operator's knowledge.
+- Each adapter has a compiled-in list of tested versions (`TESTED_CLAUDE_VERSIONS` in `crates/aim-adapters`). An untested version still launches, with a visible "untested version" warning. Modes the adapter cannot perform (see table) are refused before launch; for example, the shell refuses resume.
+- Turn off tool self-updates for service users where the tool supports it, so the version does not change between launches without the operator's knowledge. For Claude Code, every launch sets `DISABLE_AUTOUPDATER=1`; an operator who runs `claude` directly as the service user can still update it, which the next launch detects and records.
 
 ## Common adapter contract
 

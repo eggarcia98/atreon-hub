@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc as std_mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use aim_core::{RepoId, RunEvent, RunId, RunState, TaskId};
+use aim_core::{RepoId, RunEvent, RunId, RunState, SessionId, SessionScope, TaskId};
 use aim_instance::ManagedRoot;
 use aim_store::{BeginRun, NewRun, RunEnd, Store};
 use rustix::io::Errno;
@@ -66,6 +66,14 @@ pub struct LaunchRequest {
     pub tool: String,
     /// The anchor repository; `cwd` must be exactly its task worktree.
     pub anchor: RepoId,
+    pub scope: SessionScope,
+    /// Existing session to continue (native resume), or `None` for a new
+    /// session.
+    pub session: Option<SessionId>,
+    /// Provider-native conversation ID recorded with a new session.
+    pub native_session_id: Option<String>,
+    /// Version of `program`, recorded with the run.
+    pub tool_version: Option<String>,
     /// Client-generated key; a repeated request returns the same run.
     pub idempotency_key: String,
     /// Absolute path of the executable.
@@ -248,6 +256,10 @@ impl Supervisor {
             task: req.task,
             tool: req.tool.clone(),
             anchor_repo: req.anchor.clone(),
+            scope: req.scope,
+            session: req.session,
+            native_session_id: req.native_session_id.clone(),
+            tool_version: req.tool_version.clone(),
             idempotency_key: req.idempotency_key.clone(),
             program: req.program.to_string_lossy().into_owned(),
             cwd: req.cwd.to_string_lossy().into_owned(),

@@ -111,6 +111,7 @@ pub(crate) struct RunDto {
     pub log_truncated: bool,
     pub started_at: String,
     pub ended_at: Option<String>,
+    pub tool_version: Option<String>,
 }
 
 impl From<RunRecord> for RunDto {
@@ -128,6 +129,7 @@ impl From<RunRecord> for RunDto {
             log_truncated: r.log_truncated,
             started_at: r.started_at,
             ended_at: r.ended_at,
+            tool_version: r.tool_version,
         }
     }
 }
@@ -196,8 +198,57 @@ pub(crate) struct CreateTask {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Launch {
     pub tool: String,
-    pub anchor: String,
+    /// Required for a new session; must match the session when resuming.
+    #[serde(default)]
+    pub anchor: Option<String>,
+    /// `task` (default: every task worktree) or `anchor` (only the anchor).
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Continue this session (native resume) instead of starting a new one.
+    #[serde(default)]
+    pub resume_session: Option<String>,
     pub idempotency_key: String,
     pub rows: u16,
     pub cols: u16,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ToolDto {
+    pub name: String,
+    pub available: bool,
+    pub program: Option<String>,
+    pub version: Option<String>,
+    pub tested: bool,
+    pub credentials_found: Option<bool>,
+    pub supports_resume: bool,
+    pub supports_extra_dirs: bool,
+    pub problem: Option<String>,
+}
+
+impl From<aim_adapters::ToolStatus> for ToolDto {
+    fn from(t: aim_adapters::ToolStatus) -> Self {
+        Self {
+            name: t.name.to_owned(),
+            available: t.available,
+            program: t.program.map(|p| p.display().to_string()),
+            version: t.version,
+            tested: t.tested,
+            credentials_found: t.credentials_found,
+            supports_resume: t.supports_resume,
+            supports_extra_dirs: t.supports_extra_dirs,
+            problem: t.problem,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct SessionDto {
+    pub id: String,
+    pub tool: String,
+    pub anchor_repo: String,
+    pub scope: String,
+    pub native_session_id: Option<String>,
+    pub created_at: String,
+    pub runs: usize,
+    pub last_run: Option<RunDto>,
 }

@@ -23,7 +23,7 @@ use axum::Router;
 use tokio::net::TcpListener;
 
 pub use error::ApiError;
-pub use state::{AppState, InstanceInfo, ShellTool};
+pub use state::{AppState, InstanceInfo, Tools};
 
 /// Builds the router: API routes plus the static UI (or a placeholder).
 pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {

@@ -1,20 +1,42 @@
 //! Sessions and runs.
 
-use aim_core::{RepoId, RunEvent, RunId, RunState, SessionId, TaskId, TaskState};
+use aim_core::{RepoId, RunEvent, RunId, RunState, SessionId, SessionScope, TaskId, TaskState};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::catalog::{NOW, parse, task_id, task_param};
 use crate::{Store, StoreError};
 
-/// Input for recording a new run (and its new session).
+/// Input for recording a new run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewRun {
     pub task: TaskId,
     pub tool: String,
     pub anchor_repo: RepoId,
+    pub scope: SessionScope,
+    /// `None` starts a new session; `Some` adds a run to that existing
+    /// session (native resume), which must match task, tool, anchor and
+    /// scope.
+    pub session: Option<SessionId>,
+    /// Provider-native conversation ID for a new session, if the tool
+    /// supports one.
+    pub native_session_id: Option<String>,
+    /// Version of the tool executable used by this run.
+    pub tool_version: Option<String>,
     pub idempotency_key: String,
     pub program: String,
     pub cwd: String,
+}
+
+/// A recorded session: one logical conversation with one tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRecord {
+    pub id: SessionId,
+    pub task_id: TaskId,
+    pub tool: String,
+    pub anchor_repo: RepoId,
+    pub scope: SessionScope,
+    pub native_session_id: Option<String>,
+    pub created_at: String,
 }
 
 /// Outcome of [`Store::begin_run`].
@@ -43,10 +65,11 @@ pub struct RunRecord {
     pub log_truncated: bool,
     pub started_at: String,
     pub ended_at: Option<String>,
+    pub tool_version: Option<String>,
 }
 
 const RUN_COLUMNS: &str = "id, session_id, task_id, idempotency_key, state, program, cwd, pid, \
-     exit_code, exit_signal, error, log_truncated, started_at, ended_at";
+     exit_code, exit_signal, error, log_truncated, started_at, ended_at, tool_version";
 
 type RawRun = (
     String,
@@ -62,6 +85,7 @@ type RawRun = (
     Option<String>,
     bool,
     String,
+    Option<String>,
     Option<String>,
 );
 
@@ -81,6 +105,7 @@ fn raw_run(r: &Row<'_>) -> rusqlite::Result<RawRun> {
         r.get(11)?,
         r.get(12)?,
         r.get(13)?,
+        r.get(14)?,
     ))
 }
 
@@ -100,6 +125,7 @@ fn run_record(raw: RawRun) -> Result<RunRecord, StoreError> {
         log_truncated,
         started_at,
         ended_at,
+        tool_version,
     ) = raw;
     Ok(RunRecord {
         id: parse(id)?,
@@ -116,6 +142,37 @@ fn run_record(raw: RawRun) -> Result<RunRecord, StoreError> {
         log_truncated,
         started_at,
         ended_at,
+        tool_version,
+    })
+}
+
+const SESSION_COLUMNS: &str =
+    "id, task_id, tool, anchor_repo, scope, native_session_id, created_at";
+
+type RawSession = (String, i64, String, String, String, Option<String>, String);
+
+fn raw_session(r: &Row<'_>) -> rusqlite::Result<RawSession> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+    ))
+}
+
+fn session_record(raw: RawSession) -> Result<SessionRecord, StoreError> {
+    let (id, task, tool, anchor, scope, native_session_id, created_at) = raw;
+    Ok(SessionRecord {
+        id: parse(id)?,
+        task_id: task_id(task)?,
+        tool,
+        anchor_repo: parse(anchor)?,
+        scope: parse(scope)?,
+        native_session_id,
+        created_at,
     })
 }
 
@@ -176,24 +233,50 @@ impl Store {
                 run: parse(run)?,
             });
         }
-        let session = SessionId::generate();
+        let session = match new.session {
+            Some(id) => {
+                let existing = tx
+                    .query_row(
+                        &format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"),
+                        [id.to_string()],
+                        raw_session,
+                    )
+                    .optional()?
+                    .ok_or(StoreError::SessionNotFound(id))?;
+                let existing = session_record(existing)?;
+                if existing.task_id != new.task
+                    || existing.tool != new.tool
+                    || existing.anchor_repo != new.anchor_repo
+                    || existing.scope != new.scope
+                {
+                    return Err(StoreError::SessionMismatch(id));
+                }
+                id
+            }
+            None => {
+                let id = SessionId::generate();
+                tx.execute(
+                    &format!(
+                        "INSERT INTO sessions (id, task_id, tool, anchor_repo, scope, \
+                         native_session_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, {NOW})"
+                    ),
+                    params![
+                        id.to_string(),
+                        task_param(new.task),
+                        new.tool,
+                        new.anchor_repo.as_str(),
+                        new.scope.as_str(),
+                        new.native_session_id,
+                    ],
+                )?;
+                id
+            }
+        };
         let run = RunId::generate();
         tx.execute(
             &format!(
-                "INSERT INTO sessions (id, task_id, tool, anchor_repo, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, {NOW})"
-            ),
-            params![
-                session.to_string(),
-                task_param(new.task),
-                new.tool,
-                new.anchor_repo.as_str()
-            ],
-        )?;
-        tx.execute(
-            &format!(
                 "INSERT INTO runs (id, session_id, task_id, idempotency_key, state, program, cwd, \
-                 started_at) VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, {NOW})"
+                 tool_version, started_at) VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, ?7, {NOW})"
             ),
             params![
                 run.to_string(),
@@ -201,11 +284,35 @@ impl Store {
                 task_param(new.task),
                 new.idempotency_key,
                 new.program,
-                new.cwd
+                new.cwd,
+                new.tool_version,
             ],
         )?;
         tx.commit()?;
         Ok(BeginRun::Created { run, session })
+    }
+
+    /// One session.
+    pub fn session(&self, id: SessionId) -> Result<Option<SessionRecord>, StoreError> {
+        self.conn
+            .query_row(
+                &format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"),
+                [id.to_string()],
+                raw_session,
+            )
+            .optional()?
+            .map(session_record)
+            .transpose()
+    }
+
+    /// Sessions of a task, newest first.
+    pub fn sessions_for_task(&self, task: TaskId) -> Result<Vec<SessionRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE task_id = ?1 \
+             ORDER BY created_at DESC, id"
+        ))?;
+        let rows = stmt.query_map([task_param(task)], raw_session)?;
+        rows.map(|r| session_record(r?)).collect()
     }
 
     /// One run.
@@ -343,6 +450,10 @@ mod tests {
             task,
             tool: "fake".into(),
             anchor_repo: RepoId::new("frontend").unwrap(),
+            scope: SessionScope::Task,
+            session: None,
+            native_session_id: Some("native-1".into()),
+            tool_version: Some("1.2.3".into()),
             idempotency_key: key.into(),
             program: "/bin/sh".into(),
             cwd: "/tmp".into(),
@@ -390,6 +501,55 @@ mod tests {
         assert!(rec.ended_at.is_some());
         assert_eq!(store.active_run(task).unwrap(), None);
         created(store.begin_run(&new_run(task, "k2")).unwrap());
+    }
+
+    #[test]
+    fn resume_reuses_a_matching_session_only() {
+        let mut store = Store::open_in_memory().unwrap();
+        let task = ready_task(&mut store);
+        let BeginRun::Created { run, session } = store.begin_run(&new_run(task, "k1")).unwrap()
+        else {
+            panic!("expected a new run");
+        };
+        let rec = store.session(session).unwrap().unwrap();
+        assert_eq!(rec.native_session_id.as_deref(), Some("native-1"));
+        assert_eq!(rec.scope, SessionScope::Task);
+        assert_eq!(
+            store.run(run).unwrap().unwrap().tool_version.as_deref(),
+            Some("1.2.3")
+        );
+        store
+            .apply_run_event(run, RunEvent::SpawnFailed, None, &RunEnd::default())
+            .unwrap();
+
+        // Same session, new run.
+        let mut resume = new_run(task, "k2");
+        resume.session = Some(session);
+        let BeginRun::Created { session: again, .. } = store.begin_run(&resume).unwrap() else {
+            panic!("expected a new run");
+        };
+        assert_eq!(again, session);
+        assert_eq!(store.sessions_for_task(task).unwrap().len(), 1);
+        assert_eq!(store.runs_for_task(task).unwrap().len(), 2);
+
+        // A different scope, tool or anchor is refused.
+        let active = store.active_run(task).unwrap().unwrap();
+        store
+            .apply_run_event(active, RunEvent::SpawnFailed, None, &RunEnd::default())
+            .unwrap();
+        let mut wrong = new_run(task, "k3");
+        wrong.session = Some(session);
+        wrong.scope = SessionScope::Anchor;
+        assert!(matches!(
+            store.begin_run(&wrong),
+            Err(StoreError::SessionMismatch(_))
+        ));
+        let mut missing = new_run(task, "k4");
+        missing.session = Some(SessionId::generate());
+        assert!(matches!(
+            store.begin_run(&missing),
+            Err(StoreError::SessionNotFound(_))
+        ));
     }
 
     #[test]
