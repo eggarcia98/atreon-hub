@@ -262,6 +262,21 @@ string_enum!(WorktreeState, "worktree" {
     Removed => "removed",
 });
 
+/// Which task worktrees a session may use besides its anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionScope {
+    /// Only the anchor worktree.
+    Anchor,
+    /// The anchor plus every other worktree of the task.
+    Task,
+}
+
+string_enum!(SessionScope, "session scope" {
+    Anchor => "anchor",
+    Task => "task",
+});
+
 /// Kind of journaled operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

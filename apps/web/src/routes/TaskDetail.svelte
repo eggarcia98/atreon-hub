@@ -6,7 +6,10 @@
     newIdempotencyKey,
     type ReleasePlan,
     type Run,
+    type Session,
+    type SessionScope,
     type Task,
+    type Tool,
   } from '../lib/api';
   import { go } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
@@ -15,6 +18,12 @@
 
   let task = $state<Task | null>(null);
   let runs = $state<Run[]>([]);
+  let sessions = $state<Session[]>([]);
+  let tools = $state<Tool[]>([]);
+  let toolName = $state('');
+  let scope = $state<SessionScope>('task');
+
+  const tool = $derived(tools.find((t) => t.name === toolName));
   let error = $state('');
   let busy = $state(false);
   let plan = $state<ReleasePlan | null>(null);
@@ -29,8 +38,14 @@
 
   async function load() {
     try {
-      [task, runs] = await Promise.all([api.task(id), api.runs(id)]);
+      [task, runs, sessions, tools] = await Promise.all([
+        api.task(id),
+        api.runs(id),
+        api.sessions(id),
+        api.tools(),
+      ]);
       if (!anchor && task) anchor = defaultAnchor(task);
+      if (!toolName) toolName = tools.find((t) => t.available)?.name ?? '';
     } catch (e) {
       error = errorMessage(e);
     }
@@ -53,12 +68,35 @@
     busy = true;
     error = '';
     try {
-      const run = await api.launch(id, anchor, newIdempotencyKey(), 32, 120);
+      const run = await api.launch(id, { tool: toolName, anchor, scope }, newIdempotencyKey());
       go(`/runs/${run.id}`);
     } catch (e) {
       error = errorMessage(e);
       busy = false;
     }
+  }
+
+  async function resume(session: Session) {
+    busy = true;
+    error = '';
+    try {
+      const run = await api.resume(id, session, newIdempotencyKey());
+      go(`/runs/${run.id}`);
+    } catch (e) {
+      error = errorMessage(e);
+      busy = false;
+    }
+  }
+
+  function canResume(session: Session): boolean {
+    const t = tools.find((x) => x.name === session.tool);
+    return (
+      !!t?.available &&
+      t.supports_resume &&
+      !!session.native_session_id &&
+      task?.state === 'ready' &&
+      !task.active_run
+    );
   }
 
   async function checkRelease() {
@@ -106,6 +144,16 @@
     {:else if task.state === 'ready'}
       <div class="row">
         <label>
+          Tool
+          <select bind:value={toolName}>
+            {#each tools as t (t.name)}
+              <option value={t.name} disabled={!t.available}>
+                {t.name}{t.version ? ` ${t.version}` : ''}{t.available ? '' : ' (unavailable)'}
+              </option>
+            {/each}
+          </select>
+        </label>
+        <label>
           Anchor worktree
           <select bind:value={anchor}>
             {#each task.members as m (m.repo_id)}
@@ -113,11 +161,25 @@
             {/each}
           </select>
         </label>
-        <button class="primary" disabled={busy || !anchor} onclick={launch}>Start shell</button>
+        {#if tool?.supports_extra_dirs && task.members.length > 1}
+          <label>
+            Access
+            <select bind:value={scope}>
+              <option value="task">All task worktrees</option>
+              <option value="anchor">Anchor only</option>
+            </select>
+          </label>
+        {/if}
+        <button class="primary" disabled={busy || !anchor || !tool?.available} onclick={launch}>
+          Start {toolName}
+        </button>
       </div>
+      {#if tool?.problem}<p class="warn-text">⚠ {tool.problem}</p>{/if}
       <p class="muted">
-        Starts an interactive shell in the anchor worktree. Native agents (Claude Code, Codex,
-        OpenCode) arrive in the next phase.
+        The agent starts in the anchor worktree
+        {#if tool?.supports_extra_dirs && scope === 'task' && task.members.length > 1}
+          and may also use the other task worktrees
+        {/if}. Its own approval prompts stay in charge of what it does.
       </p>
     {:else}
       <p class="muted">Agents can only start while the task is ready.</p>
@@ -187,17 +249,53 @@
   </div>
 
   <div class="card">
+    <h2>Sessions</h2>
+    {#if sessions.length === 0}
+      <p class="muted">No sessions yet.</p>
+    {:else}
+      <table>
+        <thead>
+          <tr><th>Tool</th><th>Anchor</th><th>Access</th><th>Runs</th><th>Last run</th><th></th></tr>
+        </thead>
+        <tbody>
+          {#each sessions as s (s.id)}
+            <tr>
+              <td>{s.tool}</td>
+              <td>{s.anchor_repo}</td>
+              <td>{s.scope === 'task' ? 'all worktrees' : 'anchor only'}</td>
+              <td>{s.runs}</td>
+              <td>
+                {#if s.last_run}
+                  <StateBadge state={s.last_run.state} />
+                  <a href="#/runs/{s.last_run.id}">view</a>
+                {/if}
+              </td>
+              <td>
+                {#if canResume(s)}
+                  <button disabled={busy} onclick={() => resume(s)}>Resume</button>
+                {/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      <p class="muted">Resume continues that exact conversation in a new run.</p>
+    {/if}
+  </div>
+
+  <div class="card">
     <h2>Runs</h2>
     {#if runs.length === 0}
       <p class="muted">No runs yet.</p>
     {:else}
       <table>
-        <thead><tr><th>Started</th><th>State</th><th>Exit</th><th></th></tr></thead>
+        <thead><tr><th>Started</th><th>State</th><th>Version</th><th>Exit</th><th></th></tr></thead>
         <tbody>
           {#each runs as run (run.id)}
             <tr>
               <td>{new Date(run.started_at).toLocaleString()}</td>
               <td><StateBadge state={run.state} /></td>
+              <td class="mono">{run.tool_version ?? ''}</td>
               <td class="mono">
                 {run.exit_code ?? ''}{run.exit_signal ? `signal ${run.exit_signal}` : ''}
               </td>
@@ -228,6 +326,10 @@
 
   .path {
     word-break: break-all;
+  }
+
+  .warn-text {
+    color: var(--warn);
   }
 
   .plan {

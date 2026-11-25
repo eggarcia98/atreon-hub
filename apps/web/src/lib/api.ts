@@ -50,6 +50,32 @@ export type Run = {
   log_truncated: boolean;
   started_at: string;
   ended_at: string | null;
+  tool_version: string | null;
+};
+
+export type Tool = {
+  name: string;
+  available: boolean;
+  program: string | null;
+  version: string | null;
+  tested: boolean;
+  credentials_found: boolean | null;
+  supports_resume: boolean;
+  supports_extra_dirs: boolean;
+  problem: string | null;
+};
+
+export type SessionScope = 'task' | 'anchor';
+
+export type Session = {
+  id: string;
+  tool: string;
+  anchor_repo: string;
+  scope: SessionScope;
+  native_session_id: string | null;
+  created_at: string;
+  runs: number;
+  last_run: Run | null;
 };
 
 export type ReleasePlan = {
@@ -143,14 +169,27 @@ export const api = {
   releasePlan: (id: number) => request<ReleasePlan>('GET', `/tasks/${id}/release-plan`),
   releaseTask: (id: number) => request<Task>('POST', `/tasks/${id}/release`),
 
+  tools: () => request<Tool[]>('GET', '/tools'),
   runs: (task: number) => request<Run[]>('GET', `/tasks/${task}/runs`),
-  launch: (task: number, anchor: string, idempotencyKey: string, rows: number, cols: number) =>
+  sessions: (task: number) => request<Session[]>('GET', `/tasks/${task}/sessions`),
+  launch: (
+    task: number,
+    options: { tool: string; anchor: string; scope: SessionScope },
+    idempotencyKey: string,
+  ) =>
     request<Run>('POST', `/tasks/${task}/runs`, {
-      tool: 'shell',
-      anchor,
+      ...options,
       idempotency_key: idempotencyKey,
-      rows,
-      cols,
+      rows: 32,
+      cols: 120,
+    }),
+  resume: (task: number, session: Session, idempotencyKey: string) =>
+    request<Run>('POST', `/tasks/${task}/runs`, {
+      tool: session.tool,
+      resume_session: session.id,
+      idempotency_key: idempotencyKey,
+      rows: 32,
+      cols: 120,
     }),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),

@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aim_api::{AppState, InstanceInfo, ShellTool};
+use aim_api::{AppState, InstanceInfo, Tools};
 use aim_instance::Config;
 use aim_runtime::{RuntimeConfig, Supervisor};
 use aim_store::Store;
@@ -36,6 +36,26 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         eprintln!("run {run} was unfinished when the previous server stopped; marked interrupted");
     }
 
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME is not set for the service user")?;
+    let tools = Tools::detect(&home);
+    match &tools.claude {
+        Ok(claude) => {
+            let status = claude.status();
+            eprintln!(
+                "Claude Code {} at {}{}",
+                claude.version(),
+                claude.program().display(),
+                status
+                    .problem
+                    .map(|p| format!(" (warning: {p})"))
+                    .unwrap_or_default()
+            );
+        }
+        Err(why) => eprintln!("Claude Code unavailable: {why}"),
+    }
+
     let instance = InstanceInfo {
         name: config.instance.name.clone(),
         id: config.instance.id,
@@ -46,7 +66,7 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         supervisor,
         config.auth.token.clone(),
         instance,
-        ShellTool::detect(),
+        tools,
     );
 
     let runtime = tokio::runtime::Builder::new_multi_thread()

@@ -19,9 +19,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "aim-adapters"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "aim-api"
 version = "0.1.0"
 dependencies = [
+ "aim-adapters",
  "aim-core",
  "aim-instance",
  "aim-runtime",

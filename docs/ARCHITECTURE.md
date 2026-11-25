@@ -51,7 +51,9 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET, POST /tasks`, `GET /tasks/{id}` | List, create (provision) and inspect tasks |
 | `POST /tasks/{id}/close`, `/reopen`, `/retry` | Lifecycle transitions |
 | `GET /tasks/{id}/release-plan`, `POST /tasks/{id}/release` | Release checks (read-only), then removal |
-| `GET, POST /tasks/{id}/runs` | List runs; launch with an idempotency key |
+| `GET /tools` | Available tools with version, tested status, credentials presence and supported modes |
+| `GET, POST /tasks/{id}/runs` | List runs; launch a tool (`tool`, `anchor`, `scope`) or resume a session (`resume_session`), with an idempotency key |
+| `GET /tasks/{id}/sessions` | Sessions with tool, anchor, scope, native ID and last run |
 | `GET /runs/{id}`, `POST /runs/{id}/stop` | Inspect and stop a run |
 | `GET /runs/{id}/terminal` | Terminal WebSocket (protocol documented in `crates/aim-api/src/terminal.rs`) |
 

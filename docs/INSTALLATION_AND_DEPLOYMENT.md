@@ -52,7 +52,7 @@ Paths are examples. The server resolves every absolute path from its explicit co
 
 ## Running the instances
 
-**Development (MVP milestone 1).** Build from source as the developer, copy the binary into `/home/ai-manager-dev/.local/bin/`, and start it explicitly:
+**Development (MVP milestone 1).** Build from source as the developer and install the result for the development user with `scripts/deploy-dev.sh` (it uses `sudo` only for the install steps and never touches production), then start the server explicitly:
 
 ```sh
 sudo -u ai-manager-dev /home/ai-manager-dev/.local/bin/ai-manager serve \

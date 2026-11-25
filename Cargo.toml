@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/aim-adapters",
     "crates/aim-api",
     "crates/aim-core",
     "crates/aim-instance",
@@ -17,6 +18,7 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+aim-adapters = { path = "crates/aim-adapters" }
 aim-api = { path = "crates/aim-api" }
 aim-core = { path = "crates/aim-core" }
 aim-instance = { path = "crates/aim-instance" }

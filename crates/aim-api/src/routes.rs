@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use aim_core::{RepoId, RunId, TaskId};
+use aim_adapters::{ClaudeCode, SessionMode};
+use aim_core::{RepoId, RunId, SessionId, SessionScope, TaskId};
 use aim_runtime::{LaunchRequest, Launched, TermSize};
 use aim_workspace::MemberRequest;
 use axum::extract::{Path, State};
@@ -14,13 +15,10 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dto::{
     CreateRepository, CreateTask, InstanceDto, Launch, ReleasePlanDto, RepositoryDto, RunDto,
-    TaskDto,
+    SessionDto, TaskDto, ToolDto,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, terminal};
-
-/// Name of the only tool available before native adapters exist.
-const SHELL_TOOL: &str = "shell";
 
 pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
@@ -38,6 +36,8 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/tasks/{id}/release-plan", get(release_plan))
         .route("/tasks/{id}/release", post(release_task))
         .route("/tasks/{id}/runs", get(list_runs).post(launch))
+        .route("/tasks/{id}/sessions", get(list_sessions))
+        .route("/tools", get(list_tools))
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
         // Applies to every route above; the terminal route below
@@ -279,39 +279,234 @@ async fn launch(
     Path(id): Path<u64>,
     Json(body): Json<Launch>,
 ) -> Result<(StatusCode, Json<RunDto>), ApiError> {
-    blocking(&state, move |inner| {
-        let task = task_id(id)?;
-        let anchor = repo_id(&body.anchor)?;
-        if body.tool != SHELL_TOOL {
+    blocking(&state, move |inner| launch_blocking(inner, id, body)).await
+}
+
+/// Resolves the tool, anchor, scope and session for a launch request, builds
+/// the native command and hands it to the supervisor.
+fn launch_blocking(
+    inner: &StateInner,
+    id: u64,
+    body: Launch,
+) -> Result<(StatusCode, Json<RunDto>), ApiError> {
+    let task = task_id(id)?;
+    let size = TermSize::new(body.rows, body.cols)?;
+    let ws = inner.workspace();
+    let record = ws.task(task)?;
+
+    // New session, or the exact session to resume.
+    let resume = match body.resume_session.as_deref() {
+        Some(raw) => {
+            let sid: SessionId = raw
+                .parse()
+                .map_err(|e: aim_core::IdError| ApiError::invalid(e.to_string()))?;
+            let session = ws
+                .store()
+                .session(sid)?
+                .filter(|s| s.task_id == task)
+                .ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::NOT_FOUND,
+                        "not_found",
+                        "no such session in this task",
+                    )
+                })?;
+            if session.tool != body.tool {
+                return Err(ApiError::invalid(format!(
+                    "session {sid} belongs to {}, not {}",
+                    session.tool, body.tool
+                )));
+            }
+            Some(session)
+        }
+        None => None,
+    };
+    let anchor = match (&resume, body.anchor.as_deref()) {
+        (Some(s), None) => s.anchor_repo.clone(),
+        (Some(s), Some(a)) if s.anchor_repo.as_str() == a => s.anchor_repo.clone(),
+        (Some(s), Some(_)) => {
             return Err(ApiError::invalid(format!(
-                "unsupported tool {:?}; available: {SHELL_TOOL}",
-                body.tool
+                "a resumed session keeps its anchor ({})",
+                s.anchor_repo
             )));
         }
-        let size = TermSize::new(body.rows, body.cols)?;
-        let ws = inner.workspace();
-        let cwd = ws.launch_dir(task, &anchor)?;
-        let shell = &inner.shell;
-        let launched = inner.supervisor.launch(LaunchRequest {
-            task,
-            tool: SHELL_TOOL.into(),
-            anchor,
-            idempotency_key: body.idempotency_key,
-            program: shell.program.clone(),
-            args: shell.args.clone(),
-            cwd,
-            env: shell.env.clone(),
-            size,
-        })?;
-        let record = ws
-            .store()
-            .run(launched.run_id())?
-            .ok_or_else(|| ApiError::internal("launched run is not recorded"))?;
-        let status = match launched {
-            Launched::Started(_) => StatusCode::CREATED,
-            Launched::Existing(_) => StatusCode::OK,
+        (None, Some(a)) => repo_id(a)?,
+        (None, None) => return Err(ApiError::invalid("anchor is required")),
+    };
+    let scope = match (&resume, body.scope.as_deref()) {
+        (Some(s), None) => s.scope,
+        (Some(s), Some(raw)) if s.scope.as_str() == raw => s.scope,
+        (Some(s), Some(_)) => {
+            return Err(ApiError::invalid(format!(
+                "a resumed session keeps its scope ({})",
+                s.scope
+            )));
+        }
+        (None, None) => SessionScope::Task,
+        (None, Some(raw)) => raw
+            .parse()
+            .map_err(|e: aim_core::UnknownState| ApiError::invalid(e.to_string()))?,
+    };
+
+    // The anchor and, for a task-wide scope, every other worktree are
+    // verified against the registry and Git before use.
+    let cwd = ws.launch_dir(task, &anchor)?;
+    let extra_dirs = match scope {
+        SessionScope::Anchor => Vec::new(),
+        SessionScope::Task => record
+            .members
+            .iter()
+            .filter(|m| m.repo_id != anchor)
+            .map(|m| ws.launch_dir(task, &m.repo_id))
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+
+    let (command, native_session_id) = match body.tool.as_str() {
+        aim_adapters::SHELL => {
+            if resume.is_some() {
+                return Err(ApiError::invalid("the shell has no conversation to resume"));
+            }
+            let mode = SessionMode::New {
+                native_id: String::new(),
+            };
+            (
+                inner.tools.shell.command(&mode).map_err(adapter_error)?,
+                None,
+            )
+        }
+        aim_adapters::CLAUDE_CODE => {
+            let claude = inner.tools.claude.as_ref().map_err(|why| {
+                ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone())
+            })?;
+            // Re-detect so the version that actually runs is recorded.
+            let claude = claude.refresh().map_err(adapter_error)?;
+            match &resume {
+                Some(session) => {
+                    let native_id = session.native_session_id.clone().ok_or_else(|| {
+                        ApiError::new(
+                            StatusCode::CONFLICT,
+                            "conflict",
+                            "this session has no recorded native ID to resume",
+                        )
+                    })?;
+                    (
+                        claude.command(&SessionMode::Resume { native_id }, &extra_dirs),
+                        None,
+                    )
+                }
+                None => {
+                    let native_id = ClaudeCode::new_session_id();
+                    (
+                        claude.command(
+                            &SessionMode::New {
+                                native_id: native_id.clone(),
+                            },
+                            &extra_dirs,
+                        ),
+                        Some(native_id),
+                    )
+                }
+            }
+        }
+        other => {
+            return Err(ApiError::invalid(format!(
+                "unsupported tool {other:?}; available: {}, {}",
+                aim_adapters::SHELL,
+                aim_adapters::CLAUDE_CODE
+            )));
+        }
+    };
+
+    let launched = inner.supervisor.launch(LaunchRequest {
+        task,
+        tool: body.tool.clone(),
+        anchor,
+        scope,
+        session: resume.as_ref().map(|s| s.id),
+        native_session_id,
+        tool_version: command.version.clone(),
+        idempotency_key: body.idempotency_key,
+        program: command.program,
+        args: command.args,
+        cwd,
+        env: command.env,
+        size,
+    })?;
+    let run = ws
+        .store()
+        .run(launched.run_id())?
+        .ok_or_else(|| ApiError::internal("launched run is not recorded"))?;
+    let status = match launched {
+        Launched::Started(_) => StatusCode::CREATED,
+        Launched::Existing(_) => StatusCode::OK,
+    };
+    Ok((status, Json(run.into())))
+}
+
+fn adapter_error(e: aim_adapters::AdapterError) -> ApiError {
+    match e {
+        aim_adapters::AdapterError::Unsupported { .. } => ApiError::invalid(e.to_string()),
+        _ => ApiError::new(StatusCode::CONFLICT, "tool_unavailable", e.to_string()),
+    }
+}
+
+async fn list_tools(State(state): State<AppState>) -> Result<Json<Vec<ToolDto>>, ApiError> {
+    blocking(&state, |inner| {
+        let claude = match &inner.tools.claude {
+            // Re-detect so the reported version and credentials are current.
+            Ok(c) => match c.refresh() {
+                Ok(fresh) => fresh.status(),
+                Err(e) => unavailable(aim_adapters::CLAUDE_CODE, e.to_string()),
+            },
+            Err(why) => unavailable(aim_adapters::CLAUDE_CODE, why.clone()),
         };
-        Ok((status, Json(record.into())))
+        Ok(Json(vec![claude.into(), inner.tools.shell.status().into()]))
+    })
+    .await
+}
+
+fn unavailable(name: &'static str, problem: String) -> aim_adapters::ToolStatus {
+    aim_adapters::ToolStatus {
+        name,
+        available: false,
+        program: None,
+        version: None,
+        tested: false,
+        credentials_found: None,
+        supports_resume: false,
+        supports_extra_dirs: false,
+        problem: Some(problem),
+    }
+}
+
+async fn list_sessions(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+) -> Result<Json<Vec<SessionDto>>, ApiError> {
+    blocking(&state, move |inner| {
+        let task = task_id(id)?;
+        let ws = inner.workspace();
+        ws.task(task)?;
+        let runs = ws.store().runs_for_task(task)?;
+        let sessions = ws.store().sessions_for_task(task)?;
+        let out = sessions
+            .into_iter()
+            .map(|s| {
+                let mine: Vec<_> = runs.iter().filter(|r| r.session_id == s.id).collect();
+                SessionDto {
+                    id: s.id.to_string(),
+                    tool: s.tool,
+                    anchor_repo: s.anchor_repo.to_string(),
+                    scope: s.scope.to_string(),
+                    native_session_id: s.native_session_id,
+                    created_at: s.created_at,
+                    runs: mine.len(),
+                    // Runs are ordered newest first.
+                    last_run: mine.first().map(|r| (*r).clone().into()),
+                }
+            })
+            .collect();
+        Ok(Json(out))
     })
     .await
 }
