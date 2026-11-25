@@ -148,7 +148,7 @@ fn main() -> ExitCode {
     match result {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("error: {err:#}");
+            eprintln!("error: {}", describe(&err));
             ExitCode::FAILURE
         }
     }
@@ -184,4 +184,55 @@ pub(crate) fn open_workspace(config_path: &std::path::Path) -> Result<Workspace>
         eprintln!("reconciled: {action}");
     }
     Ok(ws)
+}
+
+/// Joins an error and its causes with ": ", skipping a cause whose text the
+/// message already contains. Several errors include their cause in their
+/// own message, which `{:#}` would otherwise print twice.
+fn describe(err: &anyhow::Error) -> String {
+    let mut out = String::new();
+    for cause in err.chain() {
+        let text = cause.to_string();
+        if out.contains(&text) {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(": ");
+        }
+        out.push_str(&text);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::describe;
+    use std::io;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("/etc/x.toml: {source}")]
+    struct WithPath {
+        #[source]
+        source: io::Error,
+    }
+
+    #[test]
+    fn repeated_causes_are_printed_once() {
+        let inner = WithPath {
+            source: io::Error::new(io::ErrorKind::NotFound, "config file not found"),
+        };
+        let err = anyhow::Error::new(inner).context("could not load config");
+        assert_eq!(
+            describe(&err),
+            "could not load config: /etc/x.toml: config file not found"
+        );
+    }
+
+    #[test]
+    fn distinct_causes_are_all_kept() {
+        let err = anyhow::anyhow!("low level")
+            .context("middle")
+            .context("top");
+        assert_eq!(describe(&err), "top: middle: low level");
+    }
 }
