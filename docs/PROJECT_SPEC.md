@@ -1,6 +1,6 @@
-# MVP: manage native agent sessions from a Mac
+# MVP: run and direct native agent sessions from any client
 
-One developer can clone repositories into a managed catalog, create a task with one Git worktree per selected repository, explicitly launch Claude Code, Codex or OpenCode on Ubuntu, close the Mac client, and return later to the same live terminal or the task's recorded state. The manager does not make AI decisions.
+One developer can clone repositories into a managed catalog, create a task with one Git worktree per selected repository, explicitly launch Claude Code, Codex or OpenCode on a Linux server, close the client, and return later to the same live terminal or the task's recorded state. The manager does not make AI decisions.
 
 ## Priorities
 
@@ -20,7 +20,7 @@ The MVP is a developer tool for one trusted operator. Agents run as the instance
 3. Select an agent and scope. Show the anchor worktree (the launch directory) and whether native resume is available. Start only on explicit user action.
 4. Close the browser or desktop client at any time; the agent keeps running. Reopen it, see the same terminal screen and continue. If the server restarted, the run is shown as interrupted; explicitly resume the native session when supported, or start a fresh session with reviewed handoff text.
 5. Record task-local findings from the UI, or ask the agent to record one; the agent uses the `atreon finding add` command. Close the task without deleting anything; release its worktrees later as a separate, confirmed operation.
-6. Reach the manager and any Ubuntu development port from the Mac through a loopback SSH forward, optionally over Tailscale. Closing a tunnel does not stop a service or agent.
+6. Reach the hub and any server development port from the client through a loopback SSH forward, optionally over Tailscale. Closing a tunnel does not stop a service or agent.
 
 The MVP supports a production instance and a separate development instance from the same codebase, as defined in [installation and deployment](INSTALLATION_AND_DEPLOYMENT.md).
 
@@ -34,7 +34,7 @@ The MVP supports a production instance and a separate development instance from 
 | MVP-04 | A server restart or crash leaves the run history on disk and marks unfinished runs `interrupted`; nothing is rerun automatically and no process memory is claimed to be recovered. |
 | MVP-05 | Findings have stable IDs, a task repository, origin, type, severity and status; they remain visible after closing or releasing the task. |
 | MVP-06 | Release never removes a worktree that has an active run, tracked changes, untracked files, an unfinished Git operation, a lock, or commits not reachable from a branch. Ignored files that will be deleted are listed before confirmation. No forced removal; branches and base checkouts are never deleted. A failed release leaves the task closed and can be retried. |
-| MVP-07 | A chosen development port is reachable on Mac loopback through SSH, including over Tailscale where configured, without binding any service publicly. |
+| MVP-07 | A chosen development port is reachable on client loopback through SSH, including over Tailscale where configured, without binding any service publicly. |
 | MVP-08 | Manager operations and recovery make no model calls. Agent launch, native resume and handoff delivery require explicit user action. |
 | MVP-09 | Development and production instances run concurrently with separate Linux users, configs, roots, databases, Git clones, native agent state, ports and tokens. Overlapping roots are refused at startup. A token for one instance is rejected by the other. |
 | MVP-10 | Installing or upgrading preserves instance data; development builds and tests never modify production. |

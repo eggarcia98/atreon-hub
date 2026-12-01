@@ -1,6 +1,6 @@
 # Launch native tools from an explicit anchor worktree
 
-The manager launches installed tools on Ubuntu as the instance's service user. It never substitutes model APIs or emulates native resume.
+The hub launches installed tools on the server as the instance's service user. It never substitutes model APIs or emulates native resume.
 
 ## Anchor selection
 

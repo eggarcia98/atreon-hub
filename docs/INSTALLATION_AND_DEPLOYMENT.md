@@ -7,13 +7,13 @@ The GitHub repository is the source project, not an instance. One codebase produ
 | Context | Linux user (example) | Purpose |
 |---|---|---|
 | Source development agent | The developer's normal user (for example `atreon`) | Edits this repository and runs builds and tests |
-| Development instance and its agents | `ai-manager-dev` | Exercises the hub with disposable fixture repositories |
+| Development instance and its agents | A dedicated user, for example `atreon-dev` | Exercises the hub with disposable fixture repositories |
 | Production instance and its agents | By default the developer's normal user; a dedicated user when `--user` is given | Manages real projects and sessions |
 
 The development instance runs under its own non-root Linux user with its own home directory (`0700`), which keeps its native agent state (for example `~/.claude`), Git credentials and instance files apart.
 
-**Accepted risk (owner decision).** By default the production instance runs as the owner's own login user, not a dedicated one. As a result:
-- production agents use the owner's home, Git and SSH credentials, and native tool state (`~/.claude`, `~/.codex`, …);
+**Security note.** By default `atreon install` runs an instance as the user who invoked it, which is simple but shares that user's environment. As a result:
+- the instance's agents use that user's home, Git and SSH credentials, and native tool state (`~/.claude`, `~/.codex`, …);
 - source development agents, which run as the same user, can read the production config (including its token), database, repositories and findings.
 
 Instances stay separate in everything the hub controls: managed root, database, port, token and systemd unit. `atreon install --user <name>` installs an instance under a dedicated user instead (and creates it if needed) for full separation.
@@ -21,7 +21,7 @@ Instances stay separate in everything the hub controls: managed root, database, 
 ## Canonical example
 
 ```text
-/home/atreon/                                   # owner's user; runs production
+/home/<user>/                                   # your user; runs production
   development/ai-session-manager/               # source checkout
   .local/bin/atreon                             # installed release (atreon.prev after an upgrade)
   .local/share/atreon-web/                      # installed web UI
@@ -31,10 +31,10 @@ Instances stay separate in everything the hub controls: managed root, database, 
     tasks/
     data/manager.db
   .local/state/atreon/prod/backups/             # backups
-/home/ai-manager-dev/
+/home/atreon-dev/
   .local/bin/atreon                             # development build
   .config/atreon/config.toml
-  .local/share/ai-manager/                      # development managed root (created before the rename)
+  .local/share/atreon/                          # development managed root
     repositories/frontend/                      # fixture repository
     tasks/task-101/frontend/
     tasks/task-101/.atreon/
@@ -59,12 +59,12 @@ Paths are examples. The server resolves every absolute path from its explicit co
 
 ## Running the instances
 
-**Development (MVP milestone 1).** Build from source as the developer and install the result for the development user with `scripts/deploy-dev.sh` (it uses `sudo` only for the install steps and never touches production), then start the server explicitly:
+**Development (MVP milestone 1).** Build from source as the developer and install the result for the development user with `scripts/deploy-dev.sh` (set `ATREON_DEV_USER` if that user is not `atreon-dev`; it uses `sudo` only for the install steps and never touches production), then start the server explicitly:
 
 ```sh
-sudo -u ai-manager-dev /home/ai-manager-dev/.local/bin/atreon serve \
-  --config /home/ai-manager-dev/.config/atreon/config.toml \
-  --web-dir /home/ai-manager-dev/.local/share/atreon-web
+sudo -iu atreon-dev /home/atreon-dev/.local/bin/atreon serve \
+  --config /home/atreon-dev/.config/atreon/config.toml \
+  --web-dir /home/atreon-dev/.local/share/atreon-web
 ```
 
 `--web-dir` points to a copy of the built UI (`pnpm web:build` produces `apps/web/dist`). Print the token to paste into the UI with `atreon instance token`; only the service user can read it. A development build never replaces the production binary.
@@ -77,7 +77,7 @@ For UI development, `pnpm web:dev` serves the UI on `127.0.0.1:5173` and proxies
 cargo build --release -p atreon
 pnpm web:build
 sudo target/release/atreon install --instance prod --web-dir apps/web/dist \
-  --exclude /home/ai-manager-dev/.local/share/ai-manager
+  --exclude /home/atreon-dev/.local/share/atreon
 ```
 
 `install` (add `--dry-run` to print the plan without changing anything):
@@ -125,9 +125,9 @@ Supply-chain rules live in `pnpm-workspace.yaml` and apply to every install:
 
 Commit `pnpm-lock.yaml` and install with `pnpm install --frozen-lockfile` in CI. Common commands from the repository root: `pnpm install`, `pnpm web:build`, `pnpm web:check`, `pnpm web:dev`.
 
-## Mac access
+## Client access
 
-Use one connection profile per instance, with distinct Mac loopback ports (for example 17400 → 7400 for production and 17401 → 7401 for development), each with its own token. Forward them over SSH, optionally through Tailscale, with host-key checking enabled. The UI clearly shows which instance it is connected to. No public binding is required.
+Any machine with a modern browser and an SSH client can connect: Windows 10 and later (built-in OpenSSH), macOS and Linux. Use one connection profile per instance, with distinct local ports (for example 17400 → 7400 for production and 17401 → 7401 for development), each with its own token. Forward them over SSH, optionally through Tailscale, with host-key checking enabled. The UI clearly shows which instance it is connected to. No public binding is required.
 
 ## MVP acceptance evidence
 

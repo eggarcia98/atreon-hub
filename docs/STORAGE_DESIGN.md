@@ -1,6 +1,6 @@
 # One global catalog; one private directory per task
 
-All paths below are relative to one explicitly configured, instance-specific managed root on Ubuntu. The application source tree is never a managed root.
+All paths below are relative to one explicitly configured, instance-specific managed root on the server. The application source tree is never a managed root.
 
 ```text
 <managed-root>/

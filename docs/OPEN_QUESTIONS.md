@@ -17,7 +17,7 @@ The stack, directory layout, task-local findings, three native adapters, functio
 | Run states | `starting`, `running`, `succeeded`, `failed`, `stopped`, `interrupted`. No `uncertain` in the MVP. |
 | Release safety | Block on active runs, changes, untracked files, locks, in-progress operations and detached unreachable HEAD; list ignored files before confirmation; never force; keep branches. |
 | Repository catalog | Managed clone from an explicit URL; fetch only on request; no external checkout adoption. |
-| Development instance | Runs as `ai-manager-dev`, created once by the operator, starting with the Claude Code adapter phase. |
+| Development instance | Runs as a dedicated user (for example `atreon-dev`), created once by the operator. |
 
 ## Open questions
 
@@ -34,4 +34,4 @@ Repository-global findings and cross-task aggregation; ticket promotion, creatio
 
 ## Approval
 
-Review the [project spec](PROJECT_SPEC.md) and the decisions above. Implementation requires explicit owner approval, phase by phase.
+Review the [project spec](PROJECT_SPEC.md) and the decisions above. Implementation proceeds phase by phase, each approved by the project owner.

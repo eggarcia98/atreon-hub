@@ -1,6 +1,6 @@
-# Ubuntu owns execution; the Mac can disconnect
+# The server owns execution; clients can disconnect
 
-The backend is Rust: Axum for HTTP/WebSocket and Tokio for asynchronous I/O and process supervision. The client is a Svelte 5 / Vite web UI. In the MVP it is first used in a normal browser on the Mac through an SSH tunnel; a Tauri 2 desktop shell wraps the same UI later in the MVP. Desktop-only helpers are optional and never required for core workflows.
+The backend is Rust: Axum for HTTP/WebSocket and Tokio for asynchronous I/O and process supervision. The client is a Svelte 5 / Vite web UI. It runs in any modern browser on Windows, macOS or Linux, reached through an SSH tunnel; a Tauri 2 desktop app wraps the same UI. Desktop-only helpers are optional and never required for core workflows.
 
 ## One server process per instance
 
@@ -32,10 +32,10 @@ The pre-exec step that makes the PTY the controlling terminal requires `unsafe` 
 
 ## Connection and trust
 
-- Bind the server to Ubuntu loopback only (`127.0.0.1`). Reach it from the Mac through SSH local forwarding.
+- Bind the server to loopback only (`127.0.0.1`). Clients reach it through SSH local forwarding.
 - Every API request carries the instance's **bearer token**: a long random secret stored in the instance `config.toml`, sent in the `Authorization` header. Browsers cannot set headers on WebSocket connections, so the terminal WebSocket authenticates with the token in its first message and is closed if that message is missing or wrong. Static UI assets need no token.
 - The browser UI keeps the token in `localStorage`. Browser storage is separated by origin, and the origin includes the port, so the production (`127.0.0.1:17400`) and development (`127.0.0.1:17401`) profiles never see each other's token. No cookies are used. That removes the need for CSRF protection: CSRF is an attack in which another website open in the browser triggers requests that automatically carry the user's cookies.
-- Run the server and agents as the instance's non-root service user. Keep provider credentials on Ubuntu, out of API payloads, logs and handoff text. Never transmit Mac credentials to an agent.
+- Run the server and agents as the instance's non-root service user. Keep provider credentials on the server, out of API payloads, logs and handoff text. Never transmit client credentials to an agent.
 - Launch tools by absolute executable path with an explicit argument vector and a controlled environment. Never build shell command strings from task names, refs, paths or prompts.
 - Treat repository content, terminal escape sequences and agent output as untrusted data. Do not expose the managed root as a general file server.
 - See the [trust model](PROJECT_SPEC.md#trust-model): agents can reach the server and use the service user's files. This is accepted for the MVP.
@@ -65,15 +65,15 @@ Blocking work (Git, SQLite, process control) runs on a blocking thread pool, nev
 
 ## Port forwarding
 
-Use an SSH local forward from the Mac. For example, with the production manager on Ubuntu loopback port 7400 and a dev server on 3000:
+Use an SSH local forward from the client machine; OpenSSH ships with Windows 10 and later, macOS and Linux. For example, with the production instance on server loopback port 7400 and a dev server on 3000:
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:17400:127.0.0.1:7400 \
-  -L 127.0.0.1:13000:127.0.0.1:3000 user@ubuntu-host
+  -L 127.0.0.1:13000:127.0.0.1:3000 user@server-host
 ```
 
-Open the manager at `http://127.0.0.1:17400` and the dev service at `http://127.0.0.1:13000` on the Mac. On a tailnet, replace `ubuntu-host` with the Tailscale name or address. Tailscale is an alternative network path, not a reason to bind either service publicly. Keep SSH host-key checking enabled. A successful forward does not prove that the remote service is listening; the UI checks reachability separately. The manager stores forward definitions per task and shows the matching `ssh` command; it does not run tunnels or change firewalls in the MVP.
+Open the hub at `http://127.0.0.1:17400` and the dev service at `http://127.0.0.1:13000` on the client. On a tailnet, replace `server-host` with the Tailscale name or address. Tailscale is an alternative network path, not a reason to bind either service publicly. Keep SSH host-key checking enabled. A successful forward does not prove that the remote service is listening; the UI checks reachability separately. The manager stores forward definitions per task and shows the matching `ssh` command; it does not run tunnels or change firewalls in the MVP.
 
 See [OpenSSH local forwarding](https://man.openbsd.org/ssh#L) and [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh).
 
@@ -90,6 +90,6 @@ These items are planned after the first functional UI ↔ server version. They a
 | Split `serve` into `api` and `runtime` processes | Restarting or upgrading the API no longer interrupts agents. Requires a Unix socket between the two, peer-credential checks (`SO_PEERCRED`, a Linux socket option that reports which user is on the other end) and a protocol version check. |
 | systemd `KillMode=control-group` for the runtime | A *cgroup* is a kernel group that contains a process and all its descendants. systemd can then stop every agent process and confirm it, replacing the best-effort `PR_SET_PDEATHSIG` approach. |
 | Agent confinement with Landlock | Landlock is a Linux kernel feature that lets a process restrict, without root, which directories it and its children can access. Limit agents to the anchor, the selected worktrees and their native state, excluding `.atreon/`, other tasks and the database. |
-| Per-client revocable tokens, Mac Keychain storage | Revoke one device without rotating the instance token. |
+| Per-client revocable tokens, OS credential-store storage | Revoke one device without rotating the instance token. |
 | Origin and `Host` header checks | Defense against DNS-rebinding style access from a browser. |
 | Hardened Git invocation by the manager | Run Git with hooks disabled and risky repository config overridden, so content written by an agent into `.git/` cannot run code through the manager. |

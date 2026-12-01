@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Build from this source checkout and install the result for the development
-# instance user (ai-manager-dev, or $ATREON_DEV_USER). Never touches the
+# instance user ($ATREON_DEV_USER, default atreon-dev). Never touches the
 # production user.
 #
 # Usage: scripts/deploy-dev.sh
 # Then restart the development server (see docs/INSTALLATION_AND_DEPLOYMENT.md).
 set -euo pipefail
 
-DEV_USER=${ATREON_DEV_USER:-ai-manager-dev}
+DEV_USER=${ATREON_DEV_USER:-atreon-dev}
 DEV_HOME=/home/$DEV_USER
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
