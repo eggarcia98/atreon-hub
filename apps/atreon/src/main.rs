@@ -123,6 +123,20 @@ enum RepoCommand {
     },
     /// List repositories in the catalog.
     List,
+    /// Clone again a repository whose clone failed, optionally from another
+    /// URL (for example the SSH URL instead of HTTPS).
+    Retry {
+        #[arg(long)]
+        id: RepoId,
+        #[arg(long)]
+        url: Option<String>,
+    },
+    /// Remove a repository from the catalog and delete its base checkout.
+    /// Refused while any task uses it.
+    Remove {
+        #[arg(long)]
+        id: RepoId,
+    },
 }
 
 #[derive(Debug, Subcommand)]

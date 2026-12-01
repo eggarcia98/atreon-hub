@@ -181,6 +181,91 @@ impl Store {
         Ok(())
     }
 
+    /// Starts another clone attempt of a repository whose clone failed,
+    /// optionally with a different remote URL.
+    pub fn begin_retry_clone(
+        &mut self,
+        id: &RepoId,
+        remote_url: Option<&str>,
+    ) -> Result<OperationId, StoreError> {
+        let tx = self.conn.transaction()?;
+        let state: Option<String> = tx
+            .query_row(
+                "SELECT state FROM repositories WHERE id = ?1",
+                [id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let state: RepoState = state
+            .ok_or_else(|| StoreError::RepositoryNotFound(id.to_string()))?
+            .parse()
+            .map_err(|e: atreon_core::UnknownState| StoreError::InvalidRecord(e.to_string()))?;
+        if state != RepoState::CloneFailed {
+            return Err(StoreError::RepositoryState {
+                id: id.to_string(),
+                state,
+                action: "only a failed clone can be retried",
+            });
+        }
+        tx.execute(
+            &format!(
+                "UPDATE repositories SET state = 'cloning', last_error = NULL, \
+                 remote_url = COALESCE(?2, remote_url), updated_at = {NOW} WHERE id = ?1"
+            ),
+            params![id.as_str(), remote_url],
+        )?;
+        let op = insert_operation(&tx, OperationKind::Clone, None, Some(id))?;
+        tx.commit()?;
+        Ok(op)
+    }
+
+    /// Removes a repository from the catalog. Refused while it is cloning or
+    /// while any task (in any state) or session refers to it. Journal
+    /// entries keep their history without the reference.
+    pub fn remove_repository(&mut self, id: &RepoId) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        let state: Option<String> = tx
+            .query_row(
+                "SELECT state FROM repositories WHERE id = ?1",
+                [id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let state: RepoState = state
+            .ok_or_else(|| StoreError::RepositoryNotFound(id.to_string()))?
+            .parse()
+            .map_err(|e: atreon_core::UnknownState| StoreError::InvalidRecord(e.to_string()))?;
+        if state == RepoState::Cloning {
+            return Err(StoreError::RepositoryState {
+                id: id.to_string(),
+                state,
+                action: "wait for the clone to finish",
+            });
+        }
+        let task: Option<i64> = tx
+            .query_row(
+                "SELECT task_id FROM task_repositories WHERE repo_id = ?1 \
+                 UNION SELECT task_id FROM sessions WHERE anchor_repo = ?1 LIMIT 1",
+                [id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(task) = task {
+            let task = task_id(task)?;
+            return Err(StoreError::RepositoryInUse {
+                id: id.to_string(),
+                task,
+            });
+        }
+        tx.execute(
+            "UPDATE operations SET repo_id = NULL WHERE repo_id = ?1",
+            [id.as_str()],
+        )?;
+        tx.execute("DELETE FROM repositories WHERE id = ?1", [id.as_str()])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Returns one repository.
     pub fn repository(&self, id: &RepoId) -> Result<Option<RepositoryRecord>, StoreError> {
         let raw = self

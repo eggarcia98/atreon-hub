@@ -55,6 +55,52 @@
     }
   }
 
+  // The failed repository being retried, and the URL to retry with.
+  let retrying = $state<string | null>(null);
+  let retryUrl = $state('');
+
+  function startRetry(repo: Repository) {
+    retrying = repo.id;
+    retryUrl = repo.remote_url;
+  }
+
+  async function retry(repo: Repository) {
+    busy = true;
+    error = '';
+    notice = '';
+    try {
+      await api.retryClone(repo.id, retryUrl.trim());
+      notice = `Cloned ${repo.id}.`;
+      retrying = null;
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+      await load();
+    }
+  }
+
+  async function remove(repo: Repository) {
+    const what =
+      repo.state === 'ready'
+        ? `This deletes its base checkout (repositories/${repo.id}) on the server.`
+        : 'This also deletes anything the failed clone left on the server.';
+    if (!confirm(`Remove ${repo.id} from the catalog? ${what} Tasks that use it block the removal.`))
+      return;
+    busy = true;
+    error = '';
+    notice = '';
+    try {
+      await api.removeRepository(repo.id);
+      notice = `Removed ${repo.id}.`;
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+      await load();
+    }
+  }
+
   onMount(load);
 </script>
 
@@ -114,12 +160,33 @@
               {#if repo.last_error}<div class="error">{repo.last_error}</div>{/if}
             </td>
             <td class="mono">{repo.remote_url}</td>
-            <td>
-              <button disabled={busy || repo.state !== 'ready'} onclick={() => fetchRepo(repo)}>
-                Fetch
-              </button>
+            <td class="actions">
+              {#if repo.state === 'ready'}
+                <button disabled={busy} onclick={() => fetchRepo(repo)}>Fetch</button>
+              {:else if repo.state === 'clone_failed'}
+                <button disabled={busy} onclick={() => startRetry(repo)}>Retry…</button>
+              {/if}
+              {#if repo.state !== 'cloning'}
+                <button class="danger" disabled={busy} onclick={() => remove(repo)}>Remove</button>
+              {/if}
             </td>
           </tr>
+          {#if retrying === repo.id}
+            <tr>
+              <td colspan="4">
+                <div class="row">
+                  <label class="grow">
+                    Remote URL (change it to clone from another address, for example SSH)
+                    <input bind:value={retryUrl} required />
+                  </label>
+                  <button class="primary" disabled={busy || !retryUrl.trim()} onclick={() => retry(repo)}>
+                    {busy ? 'Cloning…' : 'Clone again'}
+                  </button>
+                  <button disabled={busy} onclick={() => (retrying = null)}>Cancel</button>
+                </div>
+              </td>
+            </tr>
+          {/if}
         {/each}
       </tbody>
     </table>
@@ -130,6 +197,12 @@
   .grow {
     flex: 1;
     min-width: 260px;
+  }
+
+  .actions {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
   }
 
   .check span {

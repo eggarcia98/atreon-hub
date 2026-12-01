@@ -67,6 +67,16 @@ pub enum StoreError {
     Unbound,
     #[error("repository {0} already exists in the catalog")]
     RepositoryExists(String),
+    #[error("repository {0} does not exist in the catalog")]
+    RepositoryNotFound(String),
+    #[error("repository {id} is {state}; {action}")]
+    RepositoryState {
+        id: String,
+        state: atreon_core::RepoState,
+        action: &'static str,
+    },
+    #[error("repository {id} is used by task {task}; delete or release that task first")]
+    RepositoryInUse { id: String, task: TaskId },
     #[error("task {0} does not exist")]
     TaskNotFound(TaskId),
     #[error("task {0} was changed concurrently; retry the operation")]

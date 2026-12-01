@@ -1,4 +1,4 @@
-//! `atreon repo clone|fetch|list`.
+//! `atreon repo clone|fetch|list|retry|remove`.
 
 use std::process::ExitCode;
 
@@ -23,6 +23,14 @@ pub fn run(ws: &mut Workspace, cmd: RepoCommand) -> Result<ExitCode> {
                 rec.id,
                 ws.repository_path(&rec.id).display()
             );
+        }
+        RepoCommand::Retry { id, url } => {
+            let rec = ws.retry_clone(&id, url.as_deref())?;
+            println!("Cloned {} from {}", rec.id, rec.remote_url);
+        }
+        RepoCommand::Remove { id } => {
+            ws.remove_repository(&id)?;
+            println!("Removed {id} from the catalog");
         }
         RepoCommand::Fetch { id } => {
             ws.fetch_repository(&id)?;

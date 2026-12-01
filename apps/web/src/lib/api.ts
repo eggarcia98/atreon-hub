@@ -236,6 +236,13 @@ export const api = {
     request<Repository>('POST', '/repositories', id ? { id, url, frontend } : { url, frontend }),
   fetchRepository: (id: string) =>
     request<void>('POST', `/repositories/${encodeURIComponent(id)}/fetch`),
+  /** Clone a failed repository again, optionally from another URL. */
+  retryClone: (id: string, url: string) =>
+    request<Repository>('POST', `/repositories/${encodeURIComponent(id)}/retry`, {
+      url: url || null,
+    }),
+  removeRepository: (id: string) =>
+    request<void>('DELETE', `/repositories/${encodeURIComponent(id)}`),
 
   tasks: () => request<Task[]>('GET', '/tasks'),
   task: (id: number) => request<Task>('GET', `/tasks/${id}`),

@@ -200,6 +200,14 @@ pub(crate) struct CreateRepository {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct RetryClone {
+    /// A different remote URL to clone from; the recorded one when absent.
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TaskMember {
     pub repo_id: String,
     pub base_ref: String,

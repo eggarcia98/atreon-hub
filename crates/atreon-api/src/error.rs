@@ -79,7 +79,12 @@ impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
         let message = e.to_string();
         match e {
-            StoreError::TaskNotFound(_) | StoreError::RunNotFound(_) => Self::not_found(message),
+            StoreError::TaskNotFound(_)
+            | StoreError::RunNotFound(_)
+            | StoreError::RepositoryNotFound(_) => Self::not_found(message),
+            StoreError::RepositoryState { .. } | StoreError::RepositoryInUse { .. } => {
+                Self::conflict(message)
+            }
             StoreError::RepositoryExists(_)
             | StoreError::ActiveRun { .. }
             | StoreError::TaskNotReady { .. }

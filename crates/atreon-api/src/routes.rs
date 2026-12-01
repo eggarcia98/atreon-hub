@@ -9,13 +9,13 @@ use atreon_workspace::MemberRequest;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router, middleware};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dto::{
-    CreateRepository, CreateTask, InstanceDto, Launch, ReleasePlanDto, RepositoryDto, RunDto,
-    SessionDto, TaskDto, ToolDto,
+    CreateRepository, CreateTask, InstanceDto, Launch, ReleasePlanDto, RepositoryDto, RetryClone,
+    RunDto, SessionDto, TaskDto, ToolDto,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, findings, terminal};
@@ -27,7 +27,9 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             "/repositories",
             get(list_repositories).post(create_repository),
         )
+        .route("/repositories/{id}", delete(remove_repository))
         .route("/repositories/{id}/fetch", post(fetch_repository))
+        .route("/repositories/{id}/retry", post(retry_clone))
         .route("/tasks", get(list_tasks).post(create_task))
         .route("/tasks/{id}", get(get_task))
         .route("/tasks/{id}/close", post(close_task))
@@ -169,6 +171,32 @@ async fn create_repository(
         let mut ws = inner.workspace();
         let rec = ws.clone_repository(id, &body.url, body.frontend)?;
         Ok((StatusCode::CREATED, Json(RepositoryDto::new(rec, &ws))))
+    })
+    .await
+}
+
+async fn retry_clone(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<RetryClone>,
+) -> Result<Json<RepositoryDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let id = repo_id(&id)?;
+        let url = body.url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+        let mut ws = inner.workspace();
+        let rec = ws.retry_clone(&id, url)?;
+        Ok(Json(RepositoryDto::new(rec, &ws)))
+    })
+    .await
+}
+
+async fn remove_repository(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    blocking(&state, move |inner| {
+        inner.workspace().remove_repository(&repo_id(&id)?)?;
+        Ok(StatusCode::NO_CONTENT)
     })
     .await
 }

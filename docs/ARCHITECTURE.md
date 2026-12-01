@@ -47,7 +47,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | Endpoint | Purpose |
 |---|---|
 | `GET /instance` | Instance name, ID and version; the client shows it and confirms the profile |
-| `GET, POST /repositories`, `POST /repositories/{id}/fetch` | Catalog: list, clone, explicit fetch |
+| `GET, POST /repositories`, `DELETE /repositories/{id}`, `POST /repositories/{id}/fetch`, `POST /repositories/{id}/retry` | Catalog: list, clone, remove (refused while a task uses it), explicit fetch, retry a failed clone with an optional new URL |
 | `GET, POST /tasks`, `GET /tasks/{id}` | List, create (provision) and inspect tasks |
 | `POST /tasks/{id}/close`, `/reopen`, `/retry` | Lifecycle transitions |
 | `GET /tasks/{id}/release-plan`, `POST /tasks/{id}/release` | Release checks (read-only), then removal |

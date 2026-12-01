@@ -49,6 +49,61 @@ fn clone_creates_verified_repository() {
 }
 
 #[test]
+fn failed_clones_can_be_retried_with_another_url_or_removed() {
+    let mut f = Fixture::new();
+    let missing = f.tmp.path().join("does-not-exist");
+    let broken = repo("broken");
+    f.ws()
+        .clone_repository(broken.clone(), missing.to_str().unwrap(), false)
+        .unwrap_err();
+
+    // Retrying a clone that is not failed is refused.
+    f.add_repo("frontend");
+    let err = f.ws().retry_clone(&repo("frontend"), None).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            WorkspaceError::Store(StoreError::RepositoryState { .. })
+        ),
+        "{err}"
+    );
+
+    // Retry with the same (still bad) URL fails again and stays failed.
+    f.ws().retry_clone(&broken, None).unwrap_err();
+    let rec = f.ws().store().repository(&broken).unwrap().unwrap();
+    assert_eq!(rec.state, RepoState::CloneFailed);
+
+    // Retry with a working URL succeeds and records it.
+    let origin = f.origin("broken-origin");
+    let rec = f
+        .ws()
+        .retry_clone(&broken, Some(origin.to_str().unwrap()))
+        .unwrap();
+    assert_eq!(rec.state, RepoState::Ready);
+    assert_eq!(rec.remote_url, origin.to_str().unwrap());
+    assert!(f.base_path("broken").join(".git").is_dir());
+
+    // An unused repository can be removed, with its base checkout.
+    f.ws().remove_repository(&broken).unwrap();
+    assert!(f.ws().store().repository(&broken).unwrap().is_none());
+    assert!(!f.base_path("broken").exists());
+
+    // A repository used by a task cannot.
+    f.ws()
+        .create_task("t", &[member("frontend", "origin/main")])
+        .unwrap();
+    let err = f.ws().remove_repository(&repo("frontend")).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            WorkspaceError::Store(StoreError::RepositoryInUse { .. })
+        ),
+        "{err}"
+    );
+    assert!(f.base_path("frontend").join(".git").is_dir());
+}
+
+#[test]
 fn default_base_follows_the_remote_default_branch() {
     let mut f = Fixture::new();
     let id = f.add_repo("frontend");

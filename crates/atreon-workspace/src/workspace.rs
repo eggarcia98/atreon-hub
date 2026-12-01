@@ -166,6 +166,73 @@ impl Workspace {
             .ok_or(WorkspaceError::RepositoryNotFound(id))
     }
 
+    /// Clones again a repository whose clone failed, optionally from a new
+    /// URL (for example SSH instead of HTTPS). Anything left at its path by
+    /// the failed attempt must be removed first (`remove_repository`).
+    pub fn retry_clone(
+        &mut self,
+        id: &RepoId,
+        url: Option<&str>,
+    ) -> Result<RepositoryRecord, WorkspaceError> {
+        if let Some(url) = url {
+            validate_url(url)?;
+        }
+        let current = self
+            .store
+            .repository(id)?
+            .ok_or_else(|| WorkspaceError::RepositoryNotFound(id.clone()))?;
+        if current.state != RepoState::CloneFailed {
+            return Err(atreon_store::StoreError::RepositoryState {
+                id: id.to_string(),
+                state: current.state,
+                action: "only a failed clone can be retried",
+            }
+            .into());
+        }
+        let path = self.repository_path(id);
+        if fsops::exists(&path)? {
+            return Err(WorkspaceError::PathExists(path));
+        }
+        let op = self.store.begin_retry_clone(id, url)?;
+        let record = self
+            .store
+            .repository(id)?
+            .ok_or_else(|| WorkspaceError::RepositoryNotFound(id.clone()))?;
+        let result = self
+            .git
+            .clone_repo(&record.remote_url, &path)
+            .map_err(WorkspaceError::from)
+            .and_then(|()| self.verify_clone(&path));
+        match result {
+            Ok(()) => self.store.finish_clone(op, id, Ok(()))?,
+            Err(e) => {
+                self.store.finish_clone(op, id, Err(&e.to_string()))?;
+                return Err(e);
+            }
+        }
+        self.store
+            .repository(id)?
+            .ok_or_else(|| WorkspaceError::RepositoryNotFound(id.clone()))
+    }
+
+    /// Removes a repository from the catalog and deletes its base checkout
+    /// (`repositories/<id>`), including whatever a failed clone left there.
+    /// Refused while any task or session refers to it, so no task branch or
+    /// worktree is ever lost.
+    pub fn remove_repository(&mut self, id: &RepoId) -> Result<(), WorkspaceError> {
+        let path = self.repository_path(id);
+        self.store.remove_repository(id)?;
+        if fsops::exists(&path)? {
+            let meta =
+                std::fs::symlink_metadata(&path).map_err(|e| WorkspaceError::io(&path, e))?;
+            if !meta.file_type().is_dir() {
+                return Err(WorkspaceError::PathExists(path));
+            }
+            std::fs::remove_dir_all(&path).map_err(|e| WorkspaceError::io(&path, e))?;
+        }
+        Ok(())
+    }
+
     /// Confirms `path` is a normal (non-bare) repository with its own object
     /// store and no alternates.
     fn verify_clone(&self, path: &Path) -> Result<(), WorkspaceError> {
