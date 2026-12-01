@@ -1108,7 +1108,7 @@ async fn tasks_accept_an_id_kind_and_branch() {
     assert_eq!(s, 201, "{task}");
     assert_eq!(task["id"], 42);
     assert_eq!(task["kind"], "hotfix");
-    assert_eq!(task["members"][0]["branch"], "hotfix/payment-outage");
+    assert_eq!(task["members"][0]["branch"], "hotfix/42-payment-outage");
     assert!(
         task["members"][0]["path"]
             .as_str()

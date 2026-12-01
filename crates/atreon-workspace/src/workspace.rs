@@ -4,8 +4,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use atreon_core::TaskKind;
 use atreon_core::{OperationKind, RepoId, RepoState, TaskEvent, TaskId, TaskState, WorktreeState};
-use atreon_core::{TaskKind, branch_slug};
 use atreon_findings::TaskFiles;
 use atreon_instance::{InstanceLock, ManagedRoot};
 use atreon_store::{
@@ -371,15 +371,11 @@ impl Workspace {
                 return Err(WorkspaceError::PathExists(dir));
             }
         }
-        // The branch is known up front unless it falls back to the task ID.
+        // The branch is known up front unless it falls back to an ID that
+        // is only assigned when the task is recorded.
         let branch = match request.branch.as_deref().map(str::trim) {
             Some(branch) if !branch.is_empty() => Some(branch.to_owned()),
-            _ if !branch_slug(&title).is_empty() || request.id.is_some() => Some(
-                request
-                    .kind
-                    .default_branch(&title, request.id.unwrap_or(TaskId::new(1).expect("1 > 0"))),
-            ),
-            _ => None,
+            _ => request.kind.default_branch(&title, request.id),
         };
         if let Some(branch) = &branch
             && (branch.len() > MAX_REF_LEN || !self.git.valid_branch_name(branch)?)

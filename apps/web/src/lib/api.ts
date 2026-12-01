@@ -388,6 +388,6 @@ export function defaultBranch(kind: TaskKind, title: string, id: number | null):
     const cut = slug.lastIndexOf('-');
     if (cut >= 0) slug = slug.slice(0, cut);
   }
-  const name = slug || (id ? `task-${id}` : 'task-<id>');
+  const name = slug ? (id ? `${id}-${slug}` : slug) : id ? `task-${id}` : 'task-<id>';
   return `${BRANCH_PREFIX[kind]}/${name}`;
 }

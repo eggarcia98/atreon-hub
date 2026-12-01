@@ -305,17 +305,19 @@ impl TaskKind {
         }
     }
 
-    /// The default branch of a task: `<prefix>/<title as kebab case>`, for
-    /// example `feat/fix-login-timeout`. Falls back to `<prefix>/task-<id>`
-    /// when the title has no ASCII letters or digits.
-    pub fn default_branch(self, title: &str, task: crate::TaskId) -> String {
+    /// The default branch of a task: `<prefix>/<title as kebab case>`, with
+    /// the ID in front when one is given, for example `feat/fix-login` or
+    /// `feat/500-fix-login`. Without letters or digits in the title it is
+    /// `<prefix>/task-<id>`, or `None` while the ID is unknown.
+    pub fn default_branch(self, title: &str, id: Option<crate::TaskId>) -> Option<String> {
         let slug = branch_slug(title);
-        let name = if slug.is_empty() {
-            task.dir_name()
-        } else {
-            slug
+        let name = match (id, slug.is_empty()) {
+            (Some(id), false) => format!("{id}-{slug}"),
+            (None, false) => slug,
+            (Some(id), true) => id.dir_name(),
+            (None, true) => return None,
         };
-        format!("{}/{name}", self.branch_prefix())
+        Some(format!("{}/{name}", self.branch_prefix()))
     }
 }
 
@@ -394,29 +396,26 @@ mod tests {
 
     #[test]
     fn task_kinds_name_their_default_branches() {
-        let id = TaskId::new(7).unwrap();
+        let id = Some(TaskId::new(7).unwrap());
+        let b = |kind: TaskKind, title: &str, id| kind.default_branch(title, id).unwrap();
         assert_eq!(
-            TaskKind::Feature.default_branch("Fix login timeout", id),
+            b(TaskKind::Feature, "Fix login timeout", None),
             "feat/fix-login-timeout"
         );
         assert_eq!(
-            TaskKind::Bug.default_branch("  Crash on save!! ", id),
+            b(TaskKind::Feature, "Fix login timeout", id),
+            "feat/7-fix-login-timeout"
+        );
+        assert_eq!(
+            b(TaskKind::Bug, "  Crash on save!! ", None),
             "fix/crash-on-save"
         );
-        assert_eq!(
-            TaskKind::Task.default_branch("Update deps", id),
-            "chore/update-deps"
-        );
-        assert_eq!(
-            TaskKind::Hotfix.default_branch("¿Qué pasó?", id),
-            "hotfix/que-paso"
-        );
-        assert_eq!(
-            TaskKind::Feature.default_branch("日本語", id),
-            "feat/task-7"
-        );
+        assert_eq!(b(TaskKind::Task, "Update deps", None), "chore/update-deps");
+        assert_eq!(b(TaskKind::Hotfix, "¿Qué pasó?", None), "hotfix/que-paso");
+        assert_eq!(b(TaskKind::Feature, "日本語", id), "feat/task-7");
+        assert_eq!(TaskKind::Feature.default_branch("日本語", None), None);
         let long = "word ".repeat(30);
-        let branch = TaskKind::Feature.default_branch(&long, id);
+        let branch = b(TaskKind::Feature, &long, None);
         assert!(branch.len() <= "feat/".len() + 60, "{branch}");
         assert!(!branch.ends_with('-'));
         assert_eq!("hotfix".parse::<TaskKind>().unwrap(), TaskKind::Hotfix);

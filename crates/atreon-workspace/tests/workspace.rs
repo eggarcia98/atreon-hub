@@ -293,7 +293,7 @@ fn tasks_take_an_optional_id_kind_and_branch() {
         .unwrap();
     assert_eq!(task.id.get(), 500);
     assert_eq!(task.kind, TaskKind::Bug);
-    assert_eq!(task.members[0].branch, "fix/login-crash-on-safari");
+    assert_eq!(task.members[0].branch, "fix/500-login-crash-on-safari");
     assert!(f.wt(task.id, "frontend").join(".git").is_file());
 
     // Without an ID the sequence continues after it.

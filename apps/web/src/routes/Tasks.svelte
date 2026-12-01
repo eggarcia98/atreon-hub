@@ -19,13 +19,16 @@
 
   let title = $state('');
   let kind = $state<TaskKind>('feature');
-  // Empty means "next in the sequence".
-  let taskId = $state('');
+  // A number input binds a number, or null when empty ("next in the sequence").
+  let taskId = $state<number | null>(null);
+  const chosenId = $derived(
+    typeof taskId === 'number' && Number.isInteger(taskId) && taskId > 0 ? taskId : null,
+  );
   // The branch follows the kind and title until the operator edits it.
   let branch = $state('');
   let branchEdited = $state(false);
   const generatedBranch = $derived(
-    defaultBranch(kind, title, taskId.trim() ? Number(taskId) : null),
+    defaultBranch(kind, title, chosenId),
   );
   $effect(() => {
     if (!branchEdited) branch = generatedBranch;
@@ -69,7 +72,7 @@
       const task = await api.createTask({
         title: title.trim(),
         kind,
-        id: taskId.trim() ? Number(taskId) : null,
+        id: chosenId,
         branch: branchEdited ? branch.trim() || null : null,
         repositories: members,
       });
@@ -118,26 +121,27 @@
       </p>
     {/if}
     <label>
-      Branch (created in every repository of the task)
+      <span class="branch-label">
+        Branch for this project
+        {#if branchEdited}
+          <button
+            type="button"
+            class="link"
+            onclick={() => {
+              branchEdited = false;
+              branch = generatedBranch;
+            }}>Reset</button
+          >
+        {/if}
+      </span>
       <input
+        class="mono"
         bind:value={branch}
         oninput={() => (branchEdited = branch !== generatedBranch)}
         maxlength="255"
         required
       />
     </label>
-    {#if branchEdited}
-      <p class="muted">
-        Custom branch. <button
-          type="button"
-          class="link"
-          onclick={() => {
-            branchEdited = false;
-            branch = generatedBranch;
-          }}>Use the generated name</button
-        >
-      </p>
-    {/if}
     {#each members as member, i (i)}
       <div class="row member">
         <label>
@@ -246,6 +250,11 @@
   .warn-text {
     color: var(--warn);
     margin: 0;
+  }
+
+  .branch-label {
+    display: flex;
+    gap: 8px;
   }
 
   button.link {

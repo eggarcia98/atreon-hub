@@ -369,7 +369,13 @@ impl Store {
         let id = task_id(tx.last_insert_rowid())?;
         let branch = match task.branch {
             Some(branch) => branch.to_owned(),
-            None => task.kind.default_branch(task.title, id),
+            // The ID is part of the name only when it was chosen, or when
+            // the title gives no name at all.
+            None => task
+                .kind
+                .default_branch(task.title, task.id)
+                .or_else(|| task.kind.default_branch(task.title, Some(id)))
+                .expect("a known ID always yields a branch"),
         };
         for (position, member) in members.iter().enumerate() {
             tx.execute(
