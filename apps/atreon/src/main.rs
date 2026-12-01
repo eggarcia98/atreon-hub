@@ -186,6 +186,16 @@ enum TaskCommand {
         #[arg(long)]
         id: u64,
     },
+    /// Check, and with --confirm perform, deletion of a task: its
+    /// worktrees (after the release checks), directory (findings, handoff,
+    /// logs) and history. Branches are kept; the ID becomes free.
+    Delete {
+        #[arg(long)]
+        id: u64,
+        /// Delete after showing the checks.
+        #[arg(long)]
+        confirm: bool,
+    },
     /// Check, and with --confirm perform, removal of a task's worktrees.
     /// Branches, base checkouts and .atreon/ are always kept.
     Release {

@@ -349,6 +349,66 @@ fn tasks_take_an_optional_id_kind_and_branch() {
 }
 
 #[test]
+fn deleting_a_task_releases_it_and_frees_its_id_but_keeps_branches() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let m = [member("frontend", "origin/main")];
+    let request = TaskRequest {
+        id: Some(TaskId::new(500).unwrap()),
+        ..TaskRequest::titled("Doomed")
+    };
+    let task = f.ws().create_task_with(&request, &m).unwrap();
+    let id = task.id;
+    let wt = f.wt(id, "frontend");
+    let branch = task.members[0].branch.clone();
+    let private = f.ws().private_dir(id);
+    assert!(private.join("handoff.json").is_file());
+
+    // A dirty worktree blocks, and nothing changes.
+    fs::write(wt.join("wip.txt"), "unsaved").unwrap();
+    let plan = f.ws().plan_delete(id).unwrap();
+    assert!(plan.is_blocked());
+    let err = f.ws().delete_task(id).unwrap_err();
+    assert!(matches!(err, WorkspaceError::DeleteBlocked { .. }), "{err}");
+    assert_eq!(f.ws().task(id).unwrap().state, TaskState::Ready);
+    assert!(wt.join("wip.txt").exists());
+    fs::remove_file(wt.join("wip.txt")).unwrap();
+
+    // A file the hub did not create in the task directory blocks too.
+    let stray = f.ws().task_dir(id).join("notes.md");
+    fs::write(&stray, "mine").unwrap();
+    assert!(!f.ws().plan_delete(id).unwrap().unexpected.is_empty());
+    assert!(f.ws().delete_task(id).is_err());
+    fs::remove_file(&stray).unwrap();
+
+    // Clean: everything of the task goes, the branch stays.
+    assert!(!f.ws().plan_delete(id).unwrap().is_blocked());
+    f.ws().delete_task(id).unwrap();
+    assert!(matches!(
+        f.ws().task(id),
+        Err(WorkspaceError::TaskNotFound(_))
+    ));
+    assert!(!f.ws().task_dir(id).exists());
+    assert!(git_ok(
+        &f.base_path("frontend"),
+        &["show-ref", "--verify", &format!("refs/heads/{branch}")]
+    ));
+
+    // The ID can be used again (with another branch name).
+    let again = f
+        .ws()
+        .create_task_with(
+            &TaskRequest {
+                branch: Some("feat/doomed-again".into()),
+                ..request
+            },
+            &m,
+        )
+        .unwrap();
+    assert_eq!(again.id, id);
+}
+
+#[test]
 fn task_creation_validates_before_writing() {
     let mut f = Fixture::new();
     f.add_repo("frontend");

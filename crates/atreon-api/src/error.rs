@@ -111,6 +111,9 @@ impl From<WorkspaceError> for ApiError {
             WorkspaceError::ReleaseBlocked(_) => {
                 Self::new(StatusCode::CONFLICT, "release_blocked", message)
             }
+            WorkspaceError::DeleteBlocked { .. } => {
+                Self::new(StatusCode::CONFLICT, "delete_blocked", message)
+            }
             WorkspaceError::Git(_) => {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "git_error", message)
             }

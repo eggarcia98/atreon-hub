@@ -130,6 +130,29 @@ pub fn run(ws: &mut Workspace, cmd: TaskCommand) -> Result<ExitCode> {
             let task = ws.reopen_task(task_id(id)?)?;
             println!("Task {} reopened.", task.id);
         }
+        TaskCommand::Delete { id, confirm } => {
+            let id = task_id(id)?;
+            let plan = ws.plan_delete(id)?;
+            print_plan(&plan.release);
+            if plan.is_blocked() {
+                println!("Deletion is blocked:");
+                println!("{}", plan.describe_blockers());
+                return Ok(ExitCode::FAILURE);
+            }
+            let task = ws.task(id)?;
+            for m in &task.members {
+                println!("  keeps branch {} in {}", m.branch, m.repo_id);
+            }
+            if !confirm {
+                println!(
+                    "This deletes task {id}, its findings, handoff, terminal logs and history. \
+                     Run again with --confirm to delete."
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            ws.delete_task(id)?;
+            println!("Deleted task {id}.");
+        }
         TaskCommand::Release { id, confirm } => {
             let id = task_id(id)?;
             let plan = ws.plan_release(id)?;

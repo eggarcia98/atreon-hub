@@ -397,6 +397,51 @@ impl Store {
         Ok((id, op))
     }
 
+    /// Deletes a task and its history: sessions, runs and worktree records.
+    /// Refused while a run is unfinished or an operation on the task is
+    /// running. Journal entries keep their history without the reference.
+    /// The task's ID becomes free to use again.
+    pub fn delete_task(&mut self, id: TaskId) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        let busy: Option<String> = tx
+            .query_row(
+                "SELECT id FROM runs WHERE task_id = ?1 AND state IN ('starting', 'running')",
+                [task_param(id)],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(run) = busy {
+            return Err(StoreError::ActiveRun {
+                task: id,
+                run: parse(run)?,
+            });
+        }
+        let running_op: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM operations WHERE task_id = ?1 AND state = 'running')",
+            [task_param(id)],
+            |r| r.get(0),
+        )?;
+        if running_op {
+            return Err(StoreError::ConcurrentChange(id));
+        }
+        tx.execute("DELETE FROM runs WHERE task_id = ?1", [task_param(id)])?;
+        tx.execute("DELETE FROM sessions WHERE task_id = ?1", [task_param(id)])?;
+        tx.execute(
+            "DELETE FROM task_repositories WHERE task_id = ?1",
+            [task_param(id)],
+        )?;
+        tx.execute(
+            "UPDATE operations SET task_id = NULL WHERE task_id = ?1",
+            [task_param(id)],
+        )?;
+        let deleted = tx.execute("DELETE FROM tasks WHERE id = ?1", [task_param(id)])?;
+        if deleted == 0 {
+            return Err(StoreError::TaskNotFound(id));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Returns one task with its members.
     pub fn task(&self, id: TaskId) -> Result<Option<TaskRecord>, StoreError> {
         let raw = self

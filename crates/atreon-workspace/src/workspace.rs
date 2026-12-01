@@ -13,7 +13,7 @@ use atreon_store::{
 };
 
 use crate::fsops;
-use crate::release::{ReleasePlan, check_worktree};
+use crate::release::{DeletePlan, ReleasePlan, check_worktree};
 use crate::{Git, WorkspaceError, WorktreeEntry};
 
 /// Maximum task title length, in characters.
@@ -686,6 +686,80 @@ impl Workspace {
             }
         }
         Ok(ReleasePlan { task, worktrees })
+    }
+
+    /// Everything deleting `task` would remove, and what blocks it. Changes
+    /// nothing.
+    pub fn plan_delete(&self, task: TaskId) -> Result<DeletePlan, WorkspaceError> {
+        let record = self.task(task)?;
+        let mut worktrees = Vec::new();
+        for member in &record.members {
+            if let Some(check) = self.check_member(task, member)? {
+                worktrees.push(check);
+            }
+        }
+        // Only `.atreon/` and the task's worktree directories are expected.
+        let dir = self.task_dir(task);
+        let mut unexpected = Vec::new();
+        if fsops::exists(&dir)? {
+            let entries = std::fs::read_dir(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| WorkspaceError::io(&dir, e))?;
+                let name = entry.file_name();
+                let known = name == ".atreon"
+                    || record
+                        .members
+                        .iter()
+                        .any(|m| name.as_os_str() == OsStr::new(m.repo_id.as_str()));
+                if !known {
+                    unexpected.push(entry.path());
+                }
+            }
+        }
+        Ok(DeletePlan {
+            task,
+            release: ReleasePlan { task, worktrees },
+            active_run: self.store.active_run(task)?,
+            unexpected,
+            provisioning: record.state == TaskState::Provisioning,
+        })
+    }
+
+    /// Deletes a task: closes it if it is ready, removes its worktrees with
+    /// the normal release (never forced), deletes its directory (findings,
+    /// handoff, terminal logs) and its records (sessions, runs). Branches,
+    /// base checkouts and the tools' own conversation history are kept.
+    /// Nothing changes when any check blocks.
+    pub fn delete_task(&mut self, task: TaskId) -> Result<(), WorkspaceError> {
+        let plan = self.plan_delete(task)?;
+        if plan.is_blocked() {
+            return Err(WorkspaceError::DeleteBlocked {
+                task,
+                reasons: plan.describe_blockers(),
+            });
+        }
+        let record = self.task(task)?;
+        if record.state == TaskState::Ready {
+            self.store.apply_task_event(task, TaskEvent::Close, None)?;
+        }
+        if self.task(task)?.state.allows_release() {
+            self.release_task(task)?;
+        }
+        let dir = self.task_dir(task);
+        if fsops::exists(&dir)? {
+            // After the release only `.atreon/` may remain; anything else
+            // that appeared meanwhile stops the deletion.
+            let entries = std::fs::read_dir(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| WorkspaceError::io(&dir, e))?;
+                if entry.file_name() != ".atreon" {
+                    return Err(WorkspaceError::PathExists(entry.path()));
+                }
+            }
+            std::fs::remove_dir_all(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
+        }
+        self.store.delete_task(task)?;
+        Ok(())
     }
 
     /// Release check for one member, or `None` if there is nothing to

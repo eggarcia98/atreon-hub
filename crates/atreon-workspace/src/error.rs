@@ -49,6 +49,8 @@ pub enum WorkspaceError {
     ProvisionFailed { task: TaskId, message: String },
     #[error("release of task {} is blocked:\n{}", .0.task, .0.describe_blockers())]
     ReleaseBlocked(Box<ReleasePlan>),
+    #[error("deleting task {task} is blocked:\n{reasons}")]
+    DeleteBlocked { task: TaskId, reasons: String },
     #[error("releasing task {task} failed: {message}")]
     ReleaseFailed { task: TaskId, message: String },
 }

@@ -14,7 +14,7 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
 - **Multi-repository work.** Grant an agent every worktree of a task, or describe the related repositories in its first message when the tool cannot be granted them.
 - **Findings.** Record bugs, security notes and improvements per task, from the UI or by asking an agent, as plain Markdown files next to the work.
 - **Handoff.** Write the context for a fresh session (goal, progress, decisions, next steps) and review the exact first message before any agent receives it.
-- **Safe cleanup.** Removing worktrees is checked first: uncommitted changes, unfinished merges and locked worktrees block it, and branches are always kept.
+- **Safe cleanup.** Removing worktrees, or deleting a whole task, is checked first: uncommitted changes, unfinished merges and locked worktrees block it, and branches are always kept.
 - **Isolated instances.** Run production and development side by side, each with its own data, port, token and service.
 
 ## How it works
@@ -80,7 +80,7 @@ The `atreon` command line covers the same operations (`atreon repo`, `atreon tas
 ## Roadmap
 
 - Desktop app (Tauri) with connection profiles for each instance.
-- Task list sidebar, split agent and console view, and task deletion with safety checks.
+- Task list sidebar and split agent and console view.
 - Agent dashboard: connections, logins and the skills each agent can see.
 - Native session tracking for Codex and OpenCode.
 - Lightweight file explorer, viewer and editor.

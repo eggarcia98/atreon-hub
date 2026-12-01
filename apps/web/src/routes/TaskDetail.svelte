@@ -15,6 +15,7 @@
     type Tool,
   } from '../lib/api';
   import { go } from '../lib/router.svelte';
+  import DeleteTaskModal from '../lib/DeleteTaskModal.svelte';
   import FindingsCard from '../lib/FindingsCard.svelte';
   import HandoffCard from '../lib/HandoffCard.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
@@ -32,6 +33,7 @@
   let error = $state('');
   let busy = $state(false);
   let plan = $state<ReleasePlan | null>(null);
+  let deleting = $state(false);
   let anchor = $state('');
   let findings = $state<Findings>({ findings: [], invalid: [] });
   let handoff = $state<HandoffState | null>(null);
@@ -278,6 +280,9 @@
       {#if task.state === 'closed' || task.state === 'provision_failed'}
         <button disabled={busy} onclick={checkRelease}>Check release…</button>
       {/if}
+      {#if task.state !== 'provisioning'}
+        <button class="danger" disabled={busy} onclick={() => (deleting = true)}>Delete task…</button>
+      {/if}
     </div>
 
     {#if plan}
@@ -389,6 +394,13 @@
       </table>
     {/if}
   </div>
+  {#if deleting}
+    <DeleteTaskModal
+      taskId={task.id}
+      ondeleted={() => go('/tasks')}
+      oncancel={() => (deleting = false)}
+    />
+  {/if}
 {:else if error}
   <p class="error">{error}</p>
 {:else}

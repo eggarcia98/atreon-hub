@@ -174,6 +174,19 @@ export type LaunchOptions = {
   agentInstructions: boolean;
 };
 
+export type DeletePlan = {
+  task_id: number;
+  title: string;
+  state: TaskState;
+  blocked: boolean;
+  blockers: string[];
+  worktrees: { repo_id: string; path: string; blockers: string[]; ignored: string[] }[];
+  findings: number;
+  sessions: number;
+  runs: number;
+  branches: { repo_id: string; branch: string }[];
+};
+
 export type ReleasePlan = {
   task_id: number;
   blocked: boolean;
@@ -276,6 +289,10 @@ export const api = {
   retryTask: (id: number) => request<Task>('POST', `/tasks/${id}/retry`),
   releasePlan: (id: number) => request<ReleasePlan>('GET', `/tasks/${id}/release-plan`),
   releaseTask: (id: number) => request<Task>('POST', `/tasks/${id}/release`),
+  deletePlan: (id: number) => request<DeletePlan>('GET', `/tasks/${id}/delete-plan`),
+  /** `confirm` must be the task ID, as typed by the operator. */
+  deleteTask: (id: number, confirm: string) =>
+    request<void>('DELETE', `/tasks/${id}`, { confirm }),
 
   tools: () => request<Tool[]>('GET', '/tools'),
   runs: (task: number) => request<Run[]>('GET', `/tasks/${task}/runs`),

@@ -270,6 +270,19 @@ impl Server {
         (status, r.json().await.unwrap_or(Value::Null))
     }
 
+    async fn delete(&self, path: &str, body: Value) -> (u16, Value) {
+        let r = self
+            .http
+            .delete(self.url(path))
+            .bearer_auth(&self.token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = r.status().as_u16();
+        (status, r.json().await.unwrap_or(Value::Null))
+    }
+
     async fn put(&self, path: &str, body: Value) -> (u16, Value) {
         let r = self
             .http
@@ -1246,4 +1259,67 @@ async fn tasks_accept_an_id_kind_and_branch() {
         let (s, b) = server.post("/tasks", body).await;
         assert_eq!(s, status, "{b}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_can_be_deleted_after_checks_and_confirmation() {
+    let server = start().await;
+    let task = server.ready_task().await;
+    let plan_url = format!("/tasks/{task}/delete-plan");
+
+    // An active run blocks the deletion.
+    let (_, run) = server.launch(task, "d1").await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let (s, plan) = server.get(&plan_url).await;
+    assert_eq!(s, 200, "{plan}");
+    assert_eq!(plan["blocked"], true);
+    assert!(
+        plan["blockers"][0]
+            .as_str()
+            .unwrap()
+            .contains("still active"),
+        "{plan}"
+    );
+    let (s, b) = server
+        .delete(
+            &format!("/tasks/{task}"),
+            json!({"confirm": task.to_string()}),
+        )
+        .await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (409, Some("delete_blocked"))
+    );
+    server
+        .post(&format!("/runs/{run_id}/stop"), json!({}))
+        .await;
+
+    let (_, plan) = server.get(&plan_url).await;
+    assert_eq!(plan["blocked"], false, "{plan}");
+    assert_eq!(plan["runs"], 1);
+    assert_eq!(plan["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["branches"][0]["branch"], "feat/fix-login");
+
+    // The task ID must be typed to confirm.
+    let (s, _) = server
+        .delete(&format!("/tasks/{task}"), json!({"confirm": "yes"}))
+        .await;
+    assert_eq!(s, 422);
+    let (_, dto) = server.get(&format!("/tasks/{task}")).await;
+    let worktree = PathBuf::from(dto["members"][0]["path"].as_str().unwrap());
+    let (s, b) = server
+        .delete(
+            &format!("/tasks/{task}"),
+            json!({"confirm": task.to_string()}),
+        )
+        .await;
+    assert_eq!(s, 204, "{b}");
+    assert_eq!(server.get(&format!("/tasks/{task}")).await.0, 404);
+    assert!(!worktree.exists());
+    assert!(
+        !worktree.parent().unwrap().exists(),
+        "the task directory is gone"
+    );
+    let (_, tasks) = server.get("/tasks").await;
+    assert!(tasks.as_array().unwrap().is_empty());
 }

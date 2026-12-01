@@ -81,6 +81,50 @@ pub struct ReleasePlan {
     pub worktrees: Vec<WorktreeCheck>,
 }
 
+/// What deleting a task would do, and what blocks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletePlan {
+    pub task: TaskId,
+    /// Worktrees that would be removed first, with their checks.
+    pub release: ReleasePlan,
+    /// The task's unfinished run, which must be stopped first.
+    pub active_run: Option<atreon_core::RunId>,
+    /// Entries in the task directory the hub did not create.
+    pub unexpected: Vec<std::path::PathBuf>,
+    /// The task is still being created.
+    pub provisioning: bool,
+}
+
+impl DeletePlan {
+    pub fn is_blocked(&self) -> bool {
+        self.release.is_blocked()
+            || self.active_run.is_some()
+            || !self.unexpected.is_empty()
+            || self.provisioning
+    }
+
+    /// One line per reason the deletion is blocked.
+    pub fn describe_blockers(&self) -> String {
+        let mut lines = Vec::new();
+        if self.provisioning {
+            lines.push("- the task is still being created".to_owned());
+        }
+        if let Some(run) = self.active_run {
+            lines.push(format!("- run {run} is still active; stop it first"));
+        }
+        for path in &self.unexpected {
+            lines.push(format!(
+                "- {} was not created by the hub; move it out of the task directory",
+                path.display()
+            ));
+        }
+        if self.release.is_blocked() {
+            lines.push(self.release.describe_blockers());
+        }
+        lines.join("\n")
+    }
+}
+
 impl ReleasePlan {
     /// Whether any worktree has a blocker.
     pub fn is_blocked(&self) -> bool {

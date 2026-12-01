@@ -14,8 +14,8 @@ use axum::{Json, Router, middleware};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dto::{
-    CreateRepository, CreateTask, InstanceDto, Launch, ReleasePlanDto, RepositoryDto, RetryClone,
-    RunDto, SessionDto, TaskDto, ToolDto,
+    BranchDto, CreateRepository, CreateTask, DeletePlanDto, DeleteTask, InstanceDto, Launch,
+    ReleasePlanDto, RepositoryDto, RetryClone, RunDto, SessionDto, TaskDto, ToolDto,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, findings, terminal};
@@ -31,7 +31,8 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/repositories/{id}/fetch", post(fetch_repository))
         .route("/repositories/{id}/retry", post(retry_clone))
         .route("/tasks", get(list_tasks).post(create_task))
-        .route("/tasks/{id}", get(get_task))
+        .route("/tasks/{id}", get(get_task).delete(delete_task))
+        .route("/tasks/{id}/delete-plan", get(delete_plan))
         .route("/tasks/{id}/close", post(close_task))
         .route("/tasks/{id}/reopen", post(reopen_task))
         .route("/tasks/{id}/retry", post(retry_task))
@@ -265,6 +266,76 @@ async fn get_task(
 ) -> Result<Json<TaskDto>, ApiError> {
     blocking(&state, move |inner| {
         Ok(Json(task_dto(inner, task_id(id)?)?))
+    })
+    .await
+}
+
+fn delete_plan_dto(
+    ws: &atreon_workspace::Workspace,
+    task: TaskId,
+) -> Result<DeletePlanDto, ApiError> {
+    let record = ws.task(task)?;
+    let plan = ws.plan_delete(task)?;
+    let members: Vec<RepoId> = record.members.iter().map(|m| m.repo_id.clone()).collect();
+    let findings = ws
+        .task_files(task)
+        .findings(&members)
+        .map(|f| f.len())
+        .unwrap_or(0);
+    let blockers: Vec<String> = if plan.is_blocked() {
+        plan.describe_blockers()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let release: ReleasePlanDto = plan.release.into();
+    Ok(DeletePlanDto {
+        task_id: task.get(),
+        title: record.title.clone(),
+        state: record.state.to_string(),
+        blocked: !blockers.is_empty(),
+        blockers,
+        worktrees: release.worktrees,
+        findings,
+        sessions: ws.store().sessions_for_task(task)?.len(),
+        runs: ws.store().runs_for_task(task)?.len(),
+        branches: record
+            .members
+            .iter()
+            .map(|m| BranchDto {
+                repo_id: m.repo_id.to_string(),
+                branch: m.branch.clone(),
+            })
+            .collect(),
+    })
+}
+
+async fn delete_plan(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+) -> Result<Json<DeletePlanDto>, ApiError> {
+    blocking(&state, move |inner| {
+        Ok(Json(delete_plan_dto(&inner.workspace(), task_id(id)?)?))
+    })
+    .await
+}
+
+async fn delete_task(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    Json(body): Json<DeleteTask>,
+) -> Result<StatusCode, ApiError> {
+    blocking(&state, move |inner| {
+        let task = task_id(id)?;
+        if body.confirm.trim() != task.to_string() {
+            return Err(ApiError::invalid(format!(
+                "type the task ID ({task}) to confirm the deletion"
+            )));
+        }
+        inner.workspace().delete_task(task)?;
+        Ok(StatusCode::NO_CONTENT)
     })
     .await
 }

@@ -208,6 +208,37 @@ impl From<ReleasePlan> for ReleasePlanDto {
     }
 }
 
+/// What deleting a task would remove and keep, and what blocks it.
+#[derive(Serialize)]
+pub(crate) struct DeletePlanDto {
+    pub task_id: u64,
+    pub title: String,
+    pub state: String,
+    pub blocked: bool,
+    /// One line per reason, when blocked.
+    pub blockers: Vec<String>,
+    /// Worktrees removed first (with ignored files that go with them).
+    pub worktrees: Vec<WorktreeCheckDto>,
+    pub findings: usize,
+    pub sessions: usize,
+    pub runs: usize,
+    /// Branches that are kept, one per repository.
+    pub branches: Vec<BranchDto>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct BranchDto {
+    pub repo_id: String,
+    pub branch: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeleteTask {
+    /// Must be the task ID, as typed by the operator.
+    pub confirm: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateRepository {

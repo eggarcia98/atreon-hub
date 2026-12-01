@@ -90,7 +90,17 @@ For each remaining worktree, release is blocked when any of these is true:
 
 When the checks pass, the confirmation dialog lists the ignored files and directories that removal will delete (for example `node_modules/`, `target/`). After confirmation, the server runs `git worktree remove <path>` without `--force`. If Git refuses (for example because of submodules), the error is shown and nothing is forced.
 
-Release never deletes branches, base checkouts, `.atreon/`, findings, handoff, logs or SQLite history. Deleting task history is outside the MVP. See [git worktree](https://git-scm.com/docs/git-worktree).
+Release never deletes branches, base checkouts, `.atreon/`, findings, handoff, logs or SQLite history. 
+
+### Deleting a task
+
+Deleting is a separate, explicit operation for a task that is no longer needed. The UI first shows a plan of what goes and what stays, and the operator confirms by typing the task ID; the CLI needs `--confirm`.
+
+- **Blocked** (nothing changes): the task is still being created, a run is active, a worktree fails a release check (uncommitted or untracked changes, a lock, a merge or rebase in progress, an unreachable detached HEAD), or the task directory holds anything the hub did not create.
+- **Deleted**: the task is closed if it was ready, its worktrees are removed with the normal release (never forced; listed ignored files go with them), then its directory (findings, handoff, terminal logs) and its records (sessions, runs). Journal entries stay, without the task reference.
+- **Kept**: the task's branches with all their commits, base checkouts, and the tools' own conversation history.
+
+The task ID becomes free: a new task may use it, while automatic IDs continue the sequence. See [git worktree](https://git-scm.com/docs/git-worktree).
 
 ## Future hardening
 
