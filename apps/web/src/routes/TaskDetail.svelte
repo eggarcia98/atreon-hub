@@ -253,6 +253,7 @@
       current={handoff}
       {findings}
       {sessions}
+      {tools}
       {tool}
       {options}
       canLaunch={task.state === 'ready' && !task.active_run}

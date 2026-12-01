@@ -20,6 +20,7 @@
     current,
     findings,
     sessions,
+    tools,
     tool,
     options,
     canLaunch,
@@ -29,6 +30,7 @@
     current: HandoffState;
     findings: Findings;
     sessions: Session[];
+    tools: Tool[];
     tool: Tool | undefined;
     options: LaunchOptions;
     canLaunch: boolean;
@@ -111,13 +113,15 @@
     draft.findingIds = on ? [...draft.findingIds, id] : draft.findingIds.filter((x) => x !== id);
   }
 
-  // Where the handoff goes: a new session, or the latest session of the
-  // selected tool that can be resumed by its exact ID.
+  // Where the handoff goes: a new session of the tool chosen in the Agent
+  // card, or the latest session of any tool that can be resumed by its
+  // exact ID (sessions are listed newest first).
   let target = $state<'new' | 'continue'>('new');
   const lastSession = $derived(
-    tool?.supports_resume
-      ? sessions.find((s) => s.tool === options.tool && s.native_session_id)
-      : undefined,
+    sessions.find((s) => {
+      const t = tools.find((x) => x.name === s.tool);
+      return !!s.native_session_id && !!t?.available && t.supports_resume && t.supports_initial_prompt;
+    }),
   );
   $effect(() => {
     if (!lastSession && target === 'continue') target = 'new';
@@ -133,7 +137,7 @@
     error = '';
     try {
       preview = await api.previewHandoff(task.id, {
-        tool: options.tool,
+        tool: continuing && lastSession ? lastSession.tool : options.tool,
         anchor: options.anchor,
         scope: options.scope,
         describe_repositories: task.members.length > 1 && describeRepositories,
@@ -255,15 +259,13 @@
 
   <div class="launch">
     <h3>Start from this handoff</h3>
-    {#if !tool?.supports_initial_prompt}
-      <p class="muted">The selected tool ({options.tool || 'none'}) cannot receive a handoff.</p>
-    {:else if !canLaunch}
+    {#if !canLaunch}
       <p class="muted">Agents can only start while the task is ready and has no active run.</p>
     {:else}
       <div class="targets">
         <label class="check">
           <input type="radio" value="new" bind:group={target} onchange={() => (preview = null)} />
-          <span>New {options.tool} session</span>
+          <span>New session <span class="muted">({options.tool || 'no tool'}, from the Agent card)</span></span>
         </label>
         {#if lastSession}
           <label class="check">
@@ -273,23 +275,25 @@
               bind:group={target}
               onchange={() => (preview = null)}
             />
-            <span>Continue the last {options.tool} session <span class="muted">({sessionLabel(lastSession)})</span></span>
+            <span>
+              Continue the last session:
+              <strong>{lastSession.tool}</strong> in <strong>{lastSession.anchor_repo}</strong>
+              <span class="muted">({sessionLabel(lastSession)})</span>
+            </span>
           </label>
         {/if}
       </div>
-      <p class="muted">
-        {#if continuing && lastSession}
-          Continues that conversation in <strong>{lastSession.anchor_repo}</strong> ({lastSession.scope ===
-          'task'
+      {#if continuing && lastSession}
+        <p class="muted">The handoff becomes the next message of that conversation.</p>
+      {:else if !tool?.supports_initial_prompt}
+        <p class="muted">{options.tool || 'The selected tool'} cannot receive a handoff; choose an agent in the Agent card.</p>
+      {:else}
+        <p class="muted">
+          Starts in <strong>{options.anchor}</strong>, {options.scope === 'task'
             ? 'all task worktrees'
-            : 'anchor only'}); the handoff is its next message.
-        {:else}
-          Uses the anchor and access chosen in the Agent card: <strong>{options.anchor}</strong>, {options.scope ===
-          'task'
-            ? 'all task worktrees'
-            : 'anchor only'}.
-        {/if}
-      </p>
+            : 'anchor only'}, as chosen in the Agent card.
+        </p>
+      {/if}
       {#if task.members.length > 1}
         <label class="check">
           <input
@@ -305,7 +309,10 @@
           </span>
         </label>
       {/if}
-      <button disabled={busy || dirty} onclick={showPreview}>
+      <button
+        disabled={busy || dirty || (!continuing && !tool?.supports_initial_prompt)}
+        onclick={showPreview}
+      >
         {dirty ? 'Save first to preview' : 'Preview first message…'}
       </button>
     {/if}

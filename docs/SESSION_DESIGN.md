@@ -48,7 +48,7 @@ For each run, the supervisor feeds all output into an in-memory **terminal emula
 
 - **Live attach** reconnects to the same running process.
 - **Native resume** starts a new run of the same session using the tool's own resume with the exact recorded native session ID, the same anchor and the same scope. It is offered only when the adapter supports it. The provider's "latest session" is never used as a substitute.
-- **Handoff** sends context from `handoff.json` as the first message of a new session, or as the next message of the latest session of the same tool when that tool supports exact-ID resume (Claude Code: `--resume <id> <prompt>`). The UI shows the exact text, tool and scope; only after the operator confirms, the text is passed as the tool's initial prompt argument (an argument-vector element, never shell text). It does not recreate provider history.
+- **Handoff** sends context from `handoff.json` as the first message of a new session, or as the next message of the latest session that can be resumed by exact ID (today Claude Code: `--resume <id> <prompt>`), whichever tool is selected for new sessions. The UI names that session (tool, anchor, start time) before the preview. The UI shows the exact text, tool and scope; only after the operator confirms, the text is passed as the tool's initial prompt argument (an argument-vector element, never shell text). It does not recreate provider history.
 
 `handoff.json` is versioned and records task and repository IDs, goal, progress, decisions, next steps, finding IDs, source session and run IDs, and update time. Only the operator edits it. Prompt arguments are not logged.
 
