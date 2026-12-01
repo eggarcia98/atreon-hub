@@ -141,8 +141,14 @@ async fn list_repositories(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<RepositoryDto>>, ApiError> {
     blocking(&state, |inner| {
-        let repos = inner.workspace().repositories()?;
-        Ok(Json(repos.into_iter().map(Into::into).collect()))
+        let ws = inner.workspace();
+        let repos = ws.repositories()?;
+        Ok(Json(
+            repos
+                .into_iter()
+                .map(|r| RepositoryDto::new(r, &ws))
+                .collect(),
+        ))
     })
     .await
 }
@@ -160,10 +166,9 @@ async fn create_repository(
                 ))
             })?,
         };
-        let rec = inner
-            .workspace()
-            .clone_repository(id, &body.url, body.frontend)?;
-        Ok((StatusCode::CREATED, Json(rec.into())))
+        let mut ws = inner.workspace();
+        let rec = ws.clone_repository(id, &body.url, body.frontend)?;
+        Ok((StatusCode::CREATED, Json(RepositoryDto::new(rec, &ws))))
     })
     .await
 }

@@ -35,7 +35,13 @@ pub fn run(ws: &mut Workspace, cmd: RepoCommand) -> Result<ExitCode> {
             }
             for rec in repos {
                 let label = if rec.is_frontend { " [frontend]" } else { "" };
-                println!("{}{label}  {}  {}", rec.id, rec.state, rec.remote_url);
+                let base = ws
+                    .default_base(&rec.id)
+                    .ok()
+                    .flatten()
+                    .map(|b| format!("  default {b}"))
+                    .unwrap_or_default();
+                println!("{}{label}  {}  {}{base}", rec.id, rec.state, rec.remote_url);
                 if let Some(err) = rec.last_error {
                     println!("    last error: {err}");
                 }

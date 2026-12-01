@@ -49,6 +49,36 @@ fn clone_creates_verified_repository() {
 }
 
 #[test]
+fn default_base_follows_the_remote_default_branch() {
+    let mut f = Fixture::new();
+    let id = f.add_repo("frontend");
+    assert_eq!(
+        f.ws().default_base(&id).unwrap().as_deref(),
+        Some("origin/main")
+    );
+
+    // A remote whose default branch is not `main`.
+    let origin = f.origin("legacy");
+    git(&origin, &["branch", "-m", "main", "master"]);
+    let legacy = repo("legacy");
+    f.ws()
+        .clone_repository(legacy.clone(), origin.to_str().unwrap(), false)
+        .unwrap();
+    assert_eq!(
+        f.ws().default_base(&legacy).unwrap().as_deref(),
+        Some("origin/master")
+    );
+
+    // A clone without origin/HEAD has no default.
+    let base = f.base_path("legacy");
+    git(
+        &base,
+        &["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"],
+    );
+    assert_eq!(f.ws().default_base(&legacy).unwrap(), None);
+}
+
+#[test]
 fn clone_rejects_duplicates_and_records_failures() {
     let mut f = Fixture::new();
     f.add_repo("frontend");

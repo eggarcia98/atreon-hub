@@ -220,6 +220,31 @@ impl Git {
         }
     }
 
+    /// The remote's default branch as recorded at clone time
+    /// (`refs/remotes/origin/HEAD`), for example `origin/main`; `None` when
+    /// the clone has no such reference.
+    pub fn default_branch(&self, repo: &Path) -> Result<Option<String>, GitError> {
+        let args = [
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "refs/remotes/origin/HEAD",
+        ];
+        let out = self.run(Some(repo), &args)?;
+        match out.status.code() {
+            Some(0) => {
+                let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                Ok((!name.is_empty()).then_some(name))
+            }
+            Some(1) | Some(128) => Ok(None),
+            _ => Err(GitError::Failed {
+                args: Self::describe(&args),
+                status: out.status.to_string(),
+                stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            }),
+        }
+    }
+
     /// Whether `refs/heads/<branch>` exists.
     pub fn branch_exists(&self, repo: &Path, branch: &str) -> Result<bool, GitError> {
         let full = format!("refs/heads/{branch}");

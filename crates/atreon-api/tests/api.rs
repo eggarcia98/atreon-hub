@@ -450,6 +450,9 @@ async fn repository_id_defaults_to_the_repository_name() {
     let (s, repo) = server.post("/repositories", json!({"url": url})).await;
     assert_eq!(s, 201, "{repo}");
     assert_eq!(repo["id"], "origin");
+    assert_eq!(repo["default_base"], "origin/main");
+    let (_, list) = server.get("/repositories").await;
+    assert_eq!(list[0]["default_base"], "origin/main");
 
     // Blank ID counts as absent; the derived ID now exists.
     let (s, body) = server

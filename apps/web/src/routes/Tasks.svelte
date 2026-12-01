@@ -26,7 +26,12 @@
   function addMember() {
     const used = new Set(members.map((m) => m.repo_id));
     const next = readyRepos.find((r) => !used.has(r.id));
-    if (next) members.push({ repo_id: next.id, base_ref: 'origin/main' });
+    if (next) members.push({ repo_id: next.id, base_ref: next.default_base ?? '' });
+  }
+
+  // Switching the repository resets the base to its default branch.
+  function selectRepo(member: { repo_id: string; base_ref: string }) {
+    member.base_ref = repos.find((r) => r.id === member.repo_id)?.default_base ?? '';
   }
 
   async function create(event: SubmitEvent) {
@@ -62,7 +67,7 @@
       <div class="row member">
         <label>
           Repository
-          <select bind:value={member.repo_id}>
+          <select bind:value={member.repo_id} onchange={() => selectRepo(member)}>
             {#each readyRepos as repo (repo.id)}
               <option value={repo.id}>{repo.id}</option>
             {/each}
@@ -70,7 +75,7 @@
         </label>
         <label>
           Base ref
-          <input bind:value={member.base_ref} required />
+          <input bind:value={member.base_ref} placeholder="origin/main" required />
         </label>
         <button type="button" disabled={members.length === 1} onclick={() => members.splice(i, 1)}>
           Remove

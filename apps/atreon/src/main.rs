@@ -133,8 +133,9 @@ enum TaskCommand {
         #[arg(long)]
         title: String,
         /// Repository and base ref as `<repo-id>=<ref>`, for example
-        /// `frontend=origin/main` (repeatable; order is kept).
-        #[arg(long = "repo", value_name = "REPO=REF", required = true)]
+        /// `frontend=origin/develop`, or `<repo-id>` alone for the
+        /// repository's default branch (repeatable; order is kept).
+        #[arg(long = "repo", value_name = "REPO[=REF]", required = true)]
         repos: Vec<String>,
     },
     /// List tasks, newest first.

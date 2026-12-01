@@ -222,6 +222,13 @@ impl Workspace {
     }
 
     /// All repositories in the catalog.
+    /// The base ref a new task uses by default for `repo`: the remote's
+    /// default branch (`origin/HEAD`, such as `origin/main` or
+    /// `origin/master`), if the clone records one.
+    pub fn default_base(&self, repo: &RepoId) -> Result<Option<String>, WorkspaceError> {
+        Ok(self.git.default_branch(&self.repository_path(repo))?)
+    }
+
     pub fn repositories(&self) -> Result<Vec<RepositoryRecord>, WorkspaceError> {
         Ok(self.store.repositories()?)
     }

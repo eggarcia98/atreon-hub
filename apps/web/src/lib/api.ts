@@ -11,6 +11,8 @@ export type Repository = {
   state: 'cloning' | 'ready' | 'clone_failed';
   last_error: string | null;
   created_at: string;
+  /** The remote's default branch, for example `origin/main`. */
+  default_base: string | null;
 };
 
 export type TaskState = 'provisioning' | 'ready' | 'closed' | 'released' | 'provision_failed';

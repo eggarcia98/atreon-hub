@@ -33,6 +33,23 @@ pub(crate) struct RepositoryDto {
     pub state: String,
     pub last_error: Option<String>,
     pub created_at: String,
+    /// The remote's default branch (`origin/HEAD`), used as a new task's
+    /// default base ref.
+    pub default_base: Option<String>,
+}
+
+impl RepositoryDto {
+    pub fn new(r: RepositoryRecord, ws: &Workspace) -> Self {
+        let default_base = if r.state == atreon_core::RepoState::Ready {
+            ws.default_base(&r.id).unwrap_or(None)
+        } else {
+            None
+        };
+        Self {
+            default_base,
+            ..r.into()
+        }
+    }
 }
 
 impl From<RepositoryRecord> for RepositoryDto {
@@ -44,6 +61,7 @@ impl From<RepositoryRecord> for RepositoryDto {
             state: r.state.to_string(),
             last_error: r.last_error,
             created_at: r.created_at,
+            default_base: None,
         }
     }
 }

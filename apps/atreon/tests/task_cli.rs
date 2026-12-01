@@ -95,10 +95,14 @@ fn clone_create_close_release_flow() {
             "--title",
             "Fix login",
             "--repo",
-            "frontend=origin/main",
+            "frontend",
         ],
     ));
     assert!(out.contains("Task 1: Fix login"), "{out}");
+    assert!(
+        out.contains("base origin/main"),
+        "the default branch is used: {out}"
+    );
     assert!(out.contains("state:   ready"), "{out}");
     let wt = root.join("tasks/task-1/frontend");
     assert!(wt.join(".git").is_file());

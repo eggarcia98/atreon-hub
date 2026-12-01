@@ -13,14 +13,24 @@ fn task_id(id: u64) -> Result<TaskId> {
     TaskId::new(id).context("invalid task ID")
 }
 
-fn parse_member(spec: &str) -> Result<MemberRequest> {
-    let (repo, base_ref) = spec
-        .split_once('=')
-        .with_context(|| format!("--repo {spec:?} must look like <repo-id>=<ref>"))?;
-    Ok(MemberRequest {
-        repo_id: RepoId::new(repo).with_context(|| format!("--repo {spec:?}"))?,
-        base_ref: base_ref.to_owned(),
-    })
+/// `<repo-id>=<ref>`, or `<repo-id>` alone for the repository's default
+/// branch (`origin/HEAD`).
+fn parse_member(ws: &Workspace, spec: &str) -> Result<MemberRequest> {
+    let (repo, base_ref) = match spec.split_once('=') {
+        Some((repo, base_ref)) => (repo, Some(base_ref.to_owned())),
+        None => (spec, None),
+    };
+    let repo_id = RepoId::new(repo).with_context(|| format!("--repo {spec:?}"))?;
+    let base_ref = match base_ref {
+        Some(base_ref) => base_ref,
+        None => ws.default_base(&repo_id)?.with_context(|| {
+            format!(
+                "repository {repo_id} records no default branch (origin/HEAD); \
+                 give one as --repo {repo_id}=<ref>"
+            )
+        })?,
+    };
+    Ok(MemberRequest { repo_id, base_ref })
 }
 
 fn print_task(ws: &Workspace, task: &TaskRecord) {
@@ -73,7 +83,7 @@ pub fn run(ws: &mut Workspace, cmd: TaskCommand) -> Result<ExitCode> {
         TaskCommand::Create { title, repos } => {
             let members = repos
                 .iter()
-                .map(|s| parse_member(s))
+                .map(|s| parse_member(ws, s))
                 .collect::<Result<Vec<_>>>()?;
             let task = ws.create_task(&title, &members)?;
             print_task(ws, &task);
