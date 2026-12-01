@@ -146,6 +146,18 @@ enum TaskCommand {
         /// Task title.
         #[arg(long)]
         title: String,
+        /// Task ID (its directory is `tasks/task-<id>`). Defaults to the
+        /// next number in the sequence.
+        #[arg(long)]
+        id: Option<u64>,
+        /// feature, bug, task or hotfix. Sets the default branch prefix
+        /// (feat/, fix/, chore/, hotfix/).
+        #[arg(long, default_value = "feature")]
+        kind: atreon_core::TaskKind,
+        /// Branch for every worktree. Defaults to `<prefix>/<title in
+        /// kebab case>`, for example `feat/fix-login-timeout`.
+        #[arg(long)]
+        branch: Option<String>,
         /// Repository and base ref as `<repo-id>=<ref>`, for example
         /// `frontend=origin/develop`, or `<repo-id>` alone for the
         /// repository's default branch (repeatable; order is kept).

@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use atreon_adapters::{ClaudeCode, Prompts, SessionMode};
-use atreon_core::{RepoId, RunId, SessionId, SessionScope, TaskId};
+use atreon_core::{RepoId, RunId, SessionId, SessionScope, TaskId, TaskKind};
 use atreon_runtime::{LaunchRequest, Launched, TermSize};
-use atreon_workspace::MemberRequest;
+use atreon_workspace::{MemberRequest, TaskRequest};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
@@ -242,7 +242,18 @@ async fn create_task(
                 })
             })
             .collect::<Result<Vec<_>, ApiError>>()?;
-        let task = inner.workspace().create_task(&body.title, &members)?;
+        let request = TaskRequest {
+            id: body.id.map(task_id).transpose()?,
+            title: body.title,
+            kind: match body.kind.as_deref() {
+                None | Some("") => TaskKind::Feature,
+                Some(kind) => kind
+                    .parse()
+                    .map_err(|e: atreon_core::UnknownState| ApiError::invalid(e.to_string()))?,
+            },
+            branch: body.branch,
+        };
+        let task = inner.workspace().create_task_with(&request, &members)?;
         Ok((StatusCode::CREATED, Json(task_dto(inner, task.id)?)))
     })
     .await

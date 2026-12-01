@@ -245,6 +245,18 @@ impl Git {
         }
     }
 
+    /// Whether `name` is a valid branch name (`git check-ref-format
+    /// --branch`).
+    pub fn valid_branch_name(&self, name: &str) -> Result<bool, GitError> {
+        if name.starts_with('-') {
+            return Ok(false);
+        }
+        Ok(self
+            .run(None, &["check-ref-format", "--branch", name])?
+            .status
+            .success())
+    }
+
     /// Whether `refs/heads/<branch>` exists.
     pub fn branch_exists(&self, repo: &Path, branch: &str) -> Result<bool, GitError> {
         let full = format!("refs/heads/{branch}");

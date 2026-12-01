@@ -5,9 +5,12 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use atreon_core::{OperationKind, RepoId, RepoState, TaskEvent, TaskId, TaskState, WorktreeState};
+use atreon_core::{TaskKind, branch_slug};
 use atreon_findings::TaskFiles;
 use atreon_instance::{InstanceLock, ManagedRoot};
-use atreon_store::{MemberRecord, NewMember, OperationId, RepositoryRecord, Store, TaskRecord};
+use atreon_store::{
+    MemberRecord, NewMember, NewTask, OperationId, RepositoryRecord, Store, TaskRecord,
+};
 
 use crate::fsops;
 use crate::release::{ReleasePlan, check_worktree};
@@ -19,6 +22,31 @@ const MAX_TITLE_CHARS: usize = 200;
 const MAX_REF_LEN: usize = 255;
 /// Maximum remote URL length, in bytes.
 const MAX_URL_LEN: usize = 2048;
+
+/// What to create: the task's name, kind and, optionally, its ID and
+/// branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRequest {
+    /// An explicit ID; the next free one in the sequence when `None`.
+    pub id: Option<TaskId>,
+    pub title: String,
+    pub kind: TaskKind,
+    /// The branch every worktree gets; `<kind prefix>/<title slug>` when
+    /// `None`.
+    pub branch: Option<String>,
+}
+
+impl TaskRequest {
+    /// A feature task with the next free ID and the default branch.
+    pub fn titled(title: &str) -> Self {
+        Self {
+            id: None,
+            title: title.to_owned(),
+            kind: TaskKind::Feature,
+            branch: None,
+        }
+    }
+}
 
 /// A repository and base ref requested for a new task.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,7 +350,44 @@ impl Workspace {
         title: &str,
         members: &[MemberRequest],
     ) -> Result<TaskRecord, WorkspaceError> {
-        let title = validate_title(title)?;
+        self.create_task_with(&TaskRequest::titled(title), members)
+    }
+
+    /// Creates and provisions a task as `request` describes. The ID, task
+    /// directory and branch are checked before anything is recorded, so a
+    /// conflict never leaves a half-created task.
+    pub fn create_task_with(
+        &mut self,
+        request: &TaskRequest,
+        members: &[MemberRequest],
+    ) -> Result<TaskRecord, WorkspaceError> {
+        let title = validate_title(&request.title)?;
+        if let Some(id) = request.id {
+            if self.store.task(id)?.is_some() {
+                return Err(atreon_store::StoreError::TaskExists(id).into());
+            }
+            let dir = self.task_dir(id);
+            if fsops::exists(&dir)? {
+                return Err(WorkspaceError::PathExists(dir));
+            }
+        }
+        // The branch is known up front unless it falls back to the task ID.
+        let branch = match request.branch.as_deref().map(str::trim) {
+            Some(branch) if !branch.is_empty() => Some(branch.to_owned()),
+            _ if !branch_slug(&title).is_empty() || request.id.is_some() => Some(
+                request
+                    .kind
+                    .default_branch(&title, request.id.unwrap_or(TaskId::new(1).expect("1 > 0"))),
+            ),
+            _ => None,
+        };
+        if let Some(branch) = &branch
+            && (branch.len() > MAX_REF_LEN || !self.git.valid_branch_name(branch)?)
+        {
+            return Err(WorkspaceError::InvalidInput(format!(
+                "invalid branch name {branch:?}"
+            )));
+        }
         if members.is_empty() {
             return Err(WorkspaceError::InvalidInput(
                 "a task needs at least one repository".into(),
@@ -338,6 +403,16 @@ impl Workspace {
             }
             validate_ref(&member.base_ref)?;
             self.ready_repository(&member.repo_id)?;
+            if let Some(branch) = &branch
+                && self
+                    .git
+                    .branch_exists(&self.repository_path(&member.repo_id), branch)?
+            {
+                return Err(WorkspaceError::BranchExists {
+                    repo: member.repo_id.clone(),
+                    branch: branch.clone(),
+                });
+            }
             let commit = self
                 .git
                 .resolve_commit(&self.repository_path(&member.repo_id), &member.base_ref)?
@@ -351,7 +426,13 @@ impl Workspace {
                 base_commit: commit,
             });
         }
-        let (task, op) = self.store.create_task(&title, &resolved)?;
+        let new = NewTask {
+            id: request.id,
+            title: &title,
+            kind: request.kind,
+            branch: branch.as_deref(),
+        };
+        let (task, op) = self.store.create_task(&new, &resolved)?;
         self.provision(task, op, true)
     }
 

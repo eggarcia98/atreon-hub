@@ -383,7 +383,7 @@ async fn task_lifecycle_over_http() {
 
     let (s, body) = server.get(&format!("/tasks/{task}")).await;
     assert_eq!(s, 200);
-    assert_eq!(body["members"][0]["branch"], format!("ai/task-{task}"));
+    assert_eq!(body["members"][0]["branch"], "feat/fix-login");
     assert!(
         body["members"][0]["path"]
             .as_str()
@@ -1045,7 +1045,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     assert!(text.contains("## Task repositories"), "{text}");
     assert!(
         text.contains(&format!(
-            "tasks/task-{task}/backend (branch ai/task-{task}; not granted"
+            "tasks/task-{task}/backend (branch feat/both; not granted"
         )),
         "{text}"
     );
@@ -1092,4 +1092,63 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     server
         .post(&format!("/runs/{run_id}/stop"), json!({}))
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_accept_an_id_kind_and_branch() {
+    let server = start().await;
+    server.ready_task().await;
+    let repos = json!([{"repo_id": "frontend", "base_ref": "origin/main"}]);
+    let (s, task) = server
+        .post(
+            "/tasks",
+            json!({"title": "Payment outage", "repositories": repos, "id": 42, "kind": "hotfix"}),
+        )
+        .await;
+    assert_eq!(s, 201, "{task}");
+    assert_eq!(task["id"], 42);
+    assert_eq!(task["kind"], "hotfix");
+    assert_eq!(task["members"][0]["branch"], "hotfix/payment-outage");
+    assert!(
+        task["members"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("tasks/task-42/frontend")
+    );
+
+    let (s, custom) = server
+        .post(
+            "/tasks",
+            json!({"title": "Docs", "repositories": repos, "kind": "task",
+                   "branch": "docs/readme-refresh"}),
+        )
+        .await;
+    assert_eq!(s, 201, "{custom}");
+    assert_eq!(
+        custom["id"], 43,
+        "the sequence continues after an explicit ID"
+    );
+    assert_eq!(custom["members"][0]["branch"], "docs/readme-refresh");
+
+    for (body, status) in [
+        (
+            json!({"title": "Again", "repositories": repos, "id": 42}),
+            409,
+        ),
+        (
+            json!({"title": "Docs", "repositories": repos, "branch": "docs/readme-refresh"}),
+            409,
+        ),
+        (
+            json!({"title": "Odd", "repositories": repos, "kind": "epic"}),
+            422,
+        ),
+        (
+            json!({"title": "Odd", "repositories": repos, "branch": "bad..name"}),
+            422,
+        ),
+    ] {
+        let (s, b) = server.post("/tasks", body).await;
+        assert_eq!(s, status, "{b}");
+    }
 }

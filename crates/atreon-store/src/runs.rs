@@ -421,7 +421,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NewMember;
+    use crate::{NewMember, NewTask};
     use atreon_core::TaskEvent;
 
     fn ready_task(store: &mut Store) -> TaskId {
@@ -430,7 +430,7 @@ mod tests {
         store.finish_clone(op, &repo, Ok(())).unwrap();
         let (task, op) = store
             .create_task(
-                "t",
+                &NewTask::titled("t"),
                 &[NewMember {
                     repo_id: repo,
                     base_ref: "main".into(),

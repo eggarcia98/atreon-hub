@@ -160,6 +160,7 @@
   <p><a href="#/tasks">← Tasks</a></p>
   <div class="title">
     <h1>Task {task.id}: {task.title}</h1>
+    <span class="badge">{task.kind}</span>
     <StateBadge state={task.state} />
   </div>
 

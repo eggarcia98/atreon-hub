@@ -26,9 +26,21 @@ export type Member = {
   path: string;
 };
 
+export const TASK_KINDS = ['feature', 'bug', 'task', 'hotfix'] as const;
+export type TaskKind = (typeof TASK_KINDS)[number];
+
+/** Default branch prefix per task kind (mirrors `TaskKind::branch_prefix`). */
+export const BRANCH_PREFIX: Record<TaskKind, string> = {
+  feature: 'feat',
+  bug: 'fix',
+  task: 'chore',
+  hotfix: 'hotfix',
+};
+
 export type Task = {
   id: number;
   title: string;
+  kind: TaskKind;
   state: TaskState;
   last_error: string | null;
   created_at: string;
@@ -246,8 +258,13 @@ export const api = {
 
   tasks: () => request<Task[]>('GET', '/tasks'),
   task: (id: number) => request<Task>('GET', `/tasks/${id}`),
-  createTask: (title: string, repositories: { repo_id: string; base_ref: string }[]) =>
-    request<Task>('POST', '/tasks', { title, repositories }),
+  createTask: (options: {
+    title: string;
+    kind: TaskKind;
+    id: number | null;
+    branch: string | null;
+    repositories: { repo_id: string; base_ref: string }[];
+  }) => request<Task>('POST', '/tasks', options),
   closeTask: (id: number) => request<Task>('POST', `/tasks/${id}/close`),
   reopenTask: (id: number) => request<Task>('POST', `/tasks/${id}/reopen`),
   retryTask: (id: number) => request<Task>('POST', `/tasks/${id}/retry`),
@@ -342,4 +359,35 @@ export function deriveRepoId(url: string): string {
     else if (id && !id.endsWith('-')) id += '-';
   }
   return id.slice(0, 64).replace(/-+$/, '');
+}
+
+const ACCENTS: Record<string, string> = {
+  à: 'a', á: 'a', â: 'a', ã: 'a', ä: 'a', å: 'a',
+  è: 'e', é: 'e', ê: 'e', ë: 'e',
+  ì: 'i', í: 'i', î: 'i', ï: 'i',
+  ò: 'o', ó: 'o', ô: 'o', õ: 'o', ö: 'o',
+  ù: 'u', ú: 'u', û: 'u', ü: 'u',
+  ñ: 'n', ç: 'c', ý: 'y', ÿ: 'y',
+};
+
+/**
+ * Preview of the branch the server generates for a task: mirrors
+ * `TaskKind::default_branch` in atreon-core. The server's result is
+ * authoritative.
+ */
+export function defaultBranch(kind: TaskKind, title: string, id: number | null): string {
+  let slug = '';
+  for (const raw of title.toLowerCase()) {
+    const ch = ACCENTS[raw] ?? raw;
+    if (/^[a-z0-9]$/.test(ch)) slug += ch;
+    else if (slug && !slug.endsWith('-')) slug += '-';
+  }
+  slug = slug.replace(/-+$/, '');
+  if (slug.length > 60) {
+    slug = slug.slice(0, 60);
+    const cut = slug.lastIndexOf('-');
+    if (cut >= 0) slug = slug.slice(0, cut);
+  }
+  const name = slug || (id ? `task-${id}` : 'task-<id>');
+  return `${BRANCH_PREFIX[kind]}/${name}`;
 }

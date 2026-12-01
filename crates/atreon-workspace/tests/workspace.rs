@@ -7,9 +7,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use atreon_core::{RepoState, TaskId, TaskState, WorktreeState};
+use atreon_core::{RepoState, TaskId, TaskKind, TaskState, WorktreeState};
 use atreon_store::StoreError;
-use atreon_workspace::{Blocker, WorkspaceError};
+use atreon_workspace::{Blocker, TaskRequest, WorkspaceError};
 use common::{Fixture, git, git_ok, member, repo};
 
 fn mode(path: &Path) -> u32 {
@@ -195,7 +195,7 @@ fn single_repo_task_layout() {
         .create_task("Fix login", &[member("frontend", "origin/main")])
         .unwrap();
     assert_eq!(task.state, TaskState::Ready);
-    assert_eq!(task.members[0].branch, "ai/task-1");
+    assert_eq!(task.members[0].branch, "feat/fix-login");
     assert_eq!(task.members[0].state, WorktreeState::Created);
 
     let wt = f.wt(task.id, "frontend");
@@ -206,11 +206,11 @@ fn single_repo_task_layout() {
         list.contains(&format!("worktree {}", wt.display())),
         "{list}"
     );
-    assert!(list.contains("branch refs/heads/ai/task-1"), "{list}");
+    assert!(list.contains("branch refs/heads/feat/fix-login"), "{list}");
     assert!(wt.join(".git").is_file(), ".git must be a pointer file");
     assert_eq!(
         git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]),
-        "ai/task-1"
+        "feat/fix-login"
     );
 
     let task_dir = f.ws().task_dir(task.id);
@@ -260,7 +260,7 @@ fn multi_repo_task_uses_same_layout() {
         let base = f.base_path(name);
         assert_eq!(
             git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]),
-            "ai/task-1"
+            "feat/cross-repo-change"
         );
         let common = git(
             &wt,
@@ -270,6 +270,82 @@ fn multi_repo_task_uses_same_layout() {
     }
     let task_dir = f.ws().task_dir(task.id);
     assert_no_symlinks(&task_dir);
+}
+
+#[test]
+fn tasks_take_an_optional_id_kind_and_branch() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let m = [member("frontend", "origin/main")];
+
+    // Explicit ID, kind and the generated branch.
+    let task = f
+        .ws()
+        .create_task_with(
+            &TaskRequest {
+                id: Some(TaskId::new(500).unwrap()),
+                title: "Login crash on Safari".into(),
+                kind: TaskKind::Bug,
+                branch: None,
+            },
+            &m,
+        )
+        .unwrap();
+    assert_eq!(task.id.get(), 500);
+    assert_eq!(task.kind, TaskKind::Bug);
+    assert_eq!(task.members[0].branch, "fix/login-crash-on-safari");
+    assert!(f.wt(task.id, "frontend").join(".git").is_file());
+
+    // Without an ID the sequence continues after it.
+    let next = f.ws().create_task("Next", &m).unwrap();
+    assert_eq!(next.id.get(), 501);
+
+    // A custom branch is used as given.
+    let custom = f
+        .ws()
+        .create_task_with(
+            &TaskRequest {
+                branch: Some("release/2.0-prep".into()),
+                ..TaskRequest::titled("Prep")
+            },
+            &m,
+        )
+        .unwrap();
+    assert_eq!(custom.members[0].branch, "release/2.0-prep");
+
+    // Conflicts are refused before anything is recorded.
+    let before = f.ws().tasks().unwrap().len();
+    let taken_id = f.ws().create_task_with(
+        &TaskRequest {
+            id: Some(TaskId::new(500).unwrap()),
+            ..TaskRequest::titled("Other")
+        },
+        &m,
+    );
+    assert!(
+        matches!(
+            taken_id,
+            Err(WorkspaceError::Store(StoreError::TaskExists(_)))
+        ),
+        "{taken_id:?}"
+    );
+    let taken_branch = f.ws().create_task("Next", &m);
+    assert!(
+        matches!(taken_branch, Err(WorkspaceError::BranchExists { .. })),
+        "{taken_branch:?}"
+    );
+    let bad_branch = f.ws().create_task_with(
+        &TaskRequest {
+            branch: Some("bad..name".into()),
+            ..TaskRequest::titled("Bad")
+        },
+        &m,
+    );
+    assert!(
+        matches!(bad_branch, Err(WorkspaceError::InvalidInput(_))),
+        "{bad_branch:?}"
+    );
+    assert_eq!(f.ws().tasks().unwrap().len(), before);
 }
 
 #[test]
@@ -309,15 +385,17 @@ fn failure_on_second_of_three_repos_is_recoverable() {
     for name in ["alpha", "bravo", "charlie"] {
         f.add_repo(name);
     }
-    // Inject a failure: the task branch already exists in "bravo".
+    // Inject a failure: the task branch already exists in "bravo". A title
+    // without ASCII letters makes the branch depend on the task ID, so it
+    // is only known (and checked) during provisioning.
     let bravo = f.base_path("bravo");
-    git(&bravo, &["branch", "ai/task-1"]);
+    git(&bravo, &["branch", "feat/task-1"]);
     let bravo_head = git(&bravo, &["rev-parse", "HEAD"]);
 
     let err = f
         .ws()
         .create_task(
-            "Three repos",
+            "— — —",
             &[
                 member("alpha", "main"),
                 member("bravo", "main"),
@@ -352,7 +430,7 @@ fn failure_on_second_of_three_repos_is_recoverable() {
     // Retry without fixing: still refused, nothing forced.
     assert!(f.ws().retry_provision(id).is_err());
     // The operator resolves the collision, then retries.
-    git(&bravo, &["branch", "-D", "ai/task-1"]);
+    git(&bravo, &["branch", "-D", "feat/task-1"]);
     let task = f.ws().retry_provision(id).unwrap();
     assert_eq!(task.state, TaskState::Ready);
     assert!(
@@ -532,7 +610,7 @@ fn release_blocks_on_merge_in_progress() {
     git(&wt, &["switch", "-q", "-c", "side"]);
     fs::write(wt.join("README.md"), "side\n").unwrap();
     git(&wt, &["commit", "-q", "-am", "side"]);
-    git(&wt, &["switch", "-q", "ai/task-1"]);
+    git(&wt, &["switch", "-q", "feat/t"]);
     fs::write(wt.join("README.md"), "task\n").unwrap();
     git(&wt, &["commit", "-q", "-am", "task"]);
     assert!(
@@ -600,11 +678,11 @@ fn release_lists_ignored_files_then_removes_and_keeps_history() {
         );
         assert!(git_ok(
             &base,
-            &["show-ref", "--verify", "refs/heads/ai/task-1"]
+            &["show-ref", "--verify", "refs/heads/feat/t"]
         ));
     }
     let fe_base = f.base_path("frontend");
-    assert_eq!(git(&fe_base, &["rev-parse", "ai/task-1"]), task_commit);
+    assert_eq!(git(&fe_base, &["rev-parse", "feat/t"]), task_commit);
     let private = f.ws().private_dir(id);
     assert!(private.join("handoff.json").is_file(), ".atreon is kept");
 
@@ -619,10 +697,10 @@ fn provision_failed_task_can_be_released() {
     for name in ["alpha", "bravo"] {
         f.add_repo(name);
     }
-    git(&f.base_path("bravo"), &["branch", "ai/task-1"]);
+    git(&f.base_path("bravo"), &["branch", "feat/task-1"]);
     let _ = f
         .ws()
-        .create_task("t", &[member("alpha", "main"), member("bravo", "main")]);
+        .create_task("—", &[member("alpha", "main"), member("bravo", "main")]);
     let id = TaskId::new(1).unwrap();
     let plan = f.ws().plan_release(id).unwrap();
     assert_eq!(plan.worktrees.len(), 1, "only the created worktree");
@@ -632,7 +710,7 @@ fn provision_failed_task_can_be_released() {
     // The pre-existing branch in bravo was never touched.
     assert!(git_ok(
         &f.base_path("bravo"),
-        &["show-ref", "--verify", "refs/heads/ai/task-1"]
+        &["show-ref", "--verify", "refs/heads/feat/task-1"]
     ));
 }
 

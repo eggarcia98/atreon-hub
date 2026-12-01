@@ -9,5 +9,5 @@ mod state;
 pub use ids::{FindingId, IdError, InstanceId, InstanceName, RepoId, RunId, SessionId, TaskId};
 pub use state::{
     OperationKind, OperationState, RepoState, RunEvent, RunState, SessionScope, TaskEvent,
-    TaskState, TransitionError, UnknownState, WorktreeState,
+    TaskKind, TaskState, TransitionError, UnknownState, WorktreeState, branch_slug,
 };

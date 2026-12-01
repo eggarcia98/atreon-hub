@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use atreon_core::{RepoId, TaskId};
 use atreon_store::TaskRecord;
-use atreon_workspace::{MemberRequest, ReleasePlan, Workspace};
+use atreon_workspace::{MemberRequest, ReleasePlan, TaskRequest, Workspace};
 
 use crate::TaskCommand;
 
@@ -35,6 +35,7 @@ fn parse_member(ws: &Workspace, spec: &str) -> Result<MemberRequest> {
 
 fn print_task(ws: &Workspace, task: &TaskRecord) {
     println!("Task {}: {}", task.id, task.title);
+    println!("  kind:    {}", task.kind);
     println!("  state:   {}", task.state);
     println!("  created: {}", task.created_at);
     if let Some(err) = &task.last_error {
@@ -80,12 +81,24 @@ fn print_plan(plan: &ReleasePlan) {
 
 pub fn run(ws: &mut Workspace, cmd: TaskCommand) -> Result<ExitCode> {
     match cmd {
-        TaskCommand::Create { title, repos } => {
+        TaskCommand::Create {
+            title,
+            id,
+            kind,
+            branch,
+            repos,
+        } => {
             let members = repos
                 .iter()
                 .map(|s| parse_member(ws, s))
                 .collect::<Result<Vec<_>>>()?;
-            let task = ws.create_task(&title, &members)?;
+            let request = TaskRequest {
+                id: id.map(task_id).transpose()?,
+                title,
+                kind,
+                branch,
+            };
+            let task = ws.create_task_with(&request, &members)?;
             print_task(ws, &task);
         }
         TaskCommand::List => {

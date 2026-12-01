@@ -86,6 +86,7 @@ impl From<StoreError> for ApiError {
                 Self::conflict(message)
             }
             StoreError::RepositoryExists(_)
+            | StoreError::TaskExists(_)
             | StoreError::ActiveRun { .. }
             | StoreError::TaskNotReady { .. }
             | StoreError::ConcurrentChange(_)

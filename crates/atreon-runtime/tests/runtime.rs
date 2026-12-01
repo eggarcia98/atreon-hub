@@ -12,7 +12,7 @@ use atreon_instance::{Config, ManagedRoot};
 use atreon_runtime::{
     Event, LaunchRequest, Launched, RuntimeConfig, RuntimeError, Supervisor, TermSize,
 };
-use atreon_store::{NewMember, Store, StoreError};
+use atreon_store::{NewMember, NewTask, Store, StoreError};
 use tempfile::TempDir;
 use tokio::sync::mpsc::Receiver;
 
@@ -60,7 +60,7 @@ fn setup() -> Env {
     store.finish_clone(op, &repo, Ok(())).unwrap();
     let (task, op) = store
         .create_task(
-            "t",
+            &NewTask::titled("t"),
             &[NewMember {
                 repo_id: repo,
                 base_ref: "main".into(),

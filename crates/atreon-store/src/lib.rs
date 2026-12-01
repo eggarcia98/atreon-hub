@@ -16,7 +16,7 @@ mod maintenance;
 mod runs;
 
 pub use catalog::{
-    MemberRecord, NewMember, OperationId, OperationRecord, RepositoryRecord, TaskRecord,
+    MemberRecord, NewMember, NewTask, OperationId, OperationRecord, RepositoryRecord, TaskRecord,
 };
 pub use maintenance::{backup_database, unfinished_runs};
 pub use runs::{BeginRun, NewRun, RunEnd, RunRecord, SessionRecord};
@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_catalog_tasks.sql"),
     include_str!("../migrations/0003_sessions_runs.sql"),
     include_str!("../migrations/0004_session_scope_tool_version.sql"),
+    include_str!("../migrations/0005_task_kind.sql"),
 ];
 
 /// Errors raised by the store.
@@ -79,6 +80,8 @@ pub enum StoreError {
     RepositoryInUse { id: String, task: TaskId },
     #[error("task {0} does not exist")]
     TaskNotFound(TaskId),
+    #[error("task {0} already exists; choose another ID or leave it empty")]
+    TaskExists(TaskId),
     #[error("task {0} was changed concurrently; retry the operation")]
     ConcurrentChange(TaskId),
     #[error(transparent)]

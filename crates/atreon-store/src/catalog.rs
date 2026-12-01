@@ -3,7 +3,8 @@
 use std::str::FromStr;
 
 use atreon_core::{
-    OperationKind, OperationState, RepoId, RepoState, TaskEvent, TaskId, TaskState, WorktreeState,
+    OperationKind, OperationState, RepoId, RepoState, TaskEvent, TaskId, TaskKind, TaskState,
+    WorktreeState,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
@@ -31,6 +32,7 @@ pub struct RepositoryRecord {
 pub struct TaskRecord {
     pub id: TaskId,
     pub title: String,
+    pub kind: TaskKind,
     pub state: TaskState,
     pub last_error: Option<String>,
     pub created_at: String,
@@ -49,7 +51,31 @@ pub struct MemberRecord {
     pub state: WorktreeState,
 }
 
-/// Input for creating a task member.
+/// Input for creating a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewTask<'a> {
+    /// An explicit ID; the next free one in the sequence when `None`.
+    pub id: Option<TaskId>,
+    pub title: &'a str,
+    pub kind: TaskKind,
+    /// The branch every worktree gets; `kind.default_branch(title, id)`
+    /// when `None`.
+    pub branch: Option<&'a str>,
+}
+
+impl<'a> NewTask<'a> {
+    /// A feature task with the next free ID and the default branch.
+    pub fn titled(title: &'a str) -> Self {
+        Self {
+            id: None,
+            title,
+            kind: TaskKind::Feature,
+            branch: None,
+        }
+    }
+}
+
+/// A repository of a task being created.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMember {
     pub repo_id: RepoId,
@@ -314,18 +340,37 @@ impl Store {
     /// `pending`, and journals the provisioning, in one transaction.
     pub fn create_task(
         &mut self,
-        title: &str,
+        task: &NewTask<'_>,
         members: &[NewMember],
     ) -> Result<(TaskId, OperationId), StoreError> {
         let tx = self.conn.transaction()?;
+        if let Some(id) = task.id {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1)",
+                [task_param(id)],
+                |r| r.get(0),
+            )?;
+            if exists {
+                return Err(StoreError::TaskExists(id));
+            }
+        }
         tx.execute(
             &format!(
-                "INSERT INTO tasks (title, state, created_at, updated_at) \
-                 VALUES (?1, ?2, {NOW}, {NOW})"
+                "INSERT INTO tasks (id, title, kind, state, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, {NOW}, {NOW})"
             ),
-            params![title, TaskState::INITIAL.as_str()],
+            params![
+                task.id.map(task_param),
+                task.title,
+                task.kind.as_str(),
+                TaskState::INITIAL.as_str()
+            ],
         )?;
         let id = task_id(tx.last_insert_rowid())?;
+        let branch = match task.branch {
+            Some(branch) => branch.to_owned(),
+            None => task.kind.default_branch(task.title, id),
+        };
         for (position, member) in members.iter().enumerate() {
             tx.execute(
                 "INSERT INTO task_repositories \
@@ -337,7 +382,7 @@ impl Store {
                     position as i64,
                     member.base_ref,
                     member.base_commit,
-                    id.branch_name(),
+                    branch,
                 ],
             )?;
         }
@@ -351,7 +396,7 @@ impl Store {
         let raw = self
             .conn
             .query_row(
-                "SELECT id, title, state, last_error, created_at, updated_at \
+                "SELECT id, title, state, last_error, created_at, updated_at, kind \
                  FROM tasks WHERE id = ?1",
                 [task_param(id)],
                 |r| {
@@ -362,17 +407,19 @@ impl Store {
                         r.get::<_, Option<String>>(3)?,
                         r.get::<_, String>(4)?,
                         r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, title, state, last_error, created_at, updated_at)) = raw else {
+        let Some((id, title, state, last_error, created_at, updated_at, kind)) = raw else {
             return Ok(None);
         };
         let id = task_id(id)?;
         Ok(Some(TaskRecord {
             id,
             title,
+            kind: parse(kind)?,
             state: parse(state)?,
             last_error,
             created_at,
@@ -627,12 +674,14 @@ mod tests {
                 base_commit: "b".repeat(40),
             },
         ];
-        let (id, _op) = store.create_task("Fix login", &members).unwrap();
+        let (id, _op) = store
+            .create_task(&NewTask::titled("Fix login"), &members)
+            .unwrap();
         let task = store.task(id).unwrap().unwrap();
         assert_eq!(task.state, TaskState::Provisioning);
         assert_eq!(task.members[0].repo_id, repo("frontend"));
         assert_eq!(task.members[1].repo_id, repo("backend"));
-        assert!(task.members.iter().all(|m| m.branch == id.branch_name()));
+        assert!(task.members.iter().all(|m| m.branch == "feat/fix-login"));
         assert!(
             task.members
                 .iter()
@@ -646,7 +695,7 @@ mod tests {
         let mut store = store_with_repos(&["frontend"]);
         let (id, op) = store
             .create_task(
-                "t",
+                &NewTask::titled("t"),
                 &[NewMember {
                     repo_id: repo("frontend"),
                     base_ref: "main".into(),
@@ -685,7 +734,7 @@ mod tests {
             base_ref: "main".into(),
             base_commit: "c".repeat(40),
         }];
-        let (a, _) = store.create_task("a", &member).unwrap();
+        let (a, _) = store.create_task(&NewTask::titled("a"), &member).unwrap();
         store
             .conn
             .execute("DELETE FROM operations WHERE task_id = ?1", [task_param(a)])
@@ -701,7 +750,7 @@ mod tests {
             .conn
             .execute("DELETE FROM tasks WHERE id = ?1", [task_param(a)])
             .unwrap();
-        let (b, _) = store.create_task("b", &member).unwrap();
+        let (b, _) = store.create_task(&NewTask::titled("b"), &member).unwrap();
         assert!(b.get() > a.get());
     }
 }

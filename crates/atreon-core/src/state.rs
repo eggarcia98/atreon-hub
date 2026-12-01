@@ -277,6 +277,87 @@ string_enum!(SessionScope, "session scope" {
     Task => "task",
 });
 
+/// What kind of work a task is; it sets the default branch prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskKind {
+    Feature,
+    Bug,
+    Task,
+    Hotfix,
+}
+
+string_enum!(TaskKind, "task kind" {
+    Feature => "feature",
+    Bug => "bug",
+    Task => "task",
+    Hotfix => "hotfix",
+});
+
+impl TaskKind {
+    /// Branch prefix (Conventional Commits types, plus `hotfix`).
+    pub fn branch_prefix(self) -> &'static str {
+        match self {
+            Self::Feature => "feat",
+            Self::Bug => "fix",
+            Self::Task => "chore",
+            Self::Hotfix => "hotfix",
+        }
+    }
+
+    /// The default branch of a task: `<prefix>/<title as kebab case>`, for
+    /// example `feat/fix-login-timeout`. Falls back to `<prefix>/task-<id>`
+    /// when the title has no ASCII letters or digits.
+    pub fn default_branch(self, title: &str, task: crate::TaskId) -> String {
+        let slug = branch_slug(title);
+        let name = if slug.is_empty() {
+            task.dir_name()
+        } else {
+            slug
+        };
+        format!("{}/{name}", self.branch_prefix())
+    }
+}
+
+/// Maximum length of the generated part of a branch name.
+const MAX_SLUG: usize = 60;
+
+/// Common accented Latin letters as their base letter (á → a, ñ → n).
+fn fold_accent(c: char) -> char {
+    match c.to_lowercase().next().unwrap_or(c) {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'è' | 'é' | 'ê' | 'ë' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ñ' => 'n',
+        'ç' => 'c',
+        'ý' | 'ÿ' => 'y',
+        _ => c,
+    }
+}
+
+/// Lowercase ASCII letters and digits of `title` (common accents folded), other runs collapsed into
+/// single hyphens, trimmed to a word boundary within 60 characters.
+pub fn branch_slug(title: &str) -> String {
+    let mut slug = String::new();
+    for c in title.chars().map(fold_accent) {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let mut slug = slug.trim_end_matches('-').to_owned();
+    if slug.len() > MAX_SLUG {
+        slug.truncate(MAX_SLUG);
+        if let Some(cut) = slug.rfind('-') {
+            slug.truncate(cut);
+        }
+    }
+    slug
+}
+
 /// Kind of journaled operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -309,6 +390,38 @@ string_enum!(OperationState, "operation" {
 
 #[cfg(test)]
 mod tests {
+    use crate::TaskId;
+
+    #[test]
+    fn task_kinds_name_their_default_branches() {
+        let id = TaskId::new(7).unwrap();
+        assert_eq!(
+            TaskKind::Feature.default_branch("Fix login timeout", id),
+            "feat/fix-login-timeout"
+        );
+        assert_eq!(
+            TaskKind::Bug.default_branch("  Crash on save!! ", id),
+            "fix/crash-on-save"
+        );
+        assert_eq!(
+            TaskKind::Task.default_branch("Update deps", id),
+            "chore/update-deps"
+        );
+        assert_eq!(
+            TaskKind::Hotfix.default_branch("¿Qué pasó?", id),
+            "hotfix/que-paso"
+        );
+        assert_eq!(
+            TaskKind::Feature.default_branch("日本語", id),
+            "feat/task-7"
+        );
+        let long = "word ".repeat(30);
+        let branch = TaskKind::Feature.default_branch(&long, id);
+        assert!(branch.len() <= "feat/".len() + 60, "{branch}");
+        assert!(!branch.ends_with('-'));
+        assert_eq!("hotfix".parse::<TaskKind>().unwrap(), TaskKind::Hotfix);
+    }
+
     use super::*;
 
     const TASK_STATES: [TaskState; 5] = [

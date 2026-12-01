@@ -80,6 +80,7 @@ pub(crate) struct MemberDto {
 pub(crate) struct TaskDto {
     pub id: u64,
     pub title: String,
+    pub kind: String,
     pub state: String,
     pub last_error: Option<String>,
     pub created_at: String,
@@ -105,6 +106,7 @@ impl TaskDto {
         Self {
             id: t.id.get(),
             title: t.title,
+            kind: t.kind.to_string(),
             state: t.state.to_string(),
             last_error: t.last_error,
             created_at: t.created_at,
@@ -218,6 +220,16 @@ pub(crate) struct TaskMember {
 pub(crate) struct CreateTask {
     pub title: String,
     pub repositories: Vec<TaskMember>,
+    /// An explicit task ID; the next free one when absent.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// `feature` (default), `bug`, `task` or `hotfix`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The branch of every worktree; `<kind prefix>/<title slug>` when
+    /// absent or blank.
+    #[serde(default)]
+    pub branch: Option<String>,
 }
 
 #[derive(Deserialize)]

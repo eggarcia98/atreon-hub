@@ -12,7 +12,7 @@ A task has at most one active run at a time, to avoid overlapping edits.
 
 1. Record the task in SQLite as `provisioning`.
 2. Resolve each explicit base ref in its base checkout to a commit ID and record it.
-3. Create one linked worktree per repository with `git worktree add -b ai/task-<id> <path> <commit>`. If the branch or path already exists, stop; never force or reuse.
+3. Create one linked worktree per repository with `git worktree add -b <branch> <path> <commit>`. Every repository of the task uses the same branch: by default `<prefix>/<task name in kebab case>`, where the prefix follows the task type (feature → `feat/`, bug → `fix/`, task → `chore/`, hotfix → `hotfix/`), for example `feat/fix-login-timeout`; the operator can set another name. If the branch or path already exists, stop; never force or reuse. A branch name that is known when the task is created is checked in every repository first, so a conflict is reported before anything is recorded.
 4. Create `.atreon/` with its empty `findings/`, `sessions/` and a versioned `handoff.json`.
 5. Verify every worktree with `git worktree list --porcelain` and mark the task `ready`.
 

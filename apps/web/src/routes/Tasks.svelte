@@ -1,6 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, errorMessage, type Repository, type Task } from '../lib/api';
+  import {
+    api,
+    defaultBranch,
+    errorMessage,
+    TASK_KINDS,
+    type Repository,
+    type Task,
+    type TaskKind,
+  } from '../lib/api';
   import { go } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
 
@@ -10,6 +18,25 @@
   let busy = $state(false);
 
   let title = $state('');
+  let kind = $state<TaskKind>('feature');
+  // Empty means "next in the sequence".
+  let taskId = $state('');
+  // The branch follows the kind and title until the operator edits it.
+  let branch = $state('');
+  let branchEdited = $state(false);
+  const generatedBranch = $derived(
+    defaultBranch(kind, title, taskId.trim() ? Number(taskId) : null),
+  );
+  $effect(() => {
+    if (!branchEdited) branch = generatedBranch;
+  });
+
+  const KIND_LABELS: Record<TaskKind, string> = {
+    feature: 'Feature',
+    bug: 'Bug',
+    task: 'Task',
+    hotfix: 'Hotfix',
+  };
   let members = $state<{ repo_id: string; base_ref: string }[]>([]);
 
   const readyRepos = $derived(repos.filter((r) => r.state === 'ready'));
@@ -39,7 +66,13 @@
     busy = true;
     error = '';
     try {
-      const task = await api.createTask(title.trim(), members);
+      const task = await api.createTask({
+        title: title.trim(),
+        kind,
+        id: taskId.trim() ? Number(taskId) : null,
+        branch: branchEdited ? branch.trim() || null : null,
+        repositories: members,
+      });
       go(`/tasks/${task.id}`);
     } catch (e) {
       error = errorMessage(e);
@@ -59,10 +92,52 @@
   {#if readyRepos.length === 0}
     <p class="muted">Clone a repository first, under <a href="#/repositories">Repositories</a>.</p>
   {:else}
+    <div class="row">
+      <label class="id">
+        ID (optional)
+        <input bind:value={taskId} type="number" min="1" step="1" placeholder="next" />
+      </label>
+      <label class="grow">
+        Task name
+        <input bind:value={title} placeholder="Fix login redirect" maxlength="200" required />
+      </label>
+    </div>
+    <fieldset class="kinds">
+      <legend>Type</legend>
+      {#each TASK_KINDS as k (k)}
+        <label class="radio">
+          <input type="radio" name="kind" value={k} bind:group={kind} />
+          {KIND_LABELS[k]}
+        </label>
+      {/each}
+    </fieldset>
+    {#if kind === 'hotfix'}
+      <p class="warn-text">
+        ⚠ Hotfix: make sure each base ref below is the branch the fix must be applied to (for
+        example the production branch), not the development branch.
+      </p>
+    {/if}
     <label>
-      Title
-      <input bind:value={title} placeholder="Fix login redirect" maxlength="200" required />
+      Branch (created in every repository of the task)
+      <input
+        bind:value={branch}
+        oninput={() => (branchEdited = branch !== generatedBranch)}
+        maxlength="255"
+        required
+      />
     </label>
+    {#if branchEdited}
+      <p class="muted">
+        Custom branch. <button
+          type="button"
+          class="link"
+          onclick={() => {
+            branchEdited = false;
+            branch = generatedBranch;
+          }}>Use the generated name</button
+        >
+      </p>
+    {/if}
     {#each members as member, i (i)}
       <div class="row member">
         <label>
@@ -100,12 +175,15 @@
     <p class="muted">No tasks yet.</p>
   {:else}
     <table>
-      <thead><tr><th>#</th><th>Title</th><th>State</th><th>Repositories</th><th></th></tr></thead>
+      <thead>
+        <tr><th>#</th><th>Title</th><th>Type</th><th>State</th><th>Repositories</th><th></th></tr>
+      </thead>
       <tbody>
         {#each tasks as task (task.id)}
           <tr>
             <td>{task.id}</td>
             <td><a href="#/tasks/{task.id}">{task.title}</a></td>
+            <td><span class="badge">{KIND_LABELS[task.kind]}</span></td>
             <td><StateBadge state={task.state} /></td>
             <td>{task.members.map((m) => m.repo_id).join(', ')}</td>
             <td>
@@ -129,5 +207,51 @@
 
   .actions {
     justify-content: space-between;
+  }
+
+  .id {
+    width: 120px;
+  }
+
+  .grow {
+    flex: 1;
+    min-width: 220px;
+  }
+
+  .grow input {
+    width: 100%;
+  }
+
+  .kinds {
+    display: flex;
+    gap: 16px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+  }
+
+  .kinds legend {
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+
+  .radio {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  .warn-text {
+    color: var(--warn);
+    margin: 0;
+  }
+
+  button.link {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--accent);
   }
 </style>
