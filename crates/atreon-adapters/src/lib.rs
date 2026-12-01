@@ -158,18 +158,34 @@ pub(crate) fn read_version(
     home: &Path,
     extra_env: &[(&str, &str)],
 ) -> Result<String, AdapterError> {
-    let out = Command::new(program)
-        .arg("--version")
-        .env_clear()
-        .env("HOME", home)
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .envs(extra_env.iter().copied())
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|source| AdapterError::Run {
-            program: program.to_owned(),
-            source,
-        })?;
+    let run = || {
+        Command::new(program)
+            .arg("--version")
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .envs(extra_env.iter().copied())
+            .stdin(Stdio::null())
+            .output()
+    };
+    // A file that is still open for writing cannot be executed ("text file
+    // busy"), for example while a tool updates itself, or briefly after it
+    // was written when another thread forks. Wait a moment and retry.
+    let mut attempts = 0;
+    let out = loop {
+        match run() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 40 => {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            other => {
+                break other.map_err(|source| AdapterError::Run {
+                    program: program.to_owned(),
+                    source,
+                })?;
+            }
+        }
+    };
     let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     let is_version = |token: &&str| {
         token.contains('.')
