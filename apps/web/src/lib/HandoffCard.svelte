@@ -111,6 +111,23 @@
     draft.findingIds = on ? [...draft.findingIds, id] : draft.findingIds.filter((x) => x !== id);
   }
 
+  // Where the handoff goes: a new session, or the latest session of the
+  // selected tool that can be resumed by its exact ID.
+  let target = $state<'new' | 'continue'>('new');
+  const lastSession = $derived(
+    tool?.supports_resume
+      ? sessions.find((s) => s.tool === options.tool && s.native_session_id)
+      : undefined,
+  );
+  $effect(() => {
+    if (!lastSession && target === 'continue') target = 'new';
+  });
+  const continuing = $derived(target === 'continue' && !!lastSession);
+
+  function sessionLabel(s: Session): string {
+    return `started ${new Date(s.created_at).toLocaleString()}, ${s.runs} run${s.runs === 1 ? '' : 's'}`;
+  }
+
   async function showPreview() {
     busy = true;
     error = '';
@@ -120,6 +137,7 @@
         anchor: options.anchor,
         scope: options.scope,
         describe_repositories: task.members.length > 1 && describeRepositories,
+        resume_session: continuing ? lastSession?.id : undefined,
       });
     } catch (e) {
       error = errorMessage(e);
@@ -133,12 +151,16 @@
     busy = true;
     error = '';
     try {
-      const run = await api.launch(
-        task.id,
-        { ...options, tool: preview.tool, anchor: preview.anchor, scope: preview.scope },
-        newIdempotencyKey(),
-        { text: preview.text, describeRepositories: preview.describe_repositories },
-      );
+      const handoff = { text: preview.text, describeRepositories: preview.describe_repositories };
+      const session = sessions.find((s) => s.id === preview?.resume_session);
+      const run = session
+        ? await api.resume(task.id, session, options.agentInstructions, newIdempotencyKey(), handoff)
+        : await api.launch(
+            task.id,
+            { ...options, tool: preview.tool, anchor: preview.anchor, scope: preview.scope },
+            newIdempotencyKey(),
+            handoff,
+          );
       go(`/runs/${run.id}`);
     } catch (e) {
       error = errorMessage(e);
@@ -232,15 +254,41 @@
   </div>
 
   <div class="launch">
-    <h3>Start a new session from this handoff</h3>
+    <h3>Start from this handoff</h3>
     {#if !tool?.supports_initial_prompt}
       <p class="muted">The selected tool ({options.tool || 'none'}) cannot receive a handoff.</p>
     {:else if !canLaunch}
       <p class="muted">Agents can only start while the task is ready and has no active run.</p>
     {:else}
+      <div class="targets">
+        <label class="check">
+          <input type="radio" value="new" bind:group={target} onchange={() => (preview = null)} />
+          <span>New {options.tool} session</span>
+        </label>
+        {#if lastSession}
+          <label class="check">
+            <input
+              type="radio"
+              value="continue"
+              bind:group={target}
+              onchange={() => (preview = null)}
+            />
+            <span>Continue the last {options.tool} session <span class="muted">({sessionLabel(lastSession)})</span></span>
+          </label>
+        {/if}
+      </div>
       <p class="muted">
-        Uses the tool, anchor and access chosen in the Agent card: {options.tool} in
-        <strong>{options.anchor}</strong>, {options.scope === 'task' ? 'all task worktrees' : 'anchor only'}.
+        {#if continuing && lastSession}
+          Continues that conversation in <strong>{lastSession.anchor_repo}</strong> ({lastSession.scope ===
+          'task'
+            ? 'all task worktrees'
+            : 'anchor only'}); the handoff is its next message.
+        {:else}
+          Uses the anchor and access chosen in the Agent card: <strong>{options.anchor}</strong>, {options.scope ===
+          'task'
+            ? 'all task worktrees'
+            : 'anchor only'}.
+        {/if}
       </p>
       {#if task.members.length > 1}
         <label class="check">
@@ -265,9 +313,12 @@
     {#if preview}
       <div class="preview">
         <p>
-          <strong>{preview.tool}</strong> will start in <strong>{preview.anchor}</strong>
-          ({preview.scope === 'task' ? 'all task worktrees' : 'anchor only'}) and receive exactly this
-          first message:
+          <span class="badge {preview.resume_session ? 'warn' : 'ok'}"
+            >{preview.resume_session ? 'Continues session' : 'New session'}</span
+          >
+          <strong>{preview.tool}</strong> in <strong>{preview.anchor}</strong>
+          ({preview.scope === 'task' ? 'all task worktrees' : 'anchor only'}) will receive exactly this
+          {preview.resume_session ? 'next' : 'first'} message:
         </p>
         <pre>{preview.text}</pre>
         <div class="row">
@@ -316,6 +367,13 @@
     color: var(--text);
     font-size: 14px;
     padding: 2px 0;
+  }
+
+  .targets {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 8px;
   }
 
   .launch {

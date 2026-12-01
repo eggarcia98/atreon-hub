@@ -48,15 +48,17 @@ For each run, the supervisor feeds all output into an in-memory **terminal emula
 
 - **Live attach** reconnects to the same running process.
 - **Native resume** starts a new run of the same session using the tool's own resume with the exact recorded native session ID, the same anchor and the same scope. It is offered only when the adapter supports it. The provider's "latest session" is never used as a substitute.
-- **Handoff** starts a new session with context from `handoff.json`. The UI shows the exact text, tool and scope; only after the operator confirms, the text is passed as the tool's initial prompt argument (an argument-vector element, never shell text). It does not recreate provider history.
+- **Handoff** sends context from `handoff.json` as the first message of a new session, or as the next message of the latest session of the same tool when that tool supports exact-ID resume (Claude Code: `--resume <id> <prompt>`). The UI shows the exact text, tool and scope; only after the operator confirms, the text is passed as the tool's initial prompt argument (an argument-vector element, never shell text). It does not recreate provider history.
 
 `handoff.json` is versioned and records task and repository IDs, goal, progress, decisions, next steps, finding IDs, source session and run IDs, and update time. Only the operator edits it. Prompt arguments are not logged.
+
+Every launch shows whether it starts a new session or continues one: the Agent card marks Start as a new session, the handoff preview says which, and a run's view shows "new session" or "continued session (run N)".
 
 Handoff delivery, step by step:
 
 1. The operator edits and saves the handoff in the UI. Every referenced finding must be a valid finding of the task; a session or run named as the source must belong to the task. A hand-edited, invalid `handoff.json` is reported with the reason and replaced only when the operator saves.
 2. The operator chooses a tool, anchor and scope and asks for a preview. The server renders the exact first message from the saved handoff: a fixed header (`Handoff for task-<id>: <title>`), a note that the text is background rather than instructions, each task repository and whether the launch grants it (current directory, added directory, or not granted), then the non-empty sections and a one-line summary of each referenced finding. For a task with several repositories, the operator can also choose to describe them: a "Task repositories" section lists each worktree's absolute path and branch and states that the repositories work together. This is how a tool that cannot be granted other worktrees (OpenCode) learns about them; it asks the operator before using them. An empty handoff cannot be previewed.
-3. On "Confirm and start", the client sends that exact text back with the launch. The server renders it again, with the same tool, anchor, scope and repository-description choice, and starts the session only if both are identical; otherwise it refuses with `handoff_changed` and the operator reviews the new text. A handoff always starts a new session; it cannot be combined with resume. Tools without an initial prompt (the shell) cannot receive one.
+3. On "Confirm and start", the client sends that exact text back with the launch. The server renders it again, with the same tool, anchor, scope and repository-description choice, and starts the session only if both are identical; otherwise it refuses with `handoff_changed` and the operator reviews the new text. A handoff sent into an existing session keeps that session's anchor and scope; tools without exact-ID resume (Codex, OpenCode) only offer a new session. Tools without an initial prompt (the shell) cannot receive one.
 
 ## Task states
 

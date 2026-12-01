@@ -38,6 +38,15 @@
   <div class="bar">
     <a href="#/tasks/{run.task_id}">← Task {run.task_id}</a>
     <StateBadge state={run.state} />
+    {#if run.session_run}
+      <span
+        class="badge {run.session_run > 1 ? 'warn' : 'ok'}"
+        title="Session {run.session_id}"
+        >{run.tool ?? ''} · {run.session_run > 1
+          ? `continued session (run ${run.session_run})`
+          : 'new session'}</span
+      >
+    {/if}
     <span class="mono muted cwd">{run.cwd}</span>
     {#if run.state === 'running' || run.state === 'starting'}
       <button class="danger" disabled={stopping} onclick={stop}>

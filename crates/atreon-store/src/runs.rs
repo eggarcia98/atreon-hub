@@ -328,6 +328,23 @@ impl Store {
             .transpose()
     }
 
+    /// The tool of a run's session and the run's position in it (1 for the
+    /// run that started the session, 2 for its first resume, …).
+    pub fn run_in_session(&self, id: RunId) -> Result<Option<(String, u32)>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT s.tool, (SELECT COUNT(*) FROM runs r2 \
+                     WHERE r2.session_id = r.session_id \
+                       AND (r2.started_at < r.started_at \
+                            OR (r2.started_at = r.started_at AND r2.rowid <= r.rowid))) \
+                 FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?1",
+                [id.to_string()],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)),
+            )
+            .optional()?)
+    }
+
     /// Runs of a task, newest first.
     pub fn runs_for_task(&self, task: TaskId) -> Result<Vec<RunRecord>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(

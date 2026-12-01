@@ -8,8 +8,9 @@
 //!   so the native ID is known without reading terminal output.
 //! - Resume uses `--resume <that exact ID>`, never "latest".
 //! - Manager instructions go through `--append-system-prompt`; a confirmed
-//!   handoff is the positional prompt, placed last and only for a new
-//!   session. Its text never starts with `-`, so it is not read as an option.
+//!   handoff is the positional prompt, placed last, for a new session or a
+//!   resumed one (`--resume <id> <prompt>`). Its text never starts with
+//!   `-`, so it is not read as an option.
 //! - `DISABLE_AUTOUPDATER=1` keeps the version stable between launches, and
 //!   `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` makes Claude read the
 //!   `CLAUDE.md` files of the added worktrees.
@@ -130,12 +131,6 @@ impl ClaudeCode {
         prompts: &Prompts,
     ) -> Result<LaunchCommand, AdapterError> {
         if let Some(initial) = &prompts.initial {
-            if matches!(mode, SessionMode::Resume { .. }) {
-                return Err(AdapterError::Unsupported {
-                    tool: CLAUDE_CODE,
-                    mode: "an initial prompt when resuming",
-                });
-            }
             check_prompt("initial prompt", initial)?;
         }
         if let Some(text) = &prompts.append_system {
@@ -358,7 +353,8 @@ mod tests {
             ]
         );
 
-        // Resume keeps the system text but refuses an initial prompt.
+        // Resume keeps the system text and can carry a first message (a
+        // handoff sent to that conversation), always last.
         let resume = SessionMode::Resume {
             native_id: "id".into(),
         };
@@ -368,10 +364,15 @@ mod tests {
         };
         let args = claude.command(&resume, &[], &only_system).unwrap().args;
         assert_eq!(args.len(), 4);
-        assert!(matches!(
-            claude.command(&resume, &[], &prompts),
-            Err(AdapterError::Unsupported { .. })
-        ));
+        let args: Vec<_> = claude
+            .command(&resume, &[], &prompts)
+            .unwrap()
+            .args
+            .iter()
+            .map(|a| a.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(args[..2], ["--resume", "id"]);
+        assert_eq!(args.last().unwrap(), "Handoff for task-1: x\n- item");
 
         for bad in ["--dangerously-skip-permissions", "  ", "a\0b"] {
             let prompts = Prompts {

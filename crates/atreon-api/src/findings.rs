@@ -1,6 +1,6 @@
 //! Findings and handoff routes.
 
-use atreon_core::{FindingId, RepoId, SessionScope, TaskId};
+use atreon_core::{FindingId, RepoId, SessionId, SessionScope, TaskId};
 use atreon_findings::{
     FilesError, Finding, FindingEntry, FindingStatus, FindingType, HandoffEdit, NewFinding, Origin,
     PromptContext, PromptRepo, RepoAccess, Severity, render_prompt,
@@ -277,10 +277,42 @@ pub(crate) async fn preview_handoff(
 ) -> Result<Json<HandoffPreview>, ApiError> {
     blocking(&state, move |inner| {
         let task = task_id(id)?;
-        let anchor = repo_id(&body.anchor)?;
-        let scope = parse_scope(body.scope.as_deref())?;
+        let ws = inner.workspace();
+        // A resumed session keeps its anchor and scope.
+        let (anchor, scope, resume_session) = match body.resume_session.as_deref() {
+            Some(raw) => {
+                let sid: SessionId = raw
+                    .parse()
+                    .map_err(|e: atreon_core::IdError| ApiError::invalid(e.to_string()))?;
+                let session = ws
+                    .store()
+                    .session(sid)?
+                    .filter(|s| s.task_id == task)
+                    .ok_or_else(|| {
+                        ApiError::new(
+                            StatusCode::NOT_FOUND,
+                            "not_found",
+                            "no such session in this task",
+                        )
+                    })?;
+                if session.tool != body.tool || session.native_session_id.is_none() {
+                    return Err(ApiError::invalid(format!(
+                        "session {sid} cannot be continued with {}",
+                        body.tool
+                    )));
+                }
+                (session.anchor_repo, session.scope, Some(sid.to_string()))
+            }
+            None => {
+                let anchor = body
+                    .anchor
+                    .as_deref()
+                    .ok_or_else(|| ApiError::invalid("anchor is required"))?;
+                (repo_id(anchor)?, parse_scope(body.scope.as_deref())?, None)
+            }
+        };
         let text = handoff_text(
-            &inner.workspace(),
+            &ws,
             task,
             &body.tool,
             &anchor,
@@ -291,6 +323,7 @@ pub(crate) async fn preview_handoff(
             tool: body.tool,
             anchor: anchor.to_string(),
             scope: scope.to_string(),
+            resume_session,
             describe_repositories: body.describe_repositories,
             text,
         }))

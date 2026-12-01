@@ -428,13 +428,9 @@ fn launch_blocking(
             .collect::<Result<Vec<_>, _>>()?,
     };
 
-    // A confirmed handoff becomes the first message of a new session.
+    // A confirmed handoff becomes the first message of the new session, or
+    // of the resumed one (only tools with exact-ID resume get this far).
     let initial = match body.handoff_prompt.as_deref() {
-        Some(_) if resume.is_some() => {
-            return Err(ApiError::invalid(
-                "a handoff starts a new session; it cannot be combined with resume",
-            ));
-        }
         Some(confirmed) => Some(findings::confirmed_handoff(
             &ws,
             task,
@@ -600,7 +596,7 @@ fn launch_blocking(
         Launched::Started(_) => StatusCode::CREATED,
         Launched::Existing(_) => StatusCode::OK,
     };
-    Ok((status, Json(run.into())))
+    Ok((status, Json(RunDto::detailed(run, ws.store()))))
 }
 
 fn adapter_error(e: atreon_adapters::AdapterError) -> ApiError {
@@ -699,12 +695,12 @@ async fn get_run(
 ) -> Result<Json<RunDto>, ApiError> {
     blocking(&state, move |inner| {
         let id = run_id(&id)?;
-        let record = inner
-            .workspace()
+        let ws = inner.workspace();
+        let record = ws
             .store()
             .run(id)?
             .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "no such run"))?;
-        Ok(Json(record.into()))
+        Ok(Json(RunDto::detailed(record, ws.store())))
     })
     .await
 }

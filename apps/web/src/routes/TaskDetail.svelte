@@ -221,6 +221,9 @@
         <button class="primary" disabled={busy || !anchor || !tool?.available} onclick={launch}>
           Start {toolName}
         </button>
+        <span class="badge ok" title="Start always opens a new conversation; use Resume below to continue one"
+          >New session</span
+        >
       </div>
       {#if tool?.supports_system_prompt}
         <label class="inline">

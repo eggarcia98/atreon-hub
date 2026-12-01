@@ -857,7 +857,7 @@ async fn findings_and_confirmed_handoff() {
         .post(&format!("/runs/{run_id}/stop"), json!({}))
         .await;
 
-    // Instructions can be turned off; a handoff cannot be combined with resume.
+    // Instructions can be turned off. A new session is run 1 of it.
     let plain = launch_body(
         &server,
         task,
@@ -865,18 +865,45 @@ async fn findings_and_confirmed_handoff() {
                "rows": 40, "cols": 200, "agent_instructions": false}),
     )
     .await;
+    assert_eq!(plain["session_run"], 1);
+    assert_eq!(plain["tool"], "claude-code");
     let plain_id = plain["id"].as_str().unwrap().to_owned();
     let screen = output_until(&server, &plain_id, "AIMCONFIG:").await;
     assert!(!screen.contains("--append-system-prompt"), "{screen}");
     server
         .post(&format!("/runs/{plain_id}/stop"), json!({}))
         .await;
+
+    // The handoff can be sent into that session: previewed for it, then
+    // resumed by its exact ID with the text as the first message.
     let session = plain["session_id"].as_str().unwrap();
+    let (s, p) = server
+        .post(
+            &format!("{handoff}/preview"),
+            json!({"tool": "claude-code", "resume_session": session}),
+        )
+        .await;
+    assert_eq!(s, 200, "{p}");
+    assert_eq!(p["resume_session"], session);
+    let text = p["text"].as_str().unwrap().to_owned();
     let mut resume = launch("r1", &text, true);
     resume["resume_session"] = json!(session);
     resume.as_object_mut().unwrap().remove("anchor");
-    let (s, b) = server.post(&format!("/tasks/{task}/runs"), resume).await;
-    assert_eq!(s, 422, "{b}");
+    let resumed = launch_body(&server, task, resume).await;
+    assert_eq!(resumed["session_id"], session);
+    assert_eq!(resumed["session_run"], 2);
+    let resumed_id = resumed["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &resumed_id, "AIMCONFIG:").await;
+    assert!(screen.contains("--resume "), "{screen}");
+    assert!(
+        screen.contains(&format!("Handoff for task-{task}: Fix login")),
+        "{screen}"
+    );
+    server
+        .post(&format!("/runs/{resumed_id}/stop"), json!({}))
+        .await;
+    let (_, fetched) = server.get(&format!("/runs/{resumed_id}")).await;
+    assert_eq!(fetched["session_run"], 2);
 
     // Findings and the handoff survive close and release.
     assert_eq!(

@@ -65,6 +65,10 @@ export type Run = {
   started_at: string;
   ended_at: string | null;
   tool_version: string | null;
+  /** The session's tool, where a single run is returned. */
+  tool?: string | null;
+  /** 1 when the run started its session, 2+ when it continued it. */
+  session_run?: number | null;
 };
 
 export type Tool = {
@@ -157,6 +161,8 @@ export type HandoffPreview = {
   tool: string;
   anchor: string;
   scope: SessionScope;
+  /** Set when the handoff goes into this existing session. */
+  resume_session: string | null;
   describe_repositories: boolean;
   text: string;
 };
@@ -292,11 +298,20 @@ export const api = {
       rows: 32,
       cols: 120,
     }),
-  resume: (task: number, session: Session, agentInstructions: boolean, idempotencyKey: string) =>
+  /** Continue `session`; `handoff` sends the confirmed text as its next message. */
+  resume: (
+    task: number,
+    session: Session,
+    agentInstructions: boolean,
+    idempotencyKey: string,
+    handoff?: { text: string; describeRepositories: boolean },
+  ) =>
     request<Run>('POST', `/tasks/${task}/runs`, {
       tool: session.tool,
       resume_session: session.id,
       agent_instructions: agentInstructions,
+      handoff_prompt: handoff?.text,
+      handoff_describe_repositories: handoff?.describeRepositories ?? false,
       idempotency_key: idempotencyKey,
       rows: 32,
       cols: 120,
@@ -316,7 +331,13 @@ export const api = {
     request<HandoffState>('PUT', `/tasks/${task}/handoff`, edit),
   previewHandoff: (
     task: number,
-    options: { tool: string; anchor: string; scope: SessionScope; describe_repositories: boolean },
+    options: {
+      tool: string;
+      anchor: string;
+      scope: SessionScope;
+      describe_repositories: boolean;
+      resume_session?: string;
+    },
   ) => request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),

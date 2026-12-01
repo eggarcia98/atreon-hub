@@ -132,6 +132,23 @@ pub(crate) struct RunDto {
     pub started_at: String,
     pub ended_at: Option<String>,
     pub tool_version: Option<String>,
+    /// The session's tool; set where a single run is shown.
+    pub tool: Option<String>,
+    /// 1 when this run started its session, 2 or more when it continued it.
+    pub session_run: Option<u32>,
+}
+
+impl RunDto {
+    /// A run with its tool and position in its session.
+    pub fn detailed(run: RunRecord, store: &atreon_store::Store) -> Self {
+        let position = store.run_in_session(run.id).ok().flatten();
+        let mut dto = Self::from(run);
+        if let Some((tool, number)) = position {
+            dto.tool = Some(tool);
+            dto.session_run = Some(number);
+        }
+        dto
+    }
 }
 
 impl From<RunRecord> for RunDto {
@@ -150,6 +167,8 @@ impl From<RunRecord> for RunDto {
             started_at: r.started_at,
             ended_at: r.ended_at,
             tool_version: r.tool_version,
+            tool: None,
+            session_run: None,
         }
     }
 }
@@ -268,7 +287,12 @@ fn default_true() -> bool {
 #[serde(deny_unknown_fields)]
 pub(crate) struct HandoffPreviewRequest {
     pub tool: String,
-    pub anchor: String,
+    /// Required for a new session; a resumed session keeps its own.
+    #[serde(default)]
+    pub anchor: Option<String>,
+    /// Preview the handoff sent into this existing session instead.
+    #[serde(default)]
+    pub resume_session: Option<String>,
     #[serde(default)]
     pub scope: Option<String>,
     /// List every task worktree with its path and say they work together.
@@ -281,6 +305,7 @@ pub(crate) struct HandoffPreview {
     pub tool: String,
     pub anchor: String,
     pub scope: String,
+    pub resume_session: Option<String>,
     pub describe_repositories: bool,
     pub text: String,
 }
