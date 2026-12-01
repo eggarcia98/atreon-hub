@@ -12,14 +12,21 @@
 //!   files and config files, but no per-launch option or variable for inline
 //!   text. `ATREON_CONFIG` is still set, so `atreon finding add`
 //!   works when the operator asks the agent to use it.
-//! - Native resume is not offered: a new session's ID cannot be assigned or
-//!   learned through a documented mechanism. Inside a run, OpenCode's own
-//!   session list (`/sessions`) still works.
+//! - Native resume: a new session's ID cannot be assigned at launch, so the
+//!   server learns it afterwards with OpenCode's own command
+//!   `opencode session list --format json`, run in the session's anchor
+//!   worktree (OpenCode lists sessions per directory; see
+//!   [`OpenCode::sessions_started_in`]). Resume runs `opencode --session
+//!   <id>`.
 //! - Updates follow the service user's `update` setting (default: notify
 //!   before installing); the version is re-read before every launch.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use time::OffsetDateTime;
 
 use crate::{
     AdapterError, LaunchCommand, OPENCODE, Prompts, SessionMode, ToolStatus, base_env,
@@ -117,7 +124,7 @@ impl OpenCode {
             // OpenCode stores credentials per provider; there is no
             // documented check the manager can run without reading them.
             credentials_found: None,
-            supports_resume: false,
+            supports_resume: true,
             supports_extra_dirs: false,
             supports_initial_prompt: true,
             supports_system_prompt: false,
@@ -134,12 +141,6 @@ impl OpenCode {
         extra_dirs: &[PathBuf],
         prompts: &Prompts,
     ) -> Result<LaunchCommand, AdapterError> {
-        if matches!(mode, SessionMode::Resume { .. }) {
-            return Err(AdapterError::Unsupported {
-                tool: OPENCODE,
-                mode: "native resume (use /sessions inside OpenCode, or a handoff)",
-            });
-        }
         if !extra_dirs.is_empty() {
             return Err(AdapterError::Unsupported {
                 tool: OPENCODE,
@@ -147,6 +148,16 @@ impl OpenCode {
             });
         }
         let mut args: Vec<OsString> = Vec::new();
+        if let SessionMode::Resume { native_id } = mode {
+            if !valid_session_id(native_id) {
+                return Err(AdapterError::InvalidPrompt {
+                    what: "OpenCode session ID",
+                    reason: "not an OpenCode session ID",
+                });
+            }
+            args.push("--session".into());
+            args.push(native_id.into());
+        }
         if let Some(initial) = &prompts.initial {
             check_prompt("initial prompt", initial)?;
             args.push("--prompt".into());
@@ -161,6 +172,90 @@ impl OpenCode {
     }
 }
 
+/// How long `opencode session list` may take.
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// An OpenCode conversation reported by `opencode session list`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenCodeSession {
+    pub id: String,
+    pub created_at: OffsetDateTime,
+}
+
+/// OpenCode session IDs look like `ses_dcfb5d021ffeVS3gzFmVaYE9Yd`.
+fn valid_session_id(id: &str) -> bool {
+    id.len() <= 64
+        && id.starts_with("ses_")
+        && !id[4..].is_empty()
+        && id[4..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+impl OpenCode {
+    /// Conversations OpenCode reports for directory `cwd` that were created
+    /// at or after `since`, oldest first. Runs `opencode session list
+    /// --format json -n 20` in `cwd` with a minimal environment and a
+    /// timeout; any failure yields an empty list.
+    pub fn sessions_started_in(&self, cwd: &Path, since: OffsetDateTime) -> Vec<OpenCodeSession> {
+        let Some(output) = self.list_sessions(cwd) else {
+            return Vec::new();
+        };
+        let Ok(serde_json::Value::Array(items)) = serde_json::from_slice(&output) else {
+            return Vec::new();
+        };
+        let mut found: Vec<OpenCodeSession> = items
+            .iter()
+            .filter_map(|item| {
+                let id = item.get("id")?.as_str()?;
+                if !valid_session_id(id) || Path::new(item.get("directory")?.as_str()?) != cwd {
+                    return None;
+                }
+                let millis = item.get("created")?.as_i64()?;
+                let created_at =
+                    OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
+                        .ok()?;
+                (created_at >= since).then(|| OpenCodeSession {
+                    id: id.to_owned(),
+                    created_at,
+                })
+            })
+            .collect();
+        found.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+        found
+    }
+
+    fn list_sessions(&self, cwd: &Path) -> Option<Vec<u8>> {
+        let mut child = Command::new(&self.program)
+            .args(["session", "list", "--format", "json", "-n", "20"])
+            .current_dir(cwd)
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => break,
+                Ok(Some(_)) | Err(_) => return None,
+                Ok(None) if started.elapsed() > LIST_TIMEOUT => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(child.stdout.as_mut()?, &mut out).ok()?;
+        Some(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,9 +266,14 @@ mod tests {
         let bin = home.join(".opencode/bin");
         fs::create_dir_all(&bin).unwrap();
         let entry = bin.join("opencode");
+        // `session list --format json` prints what `sessions.json` in the
+        // current directory holds, like OpenCode's per-directory list.
         fs::write(
             &entry,
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '1.19.6'; exit 0; fi\nexit 3\n",
+            "#!/bin/sh\n\
+             if [ \"$1\" = --version ]; then echo '1.19.6'; exit 0; fi\n\
+             if [ \"$1 $2\" = 'session list' ]; then cat sessions.json 2>/dev/null || echo '[]'; exit 0; fi\n\
+             exit 3\n",
         )
         .unwrap();
         fs::set_permissions(&entry, fs::Permissions::from_mode(0o755)).unwrap();
@@ -188,7 +288,7 @@ mod tests {
         assert_eq!(oc.version(), "1.19.6");
         let status = oc.status();
         assert_eq!(status.credentials_found, None);
-        assert!(!status.supports_extra_dirs && !status.supports_resume);
+        assert!(!status.supports_extra_dirs && status.supports_resume);
         assert!(status.supports_initial_prompt && !status.supports_system_prompt);
     }
 
@@ -218,11 +318,69 @@ mod tests {
             Err(AdapterError::Unsupported { .. })
         ));
         let resume = SessionMode::Resume {
-            native_id: "x".into(),
+            native_id: "ses_dcfb5d021ffeVS3gzFmVaYE9Yd".into(),
         };
-        assert!(matches!(
-            oc.command(&resume, &[], &Prompts::default()),
-            Err(AdapterError::Unsupported { .. })
-        ));
+        let args: Vec<_> = oc
+            .command(&resume, &[], &prompts)
+            .unwrap()
+            .args
+            .iter()
+            .map(|a| a.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "--session",
+                "ses_dcfb5d021ffeVS3gzFmVaYE9Yd",
+                "--prompt",
+                "Handoff for task-3: x"
+            ]
+        );
+        for bad in ["--last", "ses_", "ses_a b", "x"] {
+            let mode = SessionMode::Resume {
+                native_id: bad.into(),
+            };
+            assert!(
+                matches!(
+                    oc.command(&mode, &[], &Prompts::default()),
+                    Err(AdapterError::InvalidPrompt { .. })
+                ),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn lists_sessions_created_in_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let oc = OpenCode::at(fake_opencode(tmp.path()), tmp.path()).unwrap();
+        let wt = tmp.path().join("tasks/task-4/app");
+        fs::create_dir_all(&wt).unwrap();
+        let since = OffsetDateTime::from_unix_timestamp(1_796_106_000).unwrap();
+        let ms = |s: i64| (since.unix_timestamp() + s) * 1000;
+        fs::write(
+            wt.join("sessions.json"),
+            format!(
+                r#"[
+                  {{"id":"ses_new2","created":{},"directory":"{d}","title":"b"}},
+                  {{"id":"ses_new1","created":{},"directory":"{d}","title":"a"}},
+                  {{"id":"ses_old","created":{},"directory":"{d}","title":"old"}},
+                  {{"id":"ses_other","created":{},"directory":"/elsewhere","title":"x"}},
+                  {{"id":"not-a-session","created":{},"directory":"{d}","title":"x"}}
+                ]"#,
+                ms(20),
+                ms(10),
+                ms(-60),
+                ms(30),
+                ms(40),
+                d = wt.display()
+            ),
+        )
+        .unwrap();
+        let found = oc.sessions_started_in(&wt, since);
+        let ids: Vec<_> = found.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["ses_new1", "ses_new2"]);
+        // A directory without sessions, or a failing command, yields none.
+        assert!(oc.sessions_started_in(tmp.path(), since).is_empty());
     }
 }

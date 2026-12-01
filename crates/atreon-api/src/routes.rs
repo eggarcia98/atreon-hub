@@ -543,18 +543,25 @@ fn launch_blocking(
             )
         }
         atreon_adapters::OPENCODE => {
-            if resume.is_some() {
-                return Err(ApiError::invalid(
-                    "OpenCode sessions cannot be resumed by the manager; use /sessions inside \
-                     OpenCode, or start a new session from the handoff",
-                ));
-            }
             let opencode = inner.tools.opencode.as_ref().map_err(|why| {
                 ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone())
             })?;
             let opencode = opencode.refresh().map_err(adapter_error)?;
-            let mode = SessionMode::New {
-                native_id: String::new(),
+            // Like Codex, a new session's native ID is linked afterwards.
+            let mode = match &resume {
+                Some(session) => SessionMode::Resume {
+                    native_id: session.native_session_id.clone().ok_or_else(|| {
+                        ApiError::new(
+                            StatusCode::CONFLICT,
+                            "conflict",
+                            "this OpenCode session has not been linked to its conversation \
+                             yet; send a first message in it, or start a new session",
+                        )
+                    })?,
+                },
+                None => SessionMode::New {
+                    native_id: String::new(),
+                },
             };
             (
                 opencode

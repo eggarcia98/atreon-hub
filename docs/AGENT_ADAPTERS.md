@@ -30,7 +30,7 @@ Before native adapters exist, the server offers one built-in tool, `shell`: an i
 |---|---|---|---|---|
 | Claude Code | Start in the anchor | `--add-dir <path>` for each other task worktree | Pre-assign the ID with `--session-id <uuid>`; resume with `--resume <uuid>` | Positional prompt argument |
 | Codex | Start in the anchor | `--add-dir <dir>` for each other task worktree | `codex resume <id>`, with the ID linked from Codex's session files (see below) | Positional prompt argument |
-| OpenCode | Start in the anchor | Unavailable: no option to grant other directories | Not offered in the MVP: the ID cannot be assigned or learned | `--prompt <text>` |
+| OpenCode | Start in the anchor | Unavailable: no option to grant other directories | `--session <id>`, with the ID linked from `opencode session list` (see below) | `--prompt <text>` |
 
 ### Claude Code (implemented)
 
@@ -87,7 +87,7 @@ Verified end to end on the development instance with OpenCode 1.19.6 (launch, ha
 | Readiness | Version and tested status only. Credentials are not checked: OpenCode stores them per provider, and there is no documented check that does not read them. |
 | Updates | Follow the service user's `update` setting in `~/.config/opencode/opencode.json` (default `notify`: shows an update before installing). No per-launch option is passed. |
 | Approvals | No `--auto` or other approval option is passed; OpenCode applies the service user's permission configuration. |
-| Resume | Not offered. A new session's ID cannot be assigned, and no documented mechanism reports it. Inside a run, the operator can use OpenCode's `/sessions`; the manager then records the run as a new session. |
+| Resume | A new session's ID cannot be assigned at launch, so the server links it afterwards with OpenCode's own command: every 12 seconds, for sessions up to two hours old that have no native ID, it runs `opencode session list --format json -n 20` in the session's anchor worktree (OpenCode lists sessions per directory; the command has a 10-second timeout) and records the earliest conversation created there after the session, not linked to another session. Resume runs `opencode --session <id>`, with a handoff as `--prompt`. |
 
 ## Version policy (MVP)
 
@@ -114,5 +114,5 @@ Native credentials and history live in the service user's home, so production an
 | Self-update detection | Invalidate recorded capabilities when the executable or its configuration changes. |
 | Instruction-discovery checks | Verify that each tool reads repository guidance files (such as `CLAUDE.md` or `AGENTS.md`) from every extra directory. |
 | Multi-repo for OpenCode | Enable once a supported cross-directory mechanism is verified (for example, scoped `external_directory` permission rules delivered per launch). |
-| OpenCode instructions and resume | Deliver finding instructions and capture the session ID once OpenCode offers a documented per-launch mechanism (for example, through its plugin hooks or server API). |
+| OpenCode instructions | Deliver finding instructions once OpenCode offers a documented per-launch mechanism (for example, through its plugin hooks or server API). |
 | Codex session capture through a documented API | Replace reading session files with a documented mechanism (a trusted `SessionStart` hook, or a future option to pre-assign the ID). |

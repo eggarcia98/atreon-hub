@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 
 pub use claude::{ClaudeCode, TESTED_CLAUDE_VERSIONS};
 pub use codex::{Codex, CodexSession, TESTED_CODEX_VERSIONS};
-pub use opencode::{OpenCode, TESTED_OPENCODE_VERSIONS};
+pub use opencode::{OpenCode, OpenCodeSession, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
 
 /// Tool name of the built-in shell.

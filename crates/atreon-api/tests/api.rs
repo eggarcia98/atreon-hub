@@ -125,6 +125,9 @@ fn fake_codex(dir: &Path) -> Codex {
 /// The conversation ID the fake Codex records.
 const CODEX_ID: &str = "01a22f6a-a85f-7a20-af57-7a62e4f3d7ca";
 
+/// The conversation ID the fake OpenCode reports.
+const OPENCODE_ID: &str = "ses_dcfb5d021ffeVS3gzFmVaYE9Yd";
+
 /// A stand-in for OpenCode: answers `--version`, then shows its arguments.
 fn fake_opencode(dir: &Path) -> OpenCode {
     let home = dir.join("opencode-home");
@@ -133,11 +136,18 @@ fn fake_opencode(dir: &Path) -> OpenCode {
     let script = bin.join("opencode");
     fs::write(
         &script,
-        "#!/bin/sh\n\
+        format!(
+            "#!/bin/sh\n\
          if [ \"$1\" = --version ]; then echo '1.19.6'; exit 0; fi\n\
+         if [ \"$1 $2\" = 'session list' ]; then\n\
+           [ -e .opencode-session ] && printf '[{{\"id\":\"{OPENCODE_ID}\",\"created\":%s,\"directory\":\"%s\"}}]' \"$(cat .opencode-session)\" \"$(pwd)\" || echo '[]'\n\
+           exit 0\n\
+         fi\n\
+         [ \"$1\" = --session ] || date +%s%3N > .opencode-session\n\
          for a in \"$@\"; do printf 'ARG[%s]\\n' \"$a\"; done\n\
          printf 'AIMCONFIG:%s|\\n' \"$ATREON_CONFIG\"\n\
-         read line\n",
+         read line\n"
+        ),
     )
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1145,6 +1155,37 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     assert!(!screen.contains("--add-dir"), "{screen}");
     server
         .post(&format!("/runs/{run_id}/stop"), json!({}))
+        .await;
+
+    // The server asks OpenCode for the sessions of the anchor worktree and
+    // links this one, then resumes it with --session <id>.
+    let mut linked = Value::Null;
+    for _ in 0..100 {
+        let (_, sessions) = server.get(&format!("/tasks/{task}/sessions")).await;
+        linked = sessions[0]["native_session_id"].clone();
+        if !linked.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(linked, OPENCODE_ID);
+    let sid = run["session_id"].as_str().unwrap();
+    let resumed = launch_body(
+        &server,
+        task,
+        json!({"tool": "opencode", "resume_session": sid, "idempotency_key": "o2",
+               "rows": 40, "cols": 200}),
+    )
+    .await;
+    assert_eq!(resumed["session_run"], 2);
+    let resumed_id = resumed["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &resumed_id, "AIMCONFIG:").await;
+    assert!(
+        screen.contains(&format!("ARG[--session]\r\nARG[{OPENCODE_ID}]")),
+        "{screen}"
+    );
+    server
+        .post(&format!("/runs/{resumed_id}/stop"), json!({}))
         .await;
 }
 
