@@ -46,7 +46,7 @@
 {:else}
   <header>
     <div class="brand">
-      AI Session Manager
+      Atreon Hub
       <span class="instance" title="Instance {instance.id}">{instance.name}</span>
     </div>
     <nav>

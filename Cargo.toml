@@ -1,15 +1,15 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/aim-adapters",
-    "crates/aim-api",
-    "crates/aim-core",
-    "crates/aim-findings",
-    "crates/aim-instance",
-    "crates/aim-runtime",
-    "crates/aim-store",
-    "crates/aim-workspace",
-    "apps/ai-manager",
+    "crates/atreon-adapters",
+    "crates/atreon-api",
+    "crates/atreon-core",
+    "crates/atreon-findings",
+    "crates/atreon-instance",
+    "crates/atreon-runtime",
+    "crates/atreon-store",
+    "crates/atreon-workspace",
+    "apps/atreon",
 ]
 
 [workspace.package]
@@ -19,14 +19,14 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-aim-adapters = { path = "crates/aim-adapters" }
-aim-api = { path = "crates/aim-api" }
-aim-core = { path = "crates/aim-core" }
-aim-findings = { path = "crates/aim-findings" }
-aim-instance = { path = "crates/aim-instance" }
-aim-runtime = { path = "crates/aim-runtime" }
-aim-store = { path = "crates/aim-store" }
-aim-workspace = { path = "crates/aim-workspace" }
+atreon-adapters = { path = "crates/atreon-adapters" }
+atreon-api = { path = "crates/atreon-api" }
+atreon-core = { path = "crates/atreon-core" }
+atreon-findings = { path = "crates/atreon-findings" }
+atreon-instance = { path = "crates/atreon-instance" }
+atreon-runtime = { path = "crates/atreon-runtime" }
+atreon-store = { path = "crates/atreon-store" }
+atreon-workspace = { path = "crates/atreon-workspace" }
 
 anyhow = "1.0.105"
 axum = { version = "0.8.9", features = ["ws"] }
@@ -51,7 +51,7 @@ vt100 = "0.18.1"
 
 [workspace.lints.rust]
 # Denied everywhere; the only exception is the documented pre-exec block
-# in crates/aim-runtime/src/pty.rs.
+# in crates/atreon-runtime/src/pty.rs.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

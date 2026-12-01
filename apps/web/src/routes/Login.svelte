@@ -37,7 +37,7 @@
   <form class="card" onsubmit={submit}>
     <h1>Connect to an instance</h1>
     <p class="muted">
-      Paste the API token printed by <code>ai-manager instance token</code> on the Ubuntu host.
+      Paste the API token printed by <code>atreon instance token</code> on the Ubuntu host.
       It is stored only in this browser, for this address.
     </p>
     <label>

@@ -17,24 +17,24 @@ Each instance runs under its own non-root Linux user with its own home directory
 ```text
 /home/<developer>/development/ai-session-manager/  # source checkout
 /home/ai-manager-prod/
-  .local/bin/ai-manager                         # installed release
-  .config/ai-manager/config.toml
-  .local/share/ai-manager/                      # production managed root
+  .local/bin/atreon                         # installed release
+  .config/atreon/config.toml
+  .local/share/atreon/                      # production managed root
     repositories/
     tasks/
     data/manager.db
-  .local/state/ai-manager/                      # logs
+  .local/state/atreon/                      # logs
 /home/ai-manager-dev/
-  .local/bin/ai-manager                         # development build
-  .config/ai-manager/config.toml
-  .local/share/ai-manager/                      # development managed root
+  .local/bin/atreon                         # development build
+  .config/atreon/config.toml
+  .local/share/atreon/                      # development managed root
     repositories/frontend/                      # fixture repository
     repositories/backend/                       # fixture repository
     tasks/task-101/frontend/
     tasks/task-101/backend/
-    tasks/task-101/.ai-manager/
+    tasks/task-101/.atreon/
     data/manager.db
-  .local/state/ai-manager/
+  .local/state/atreon/
 ```
 
 Paths are examples. The server resolves every absolute path from its explicit configuration, never from the caller's shell or a model.
@@ -43,7 +43,7 @@ Paths are examples. The server resolves every absolute path from its explicit co
 
 - `serve` requires `--config <path>`. The config names the instance (`prod` or `dev`), a random instance ID, the managed root, the loopback port (examples: production 7400, development 7401) and the API token. A missing or invalid config stops startup; there is no default instance.
 - On startup, refuse to start if the managed root is not absolute and normalized, is a top-level directory, contains a symlink component, is not owned by the current user or is accessible by group or others, or lies inside any Git working tree (an ancestor contains `.git`; this also catches the source checkout). The config's `paths.exclude` list names paths the root must not equal, contain or be contained in, such as the other instance's root and the source checkout. Take an exclusive lock on `data/instance.lock` so two processes cannot use the same instance.
-- `config.toml` holds the token, so it must be a regular file owned by the service user with mode `0600`; otherwise startup is refused. `ai-manager instance init` creates it this way and never overwrites an existing file. `ai-manager instance check` validates an instance without changing it.
+- `config.toml` holds the token, so it must be a regular file owned by the service user with mode `0600`; otherwise startup is refused. `atreon instance init` creates it this way and never overwrites an existing file. `atreon instance check` validates an instance without changing it.
 - The instance ID is stored in `config.toml` and in SQLite on first start; a mismatch stops startup. This prevents pointing a config at the wrong database.
 - The API reports the instance name and ID. The client shows it prominently and refuses to continue if it differs from the connection profile.
 - Development uses fixture repositories created by a deterministic script, or its own independent clones. Never create development worktrees from a production checkout and never use Git alternates (a Git feature that lets one repository borrow objects from another's directory).
@@ -55,21 +55,21 @@ Paths are examples. The server resolves every absolute path from its explicit co
 **Development (MVP milestone 1).** Build from source as the developer and install the result for the development user with `scripts/deploy-dev.sh` (it uses `sudo` only for the install steps and never touches production), then start the server explicitly:
 
 ```sh
-sudo -u ai-manager-dev /home/ai-manager-dev/.local/bin/ai-manager serve \
-  --config /home/ai-manager-dev/.config/ai-manager/config.toml \
-  --web-dir /home/ai-manager-dev/.local/share/ai-manager-web
+sudo -u ai-manager-dev /home/ai-manager-dev/.local/bin/atreon serve \
+  --config /home/ai-manager-dev/.config/atreon/config.toml \
+  --web-dir /home/ai-manager-dev/.local/share/atreon-web
 ```
 
-`--web-dir` points to a copy of the built UI (`pnpm web:build` produces `apps/web/dist`). Print the token to paste into the UI with `ai-manager instance token`; only the service user can read it. A development build never replaces the production binary.
+`--web-dir` points to a copy of the built UI (`pnpm web:build` produces `apps/web/dist`). Print the token to paste into the UI with `atreon instance token`; only the service user can read it. A development build never replaces the production binary.
 
-For UI development, `pnpm web:dev` serves the UI on `127.0.0.1:5173` and proxies `/api` (including the terminal WebSocket) to the development instance; set `AIM_API` to use another address.
+For UI development, `pnpm web:dev` serves the UI on `127.0.0.1:5173` and proxies `/api` (including the terminal WebSocket) to the development instance; set `ATREON_API` to use another address.
 
-**Production (end of MVP).** A local installer (`ai-manager install --instance prod`):
+**Production (end of MVP).** A local installer (`atreon install --instance prod`):
 
 - checks prerequisites (`git` ≥ 2.36 and the native tools);
 - creates the directories with owner-only permissions;
 - writes `config.toml` with a fresh instance ID and token, and never overwrites existing config or data;
-- installs one systemd unit per instance (`ai-manager@prod.service`) running `serve` as the service user.
+- installs one systemd unit per instance (`atreon@prod.service`) running `serve` as the service user.
 
 The installer is idempotent: running it again changes nothing that already exists.
 

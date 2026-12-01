@@ -12,20 +12,20 @@ All paths below are relative to one explicitly configured, instance-specific man
   tasks/
     task-101/
       frontend/                       # real linked Git worktree
-      .ai-manager/
+      .atreon/
         findings/
         sessions/
         handoff.json
     task-102/
       frontend/                       # real linked Git worktree
       backend/                        # real linked Git worktree
-      .ai-manager/
+      .atreon/
         findings/
         sessions/
         handoff.json
 ```
 
-Never create manager-managed symlinks or `data/tasks/`. Git's worktree `.git` pointer file is expected and is not a symlink. Manager filesystem operations never follow repository-tracked symlinks. The task root is not a Git repository. `.ai-manager/` sits outside every worktree so it never ends up in repository commits.
+Never create manager-managed symlinks or `data/tasks/`. Git's worktree `.git` pointer file is expected and is not a symlink. Manager filesystem operations never follow repository-tracked symlinks. The task root is not a Git repository. `.atreon/` sits outside every worktree so it never ends up in repository commits.
 
 A *linked worktree* is an extra working directory of an existing repository, created with `git worktree add`. All worktrees of a repository share the base checkout's `.git` directory, where commits and branches are stored. An agent that can commit in its worktree can therefore change any branch of that repository. This is accepted in the MVP.
 
@@ -36,9 +36,9 @@ A *linked worktree* is an extra working directory of an existing repository, cre
 | Instance `config.toml` | Instance name and ID, managed root, excluded paths, listen port, API token. Read at startup; never changed by the server. |
 | SQLite `data/manager.db` | Repository catalog, tasks and lifecycle, task/repo membership and pinned base commits, worktree branch/path/state, sessions (native ID, tool, version, anchor, scope), runs and status, port-forward definitions, repository labels (such as "frontend"), and the operation journal |
 | Git | Files, refs, commits and registered worktrees |
-| `.ai-manager/findings/` | Canonical finding documents; no second copy in SQLite |
-| `.ai-manager/sessions/` | Per-run terminal output logs; not a copy of the provider conversation |
-| `.ai-manager/handoff.json` | Reviewed cross-agent context; not an execution queue |
+| `.atreon/findings/` | Canonical finding documents; no second copy in SQLite |
+| `.atreon/sessions/` | Per-run terminal output logs; not a copy of the provider conversation |
+| `.atreon/handoff.json` | Reviewed cross-agent context; not an execution queue |
 | Provider-native store | Native conversation state, owned by the tool under the service user's home |
 
 Task IDs are local to an instance. Never share Git directories or database files between instances.
@@ -99,15 +99,15 @@ Findings are created in two ways:
 - **Command:** when the operator asks an agent to "add this finding", the agent runs, for example:
 
   ```sh
-  ai-manager finding add --repo backend --type bug --severity high \
+  atreon finding add --repo backend --type bug --severity high \
     --title "Token not refreshed" --body "..." [--location src/auth.rs:42]
   ```
 
-  The command reads the instance `config.toml` (found through `AI_MANAGER_CONFIG`, which the server sets for every agent), determines the task from the current directory (which must be inside one of the instance's task worktrees, `tasks/task-<id>/<repo>/...`), validates every field and the repository membership, assigns `id`, `origin: agent` and `created_at`, and writes the file atomically. `--repo` defaults to the repository of the current directory. It prints the new ID; `ai-manager finding list` prints the task's findings. The agent runs it through its normal shell tool, subject to the tool's own approval prompts.
+  The command reads the instance `config.toml` (found through `ATREON_CONFIG`, which the server sets for every agent), determines the task from the current directory (which must be inside one of the instance's task worktrees, `tasks/task-<id>/<repo>/...`), validates every field and the repository membership, assigns `id`, `origin: agent` and `created_at`, and writes the file atomically. `--repo` defaults to the repository of the current directory. It prints the new ID; `atreon finding list` prints the task's findings. The agent runs it through its normal shell tool, subject to the tool's own approval prompts.
 
   The command runs while the server holds the instance lock, so it never takes the lock: it opens SQLite only to read the task and its repositories (refusing a schema version other than its own) and creates the file under a new random ID, linking a flushed temporary file into place so an existing file is never replaced.
 
-  When an agent session starts, the server tells the agent about the command with a short text appended to its system prompt (for Claude Code, `--append-system-prompt`), naming the absolute path of the server's own `ai-manager` binary and the task's repositories. The operator can turn this off per launch in the UI.
+  When an agent session starts, the server tells the agent about the command with a short text appended to its system prompt (for Claude Code, `--append-system-prompt`), naming the absolute path of the server's own `atreon` binary and the task's repositories. The operator can turn this off per launch in the UI.
 
 Files that fail validation (for example, edited by hand, named differently from their `id`, not regular files, larger than 256 KiB, or about a repository that is no longer in the task) are shown as invalid in the UI with the reason, rather than hidden or deleted. Their status cannot be changed until they are fixed by hand. Findings are private to the task. A future workflow may promote a finding to a ticket using its stable ID; nothing in the MVP publishes or syncs findings.
 
@@ -121,7 +121,7 @@ Back up SQLite with its online backup API, not by copying the live file. Back up
 
 | Item | What it adds |
 |---|---|
-| Agents cannot read or write `.ai-manager/` | Enforced with Landlock (see [architecture](ARCHITECTURE.md#future-hardening)); today agents can technically access these files. |
+| Agents cannot read or write `.atreon/` | Enforced with Landlock (see [architecture](ARCHITECTURE.md#future-hardening)); today agents can technically access these files. |
 | Review state for agent findings | A `review_status` field so agent-created findings stay pending until the operator reviews them. |
 | Restricted finding channel | Replace the shared-config command with a per-run, create-only channel bound to the run's task. |
 | Ownership re-checks before every mutation | Re-verify file owner and permissions immediately before each change, not only at creation. |

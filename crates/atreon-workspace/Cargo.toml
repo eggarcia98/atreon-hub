@@ -1,0 +1,22 @@
+[package]
+name = "atreon-workspace"
+description = "Git clones, task worktrees, release checks and startup reconciliation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+atreon-core.workspace = true
+atreon-findings.workspace = true
+atreon-instance.workspace = true
+atreon-store.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

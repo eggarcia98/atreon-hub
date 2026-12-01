@@ -3,132 +3,6 @@
 version = 4
 
 [[package]]
-name = "ai-manager"
-version = "0.1.0"
-dependencies = [
- "aim-api",
- "aim-core",
- "aim-findings",
- "aim-instance",
- "aim-runtime",
- "aim-store",
- "aim-workspace",
- "anyhow",
- "clap",
- "tempfile",
- "thiserror",
- "tokio",
-]
-
-[[package]]
-name = "aim-adapters"
-version = "0.1.0"
-dependencies = [
- "tempfile",
- "thiserror",
- "toml",
- "uuid",
-]
-
-[[package]]
-name = "aim-api"
-version = "0.1.0"
-dependencies = [
- "aim-adapters",
- "aim-core",
- "aim-findings",
- "aim-instance",
- "aim-runtime",
- "aim-store",
- "aim-workspace",
- "axum",
- "base64 0.23.1",
- "futures-util",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "tower-http 0.7.1",
-]
-
-[[package]]
-name = "aim-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "thiserror",
- "uuid",
-]
-
-[[package]]
-name = "aim-findings"
-version = "0.1.0"
-dependencies = [
- "aim-core",
- "getrandom 0.4.3",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "time",
-]
-
-[[package]]
-name = "aim-instance"
-version = "0.1.0"
-dependencies = [
- "aim-core",
- "getrandom 0.4.3",
- "rustix",
- "serde",
- "tempfile",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "aim-runtime"
-version = "0.1.0"
-dependencies = [
- "aim-core",
- "aim-instance",
- "aim-store",
- "rustix",
- "tempfile",
- "thiserror",
- "tokio",
- "vt100",
-]
-
-[[package]]
-name = "aim-store"
-version = "0.1.0"
-dependencies = [
- "aim-core",
- "rusqlite",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "aim-workspace"
-version = "0.1.0"
-dependencies = [
- "aim-core",
- "aim-findings",
- "aim-instance",
- "aim-store",
- "rusqlite",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
 name = "anstream"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -195,6 +69,132 @@ name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+
+[[package]]
+name = "atreon"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "atreon-api",
+ "atreon-core",
+ "atreon-findings",
+ "atreon-instance",
+ "atreon-runtime",
+ "atreon-store",
+ "atreon-workspace",
+ "clap",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "atreon-adapters"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "toml",
+ "uuid",
+]
+
+[[package]]
+name = "atreon-api"
+version = "0.1.0"
+dependencies = [
+ "atreon-adapters",
+ "atreon-core",
+ "atreon-findings",
+ "atreon-instance",
+ "atreon-runtime",
+ "atreon-store",
+ "atreon-workspace",
+ "axum",
+ "base64 0.23.1",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tower-http 0.7.1",
+]
+
+[[package]]
+name = "atreon-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "atreon-findings"
+version = "0.1.0"
+dependencies = [
+ "atreon-core",
+ "getrandom 0.4.3",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "atreon-instance"
+version = "0.1.0"
+dependencies = [
+ "atreon-core",
+ "getrandom 0.4.3",
+ "rustix",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "atreon-runtime"
+version = "0.1.0"
+dependencies = [
+ "atreon-core",
+ "atreon-instance",
+ "atreon-store",
+ "rustix",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "vt100",
+]
+
+[[package]]
+name = "atreon-store"
+version = "0.1.0"
+dependencies = [
+ "atreon-core",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "atreon-workspace"
+version = "0.1.0"
+dependencies = [
+ "atreon-core",
+ "atreon-findings",
+ "atreon-instance",
+ "atreon-store",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "axum"

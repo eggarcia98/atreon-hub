@@ -1,0 +1,197 @@
+//! Release checks: decide whether a task worktree can be removed safely.
+//! See "Release checks" in `docs/SESSION_DESIGN.md`.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use atreon_core::{RepoId, TaskId};
+
+use crate::fsops;
+use crate::{Git, WorkspaceError, WorktreeEntry};
+
+/// Maximum number of changed paths reported per worktree.
+const MAX_REPORTED_CHANGES: usize = 10;
+
+/// Files in a worktree's Git directory that mean an operation is unfinished.
+const IN_PROGRESS_MARKERS: &[(&str, &str)] = &[
+    ("MERGE_HEAD", "merge"),
+    ("CHERRY_PICK_HEAD", "cherry-pick"),
+    ("REVERT_HEAD", "revert"),
+    ("BISECT_LOG", "bisect"),
+    ("rebase-merge", "rebase"),
+    ("rebase-apply", "rebase or am"),
+];
+
+/// A reason a worktree cannot be removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Blocker {
+    /// The path exists but is not a worktree this task created.
+    UnexpectedPath,
+    /// The task expects a worktree here, but Git does not list it.
+    NotRegistered,
+    /// Git lists the worktree but its directory is missing.
+    Prunable,
+    /// The worktree is locked with `git worktree lock`.
+    Locked,
+    /// Tracked changes or untracked files (first entries of `git status`).
+    Changes(Vec<String>),
+    /// A merge, rebase, cherry-pick, revert or bisect is in progress.
+    OperationInProgress(&'static str),
+    /// HEAD is detached at a commit no local branch contains.
+    DetachedUnreachable(String),
+}
+
+impl fmt::Display for Blocker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnexpectedPath => f.write_str("path exists but is not a worktree of this task"),
+            Self::NotRegistered => f.write_str("Git does not list this worktree"),
+            Self::Prunable => f.write_str("worktree directory is missing (Git marks it prunable)"),
+            Self::Locked => f.write_str("worktree is locked (git worktree lock)"),
+            Self::Changes(entries) => {
+                write!(
+                    f,
+                    "uncommitted changes or untracked files: {}",
+                    entries.join(", ")
+                )
+            }
+            Self::OperationInProgress(op) => write!(f, "a {op} is in progress"),
+            Self::DetachedUnreachable(commit) => write!(
+                f,
+                "HEAD is detached at {commit}, which no local branch contains"
+            ),
+        }
+    }
+}
+
+/// Result of checking one task worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeCheck {
+    pub repo_id: RepoId,
+    pub path: PathBuf,
+    pub blockers: Vec<Blocker>,
+    /// Ignored files and directories that removal will delete.
+    pub ignored: Vec<PathBuf>,
+}
+
+/// Checks for every worktree a release would remove.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleasePlan {
+    pub task: TaskId,
+    pub worktrees: Vec<WorktreeCheck>,
+}
+
+impl ReleasePlan {
+    /// Whether any worktree has a blocker.
+    pub fn is_blocked(&self) -> bool {
+        self.worktrees.iter().any(|w| !w.blockers.is_empty())
+    }
+
+    /// One line per blocker, for messages and the task's last error.
+    pub fn describe_blockers(&self) -> String {
+        self.worktrees
+            .iter()
+            .flat_map(|w| {
+                w.blockers
+                    .iter()
+                    .map(move |b| format!("  {}: {b}", w.repo_id))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// Inspects one worktree.
+///
+/// `registered` is Git's entry for `path`, if any. `expected` says whether
+/// the task records this worktree as created.
+pub(crate) fn check_worktree(
+    git: &Git,
+    repo_id: &RepoId,
+    repo_path: &Path,
+    path: &Path,
+    registered: Option<&WorktreeEntry>,
+    expected: bool,
+) -> Result<WorktreeCheck, WorkspaceError> {
+    let mut check = WorktreeCheck {
+        repo_id: repo_id.clone(),
+        path: path.to_owned(),
+        blockers: Vec::new(),
+        ignored: Vec::new(),
+    };
+    let Some(entry) = registered else {
+        if expected {
+            check.blockers.push(Blocker::NotRegistered);
+        } else if fsops::exists(path)? {
+            check.blockers.push(Blocker::UnexpectedPath);
+        }
+        return Ok(check);
+    };
+    if entry.prunable || !fsops::exists(path)? {
+        check.blockers.push(Blocker::Prunable);
+        return Ok(check);
+    }
+    if entry.locked {
+        check.blockers.push(Blocker::Locked);
+    }
+
+    let changes = git.nul_list(
+        path,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ],
+    )?;
+    if !changes.is_empty() {
+        let mut shown: Vec<String> = changes
+            .iter()
+            .take(MAX_REPORTED_CHANGES)
+            .map(|c| c.to_string_lossy().into_owned())
+            .collect();
+        if changes.len() > MAX_REPORTED_CHANGES {
+            shown.push(format!("… {} more", changes.len() - MAX_REPORTED_CHANGES));
+        }
+        check.blockers.push(Blocker::Changes(shown));
+    }
+
+    let git_dir = git.git_dir(path)?;
+    for (marker, name) in IN_PROGRESS_MARKERS {
+        if fsops::exists(&git_dir.join(marker))? {
+            check.blockers.push(Blocker::OperationInProgress(name));
+        }
+    }
+
+    if entry.detached {
+        let head = entry
+            .head
+            .clone()
+            .ok_or_else(|| WorkspaceError::Unexpected(format!("{}: no HEAD", path.display())))?;
+        let containing = git.text(
+            Some(repo_path),
+            &["branch", "--contains", &head, "--format=%(refname)"],
+        )?;
+        if containing.trim().is_empty() {
+            check.blockers.push(Blocker::DetachedUnreachable(head));
+        }
+    }
+
+    check.ignored = git
+        .nul_list(
+            path,
+            &[
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+                "-z",
+            ],
+        )?
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    Ok(check)
+}

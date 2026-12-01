@@ -4,7 +4,7 @@ The backend is Rust: Axum for HTTP/WebSocket and Tokio for asynchronous I/O and 
 
 ## One server process per instance
 
-The MVP ships one versioned binary, `ai-manager`, with these subcommands:
+The MVP ships one versioned binary, `atreon`, with these subcommands:
 
 - `serve`: the long-running server. It contains the HTTP API, the run supervisor, task and storage services, and the native adapters. It also serves the built web UI.
 - `finding add`: a short-lived command used by operators or agents to record a finding (see [storage design](STORAGE_DESIGN.md#task-local-findings)).
@@ -28,7 +28,7 @@ Agents are started in their own session and process group, with the PTY as their
 
 The supervisor waits for a process to exit without reaping it (`waitid` with `WNOWAIT`) and records the outcome under the run's lock before reaping. Stop only signals the process group while the leader is unreaped, so the group ID cannot have been reused by an unrelated process.
 
-The pre-exec step that makes the PTY the controlling terminal requires `unsafe` Rust. The workspace denies `unsafe` code; this block in `crates/aim-runtime/src/pty.rs` is the only exception and documents why it is sound.
+The pre-exec step that makes the PTY the controlling terminal requires `unsafe` Rust. The workspace denies `unsafe` code; this block in `crates/atreon-runtime/src/pty.rs` is the only exception and documents why it is sound.
 
 ## Connection and trust
 
@@ -59,7 +59,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET, PUT /tasks/{id}/handoff` | Read (or report as invalid) and replace `handoff.json` |
 | `POST /tasks/{id}/handoff/preview` | The exact first message a new session would receive for a tool, anchor and scope |
 | `GET /runs/{id}`, `POST /runs/{id}/stop` | Inspect and stop a run |
-| `GET /runs/{id}/terminal` | Terminal WebSocket (protocol documented in `crates/aim-api/src/terminal.rs`) |
+| `GET /runs/{id}/terminal` | Terminal WebSocket (protocol documented in `crates/atreon-api/src/terminal.rs`) |
 
 Blocking work (Git, SQLite, process control) runs on a blocking thread pool, never on the async request threads. Workspace operations are serialized by one lock per server.
 
@@ -89,7 +89,7 @@ These items are planned after the first functional UI ↔ server version. They a
 |---|---|
 | Split `serve` into `api` and `runtime` processes | Restarting or upgrading the API no longer interrupts agents. Requires a Unix socket between the two, peer-credential checks (`SO_PEERCRED`, a Linux socket option that reports which user is on the other end) and a protocol version check. |
 | systemd `KillMode=control-group` for the runtime | A *cgroup* is a kernel group that contains a process and all its descendants. systemd can then stop every agent process and confirm it, replacing the best-effort `PR_SET_PDEATHSIG` approach. |
-| Agent confinement with Landlock | Landlock is a Linux kernel feature that lets a process restrict, without root, which directories it and its children can access. Limit agents to the anchor, the selected worktrees and their native state, excluding `.ai-manager/`, other tasks and the database. |
+| Agent confinement with Landlock | Landlock is a Linux kernel feature that lets a process restrict, without root, which directories it and its children can access. Limit agents to the anchor, the selected worktrees and their native state, excluding `.atreon/`, other tasks and the database. |
 | Per-client revocable tokens, Mac Keychain storage | Revoke one device without rotating the instance token. |
 | Origin and `Host` header checks | Defense against DNS-rebinding style access from a browser. |
 | Hardened Git invocation by the manager | Run Git with hooks disabled and risky repository config overridden, so content written by an agent into `.git/` cannot run code through the manager. |

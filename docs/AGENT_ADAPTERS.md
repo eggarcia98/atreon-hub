@@ -17,7 +17,7 @@ The task root and the base checkouts under `repositories/` are never launch dire
 tasks/task-102/
   frontend/       # default anchor when both repositories are selected
   backend/        # additional directory granted to the agent
-  .ai-manager/    # manager files; not passed to the agent
+  .atreon/    # manager files; not passed to the agent
 ```
 
 ## Adapters
@@ -44,8 +44,8 @@ Verified against Claude Code 2.1.332 and its [CLI reference](https://code.claude
 | Scope `anchor` | No `--add-dir`. |
 | New session | `--session-id <uuid>`; the manager generates the UUID and stores it as the session's native ID before the process starts. |
 | Resume | `--resume <stored uuid>` in a new run of the same session, with the same anchor and scope. Never `--continue` or "latest". |
-| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM`, `AI_MANAGER_CONFIG` (the instance config, for `ai-manager finding add`), plus `DISABLE_AUTOUPDATER=1` (no background self-update) and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (read `CLAUDE.md` in added worktrees). No API keys or other variables are passed. |
-| Manager instructions | `--append-system-prompt <text>` on new and resumed runs, unless the operator turns it off: how to record a finding with the absolute path of the server's `ai-manager` binary, and the task's repositories. |
+| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM`, `ATREON_CONFIG` (the instance config, for `atreon finding add`), plus `DISABLE_AUTOUPDATER=1` (no background self-update) and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (read `CLAUDE.md` in added worktrees). No API keys or other variables are passed. |
+| Manager instructions | `--append-system-prompt <text>` on new and resumed runs, unless the operator turns it off: how to record a finding with the absolute path of the server's `atreon` binary, and the task's repositories. |
 | Readiness | Reports whether `~/.claude/.credentials.json` exists (checks presence only, never reads it) and whether the version is in the tested list. Neither blocks a launch; both are shown as warnings. |
 | Initial prompt | A confirmed handoff only, for a new session: the last argument, after every option, so it is never read as an `--add-dir` directory. The text always starts with `Handoff for`, and the adapter refuses any prompt that starts with `-`, is empty or contains NUL. Refused when resuming. |
 
@@ -64,7 +64,7 @@ Verified end to end on the development instance with Codex CLI 0.172.0 (launch, 
 | Background server | Always `--no-daemon`. Since 0.157, Codex otherwise hands work to a shared background server that keeps running after the terminal closes and outside the run's process group, so Stop could not end it. |
 | Updates | `-c check_for_update_on_startup=false` on every launch. |
 | Manager instructions | `-c developer_instructions="<text>"` (a single-line TOML string), unless the operator turns it off. For that run it replaces any `developer_instructions` set in the service user's own Codex config. |
-| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM` and `AI_MANAGER_CONFIG`. No API keys. |
+| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM` and `ATREON_CONFIG`. No API keys. |
 | Readiness | Runs `codex login status` and reports whether it succeeds; the manager never reads Codex credentials. Not logged in and untested versions are warnings, not blocks. |
 | Approvals and sandbox | No `--ask-for-approval` or bypass option is passed, and `--sandbox` only as described for scope `task`; Codex otherwise applies the service user's own configuration and prompts. Codex may ask once whether to trust a new worktree directory; the operator answers in the terminal. |
 | Initial prompt | A confirmed handoff, for a new session, as the last argument. Same checks as Claude Code. |
@@ -82,8 +82,8 @@ Verified end to end on the development instance with OpenCode 1.19.6 (launch, ha
 | Working directory | The anchor worktree. |
 | Scope | Anchor only. OpenCode has no option to grant other directories, and its documentation treats each Git repository (with its worktrees) as one project. A task-wide launch over several repositories is refused, not silently narrowed; the UI always sends anchor-only access for this tool. |
 | Initial prompt | A confirmed handoff, for a new session, with `--prompt <text>`. Same checks as the other adapters. |
-| Manager instructions | Not passed. OpenCode documents instruction files and config files, but no per-launch option or variable for inline text. `AI_MANAGER_CONFIG` is still set, so the agent can run `ai-manager finding add` when the operator asks for it by name. |
-| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM` and `AI_MANAGER_CONFIG`. No API keys. |
+| Manager instructions | Not passed. OpenCode documents instruction files and config files, but no per-launch option or variable for inline text. `ATREON_CONFIG` is still set, so the agent can run `atreon finding add` when the operator asks for it by name. |
+| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM` and `ATREON_CONFIG`. No API keys. |
 | Readiness | Version and tested status only. Credentials are not checked: OpenCode stores them per provider, and there is no documented check that does not read them. |
 | Updates | Follow the service user's `update` setting in `~/.config/opencode/opencode.json` (default `notify`: shows an update before installing). No per-launch option is passed. |
 | Approvals | No `--auto` or other approval option is passed; OpenCode applies the service user's permission configuration. |
@@ -92,7 +92,7 @@ Verified end to end on the development instance with OpenCode 1.19.6 (launch, ha
 ## Version policy (MVP)
 
 - Resolve the executable to its real absolute path once per launch and record the path and `--version` output with the run. Claude Code's native installer places a symlink in `~/.local/bin/` that points into a versions directory; recording the resolved path shows which version actually ran.
-- Each adapter has a compiled-in list of tested versions (`TESTED_CLAUDE_VERSIONS` in `crates/aim-adapters`). An untested version still launches, with a visible "untested version" warning. Modes the adapter cannot perform (see table) are refused before launch; for example, the shell refuses resume.
+- Each adapter has a compiled-in list of tested versions (`TESTED_CLAUDE_VERSIONS` in `crates/atreon-adapters`). An untested version still launches, with a visible "untested version" warning. Modes the adapter cannot perform (see table) are refused before launch; for example, the shell refuses resume.
 - Turn off tool self-updates for service users where the tool supports it, so the version does not change between launches without the operator's knowledge. For Claude Code, every launch sets `DISABLE_AUTOUPDATER=1`; an operator who runs `claude` directly as the service user can still update it, which the next launch detects and records.
 
 ## Common adapter contract

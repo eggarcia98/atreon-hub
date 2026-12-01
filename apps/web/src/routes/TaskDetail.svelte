@@ -39,7 +39,7 @@
 
   // Whether agents are told how to record findings (`--append-system-prompt`).
   // Remembered in this browser only.
-  const INSTRUCTIONS_KEY = 'aim.agentInstructions';
+  const INSTRUCTIONS_KEY = 'atreon.agentInstructions';
   function readInstructions(): boolean {
     try {
       return localStorage.getItem(INSTRUCTIONS_KEY) !== 'off';
@@ -224,7 +224,7 @@
       {#if tool?.supports_system_prompt}
         <label class="inline">
           <input type="checkbox" bind:checked={agentInstructions} />
-          Tell the agent how to record findings (<code>ai-manager finding add</code>)
+          Tell the agent how to record findings (<code>atreon finding add</code>)
         </label>
       {/if}
       {#if tool?.problem}<p class="warn-text">⚠ {tool.problem}</p>{/if}

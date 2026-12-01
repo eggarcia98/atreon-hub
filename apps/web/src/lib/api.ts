@@ -1,4 +1,4 @@
-// Typed client for the AI Session Manager HTTP API (/api/v1).
+// Typed client for the Atreon Hub HTTP API (/api/v1).
 // The bearer token lives in localStorage, which browsers separate per
 // origin (scheme, host and port), so each instance profile keeps its own.
 
@@ -160,7 +160,7 @@ export type ReleasePlan = {
   worktrees: { repo_id: string; path: string; blockers: string[]; ignored: string[] }[];
 };
 
-const TOKEN_KEY = 'aim.token';
+const TOKEN_KEY = 'atreon.token';
 
 export function getToken(): string | null {
   try {
@@ -317,7 +317,7 @@ export function newIdempotencyKey(): string {
 
 /**
  * Preview of the repository ID the server derives from a URL when no ID is
- * given. Mirrors `RepoId::from_remote_url` in aim-core; the server's result
+ * given. Mirrors `RepoId::from_remote_url` in atreon-core; the server's result
  * is authoritative.
  */
 export function deriveRepoId(url: string): string {

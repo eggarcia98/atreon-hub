@@ -19,7 +19,7 @@ The MVP is a developer tool for one trusted operator. Agents run as the instance
 2. Create a task: select one or more repositories and base refs. Provision one real linked Git worktree per repository. Show the task as ready only after all worktrees and the private directory are verified.
 3. Select an agent and scope. Show the anchor worktree (the launch directory) and whether native resume is available. Start only on explicit user action.
 4. Close the browser or desktop client at any time; the agent keeps running. Reopen it, see the same terminal screen and continue. If the server restarted, the run is shown as interrupted; explicitly resume the native session when supported, or start a fresh session with reviewed handoff text.
-5. Record task-local findings from the UI, or ask the agent to record one; the agent uses the `ai-manager finding add` command. Close the task without deleting anything; release its worktrees later as a separate, confirmed operation.
+5. Record task-local findings from the UI, or ask the agent to record one; the agent uses the `atreon finding add` command. Close the task without deleting anything; release its worktrees later as a separate, confirmed operation.
 6. Reach the manager and any Ubuntu development port from the Mac through a loopback SSH forward, optionally over Tailscale. Closing a tunnel does not stop a service or agent.
 
 The MVP supports a production instance and a separate development instance from the same codebase, as defined in [installation and deployment](INSTALLATION_AND_DEPLOYMENT.md).

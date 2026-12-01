@@ -1,5 +1,5 @@
 {
-  "name": "ai-session-manager",
+  "name": "atreon-hub",
   "private": true,
   "packageManager": "pnpm@12.21.0",
   "devEngines": {
@@ -10,8 +10,8 @@
     }
   },
   "scripts": {
-    "web:dev": "pnpm --filter aim-web dev",
-    "web:build": "pnpm --filter aim-web build",
-    "web:check": "pnpm --filter aim-web check"
+    "web:dev": "pnpm --filter atreon-web dev",
+    "web:build": "pnpm --filter atreon-web build",
+    "web:check": "pnpm --filter atreon-web check"
   }
 }

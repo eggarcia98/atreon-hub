@@ -1,0 +1,33 @@
+[package]
+name = "atreon-api"
+description = "HTTP API, token authentication, terminal WebSocket and static UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+atreon-adapters.workspace = true
+atreon-core.workspace = true
+atreon-findings.workspace = true
+atreon-instance.workspace = true
+atreon-runtime.workspace = true
+atreon-store.workspace = true
+atreon-workspace.workspace = true
+axum.workspace = true
+base64.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+tower-http.workspace = true
+
+[dev-dependencies]
+atreon-adapters.workspace = true
+reqwest.workspace = true
+tempfile.workspace = true
+tokio-tungstenite.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,243 @@
+//! `atreon` command-line entry point.
+
+mod finding;
+mod instance;
+mod repo;
+mod serve;
+mod task;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context, Result};
+use atreon_core::{InstanceName, RepoId};
+use atreon_instance::{Config, InstanceLock, ManagedRoot};
+use atreon_store::Store;
+use atreon_workspace::{Git, Workspace};
+use clap::{Args, Parser, Subcommand};
+
+#[derive(Debug, Parser)]
+#[command(name = "atreon", version, about = "Atreon Hub")]
+struct Cli {
+    /// Path of the instance config file.
+    #[arg(long, global = true, env = "ATREON_CONFIG")]
+    config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Create or validate an instance.
+    #[command(subcommand)]
+    Instance(InstanceCommand),
+    /// Manage the repository catalog.
+    #[command(subcommand)]
+    Repo(RepoCommand),
+    /// Create and manage tasks.
+    #[command(subcommand)]
+    Task(TaskCommand),
+    /// Record or list task findings (also used by agents).
+    #[command(subcommand)]
+    Finding(finding::FindingCommand),
+    /// Run the server: HTTP API, terminal WebSocket and web UI on loopback.
+    Serve {
+        /// Directory with the built web UI (apps/web/dist).
+        #[arg(long)]
+        web_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum InstanceCommand {
+    /// Create a new instance: config file, managed root and database.
+    Init(InitArgs),
+    /// Validate an existing instance without changing it.
+    Check,
+    /// Print the API token, to paste into a client connection profile.
+    Token,
+}
+
+#[derive(Debug, Args)]
+struct InitArgs {
+    /// Instance name, for example `dev` or `prod`.
+    #[arg(long)]
+    name: InstanceName,
+    /// Absolute managed root (absent or an empty private directory).
+    #[arg(long)]
+    root: PathBuf,
+    /// Loopback port for the server.
+    #[arg(long)]
+    port: u16,
+    /// Absolute path the managed root must not overlap (repeatable), such as
+    /// the other instance's root or the source checkout.
+    #[arg(long = "exclude")]
+    exclude: Vec<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+enum RepoCommand {
+    /// Clone a remote into the catalog as repositories/<id>.
+    Clone {
+        /// Repository ID: lowercase letters, digits and hyphens. Defaults to
+        /// the repository name in the URL (for example `frontend` for
+        /// `git@github.com:acme/frontend.git`).
+        #[arg(long)]
+        id: Option<RepoId>,
+        /// Remote URL (or a local path for fixtures).
+        #[arg(long)]
+        url: String,
+        /// Label the repository as frontend (preferred launch anchor).
+        #[arg(long)]
+        frontend: bool,
+    },
+    /// Fetch from origin. Never pulls or changes the base checkout.
+    Fetch {
+        #[arg(long)]
+        id: RepoId,
+    },
+    /// List repositories in the catalog.
+    List,
+}
+
+#[derive(Debug, Subcommand)]
+enum TaskCommand {
+    /// Create a task with one worktree per repository.
+    Create {
+        /// Task title.
+        #[arg(long)]
+        title: String,
+        /// Repository and base ref as `<repo-id>=<ref>`, for example
+        /// `frontend=origin/main` (repeatable; order is kept).
+        #[arg(long = "repo", value_name = "REPO=REF", required = true)]
+        repos: Vec<String>,
+    },
+    /// List tasks, newest first.
+    List,
+    /// Show one task with its worktrees.
+    Show {
+        #[arg(long)]
+        id: u64,
+    },
+    /// Retry provisioning a task that failed.
+    Retry {
+        #[arg(long)]
+        id: u64,
+    },
+    /// Close a ready task. Nothing is deleted.
+    Close {
+        #[arg(long)]
+        id: u64,
+    },
+    /// Reopen a closed task.
+    Reopen {
+        #[arg(long)]
+        id: u64,
+    },
+    /// Check, and with --confirm perform, removal of a task's worktrees.
+    /// Branches, base checkouts and .atreon/ are always kept.
+    Release {
+        #[arg(long)]
+        id: u64,
+        /// Remove the worktrees after showing the checks.
+        #[arg(long)]
+        confirm: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let result = run(cli);
+    match result {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("error: {}", describe(&err));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<ExitCode> {
+    let config = cli
+        .config
+        .context("--config (or ATREON_CONFIG) is required")?;
+    match cli.command {
+        Command::Instance(InstanceCommand::Init(args)) => instance::init(&config, args),
+        Command::Instance(InstanceCommand::Check) => instance::check(&config),
+        Command::Instance(InstanceCommand::Token) => instance::token(&config),
+        Command::Serve { web_dir } => serve::run(&config, web_dir),
+        Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
+        Command::Task(cmd) => task::run(&mut open_workspace(&config)?, cmd),
+        Command::Finding(cmd) => finding::run(&config, cmd),
+    }
+}
+
+/// Opens an instance for changes: validates config and root, takes the
+/// instance lock, verifies the database identity, then reconciles any
+/// operation an earlier process left unfinished.
+pub(crate) fn open_workspace(config_path: &std::path::Path) -> Result<Workspace> {
+    let config = Config::load(config_path).context("could not load config")?;
+    let root = ManagedRoot::open(&config).context("managed root failed validation")?;
+    let lock = InstanceLock::acquire(&root)?;
+    let store = Store::open_existing(&root.database_path())?;
+    store.verify_instance(config.instance.id, &config.instance.name)?;
+    let git = Git::discover()?;
+    let mut ws = Workspace::new(root, store, git, lock);
+    let report = ws.reconcile().context("startup reconciliation failed")?;
+    for action in report.actions {
+        eprintln!("reconciled: {action}");
+    }
+    Ok(ws)
+}
+
+/// Joins an error and its causes with ": ", skipping a cause whose text the
+/// message already contains. Several errors include their cause in their
+/// own message, which `{:#}` would otherwise print twice.
+fn describe(err: &anyhow::Error) -> String {
+    let mut out = String::new();
+    for cause in err.chain() {
+        let text = cause.to_string();
+        if out.contains(&text) {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(": ");
+        }
+        out.push_str(&text);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::describe;
+    use std::io;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("/etc/x.toml: {source}")]
+    struct WithPath {
+        #[source]
+        source: io::Error,
+    }
+
+    #[test]
+    fn repeated_causes_are_printed_once() {
+        let inner = WithPath {
+            source: io::Error::new(io::ErrorKind::NotFound, "config file not found"),
+        };
+        let err = anyhow::Error::new(inner).context("could not load config");
+        assert_eq!(
+            describe(&err),
+            "could not load config: /etc/x.toml: config file not found"
+        );
+    }
+
+    #[test]
+    fn distinct_causes_are_all_kept() {
+        let err = anyhow::anyhow!("low level")
+            .context("middle")
+            .context("top");
+        assert_eq!(describe(&err), "top: middle: low level");
+    }
+}

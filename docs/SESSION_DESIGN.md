@@ -13,7 +13,7 @@ A task has at most one active run at a time, to avoid overlapping edits.
 1. Record the task in SQLite as `provisioning`.
 2. Resolve each explicit base ref in its base checkout to a commit ID and record it.
 3. Create one linked worktree per repository with `git worktree add -b ai/task-<id> <path> <commit>`. If the branch or path already exists, stop; never force or reuse.
-4. Create `.ai-manager/` with its empty `findings/`, `sessions/` and a versioned `handoff.json`.
+4. Create `.atreon/` with its empty `findings/`, `sessions/` and a versioned `handoff.json`.
 5. Verify every worktree with `git worktree list --porcelain` and mark the task `ready`.
 
 If any step fails, keep what was created, record it, and mark the task `provision_failed`.
@@ -23,7 +23,7 @@ If any step fails, keep what was created, record it, and mark the task `provisio
 1. On an explicit launch or resume, validate the task state, the adapter, the scope and the [anchor worktree](AGENT_ADAPTERS.md).
 2. Record the run (ID, session, tool, version, anchor, extra directories) before starting the process. Each launch request carries an *idempotency key*, a client-generated unique value. A repeated request with the same key returns the existing run instead of starting a second process, which protects against double clicks and network retries.
 3. The supervisor starts the tool in a new PTY and process group. It refuses any working directory other than the anchor's task worktree (`tasks/task-<id>/<anchor>`), and records the run in the same database transaction that confirms the task is `ready` and has no other unfinished run.
-4. Raw terminal output is appended to `.ai-manager/sessions/<session-id>/<run-id>/output.log` (size-capped) and the exit status is recorded when the process ends.
+4. Raw terminal output is appended to `.atreon/sessions/<session-id>/<run-id>/output.log` (size-capped) and the exit status is recorded when the process ends.
 5. **Stop** is explicit: send `SIGTERM` to the run's process group, wait a fixed grace period, then send `SIGKILL`. Closing a client or tunnel is never Stop.
 
 ## Terminal attachment
@@ -72,7 +72,7 @@ Handoff delivery, step by step:
 | `closed` or `provision_failed` | Release fails or is blocked | unchanged; the UI shows the reason |
 | `released` | Any reopen, retry or launch | refused; create a new task |
 
-A retry never adopts a task directory that lacks `.ai-manager/`, because that proves the manager did not create it. A worktree found registered on the task branch after an interruption is recorded as created rather than created again.
+A retry never adopts a task directory that lacks `.atreon/`, because that proves the manager did not create it. A worktree found registered on the task branch after an interruption is recorded as created rather than created again.
 
 Close stops new launches and keeps everything. Release is a separate, confirmed operation on the whole task. If a release stops partway, the task stays in its previous state; already-removed worktrees are recorded, and the next release attempt continues with the remaining ones only.
 
@@ -88,7 +88,7 @@ For each remaining worktree, release is blocked when any of these is true:
 
 When the checks pass, the confirmation dialog lists the ignored files and directories that removal will delete (for example `node_modules/`, `target/`). After confirmation, the server runs `git worktree remove <path>` without `--force`. If Git refuses (for example because of submodules), the error is shown and nothing is forced.
 
-Release never deletes branches, base checkouts, `.ai-manager/`, findings, handoff, logs or SQLite history. Deleting task history is outside the MVP. See [git worktree](https://git-scm.com/docs/git-worktree).
+Release never deletes branches, base checkouts, `.atreon/`, findings, handoff, logs or SQLite history. Deleting task history is outside the MVP. See [git worktree](https://git-scm.com/docs/git-worktree).
 
 ## Future hardening
 

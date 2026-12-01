@@ -133,7 +133,7 @@
   {#if findings.findings.length === 0 && findings.invalid.length === 0}
     <p class="muted">
       No findings yet. Add one here, or ask the agent to "add a finding"; it uses
-      <code>ai-manager finding add</code>.
+      <code>atreon finding add</code>.
     </p>
   {:else}
     <table>
@@ -178,7 +178,7 @@
     {#if findings.invalid.length > 0}
       <h3 class="error">Invalid files</h3>
       <p class="muted">
-        These files in <code>.ai-manager/findings/</code> failed validation (for example after a hand
+        These files in <code>.atreon/findings/</code> failed validation (for example after a hand
         edit). They are kept as they are; fix or remove them by hand.
       </p>
       <ul>

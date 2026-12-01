@@ -1,0 +1,22 @@
+[package]
+name = "atreon-runtime"
+description = "Run supervisor: PTYs, process groups, terminal snapshots and control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+atreon-core.workspace = true
+atreon-instance.workspace = true
+atreon-store.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+vt100.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

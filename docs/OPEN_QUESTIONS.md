@@ -12,7 +12,7 @@ The stack, directory layout, task-local findings, three native adapters, functio
 | Authentication | One bearer token per instance; WebSocket authenticates with its first message; no cookies. |
 | Trust model | Agents run as the service user and may reach the server and modify any branch. Native approval prompts are the control. |
 | Agent confinement | Landlock, deferred to hardening. |
-| Findings | Created from the UI or by `ai-manager finding add`; no review step in the MVP. |
+| Findings | Created from the UI or by `atreon finding add`; no review step in the MVP. |
 | Task states | `provisioning`, `ready`, `closed`, `released`, `provision_failed`. No `release_blocked`; a failed release leaves the task unchanged and can be retried. |
 | Run states | `starting`, `running`, `succeeded`, `failed`, `stopped`, `interrupted`. No `uncertain` in the MVP. |
 | Release safety | Block on active runs, changes, untracked files, locks, in-progress operations and detached unreachable HEAD; list ignored files before confirmation; never force; keep branches. |
