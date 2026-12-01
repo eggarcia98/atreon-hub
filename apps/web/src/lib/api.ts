@@ -139,7 +139,13 @@ export type Handoff = HandoffEdit & {
 /** `handoff` is null when the file is invalid; `error` says why. */
 export type HandoffState = { handoff: Handoff | null; error: string | null };
 
-export type HandoffPreview = { tool: string; anchor: string; scope: SessionScope; text: string };
+export type HandoffPreview = {
+  tool: string;
+  anchor: string;
+  scope: SessionScope;
+  describe_repositories: boolean;
+  text: string;
+};
 
 export type LaunchOptions = {
   tool: string;
@@ -247,14 +253,15 @@ export const api = {
     task: number,
     options: LaunchOptions,
     idempotencyKey: string,
-    handoffPrompt?: string,
+    handoff?: { text: string; describeRepositories: boolean },
   ) =>
     request<Run>('POST', `/tasks/${task}/runs`, {
       tool: options.tool,
       anchor: options.anchor,
       scope: options.scope,
       agent_instructions: options.agentInstructions,
-      handoff_prompt: handoffPrompt,
+      handoff_prompt: handoff?.text,
+      handoff_describe_repositories: handoff?.describeRepositories ?? false,
       idempotency_key: idempotencyKey,
       rows: 32,
       cols: 120,
@@ -281,8 +288,10 @@ export const api = {
   handoff: (task: number) => request<HandoffState>('GET', `/tasks/${task}/handoff`),
   saveHandoff: (task: number, edit: HandoffEdit) =>
     request<HandoffState>('PUT', `/tasks/${task}/handoff`, edit),
-  previewHandoff: (task: number, options: { tool: string; anchor: string; scope: SessionScope }) =>
-    request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
+  previewHandoff: (
+    task: number,
+    options: { tool: string; anchor: string; scope: SessionScope; describe_repositories: boolean },
+  ) => request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
 };

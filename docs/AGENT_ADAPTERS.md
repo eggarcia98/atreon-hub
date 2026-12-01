@@ -30,7 +30,7 @@ Before native adapters exist, the server offers one built-in tool, `shell`: an i
 |---|---|---|---|---|
 | Claude Code | Start in the anchor | `--add-dir <path>` for each other task worktree | Pre-assign the ID with `--session-id <uuid>`; resume with `--resume <uuid>` | Positional prompt argument |
 | Codex | Start in the anchor | `--add-dir <dir>` for each other task worktree | Not offered in the MVP: the ID cannot be pre-assigned (see below) | Positional prompt argument |
-| OpenCode | Start in the anchor | Unavailable until a supported mechanism is confirmed | Exact-ID session option, if confirmed | Prompt option, if confirmed |
+| OpenCode | Start in the anchor | Unavailable: no option to grant other directories | Not offered in the MVP: the ID cannot be assigned or learned | `--prompt <text>` |
 
 ### Claude Code (implemented)
 
@@ -72,6 +72,23 @@ Verified end to end on the development instance with Codex CLI 0.172.0 (launch, 
 
 Every flag in the table above must be confirmed against the installed version during the adapter's slice. Anything not confirmed is shown as unavailable for that adapter, never guessed. References: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), [Codex CLI reference](https://developers.openai.com/codex/cli/reference), [OpenCode CLI](https://opencode.ai/docs/cli/).
 
+### OpenCode (implemented)
+
+Verified end to end on the development instance with OpenCode 1.19.6 (launch, handoff with the repository description, Stop with no leftover processes), against `opencode --help` and `opencode run --help` and the [OpenCode documentation](https://opencode.ai/docs/):
+
+| Aspect | Behavior |
+|---|---|
+| Executable | `~/.opencode/bin/opencode` (installer location), then `~/.local/bin/opencode`, then `PATH`. Resolved and re-read with `--version` before every launch. |
+| Working directory | The anchor worktree. |
+| Scope | Anchor only. OpenCode has no option to grant other directories, and its documentation treats each Git repository (with its worktrees) as one project. A task-wide launch over several repositories is refused, not silently narrowed; the UI always sends anchor-only access for this tool. |
+| Initial prompt | A confirmed handoff, for a new session, with `--prompt <text>`. Same checks as the other adapters. |
+| Manager instructions | Not passed. OpenCode documents instruction files and config files, but no per-launch option or variable for inline text. `AI_MANAGER_CONFIG` is still set, so the agent can run `ai-manager finding add` when the operator asks for it by name. |
+| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM` and `AI_MANAGER_CONFIG`. No API keys. |
+| Readiness | Version and tested status only. Credentials are not checked: OpenCode stores them per provider, and there is no documented check that does not read them. |
+| Updates | Follow the service user's `update` setting in `~/.config/opencode/opencode.json` (default `notify`: shows an update before installing). No per-launch option is passed. |
+| Approvals | No `--auto` or other approval option is passed; OpenCode applies the service user's permission configuration. |
+| Resume | Not offered. A new session's ID cannot be assigned, and no documented mechanism reports it. Inside a run, the operator can use OpenCode's `/sessions`; the manager then records the run as a new session. |
+
 ## Version policy (MVP)
 
 - Resolve the executable to its real absolute path once per launch and record the path and `--version` output with the run. Claude Code's native installer places a symlink in `~/.local/bin/` that points into a versions directory; recording the resolved path shows which version actually ran.
@@ -96,5 +113,6 @@ Native credentials and history live in the service user's home, so production an
 | Capability matrix per version | Probe and record evidence for each capability; untested versions get only proven capabilities. |
 | Self-update detection | Invalidate recorded capabilities when the executable or its configuration changes. |
 | Instruction-discovery checks | Verify that each tool reads repository guidance files (such as `CLAUDE.md` or `AGENTS.md`) from every extra directory. |
-| Multi-repo for OpenCode | Enable once a supported cross-directory mechanism is verified. |
+| Multi-repo for OpenCode | Enable once a supported cross-directory mechanism is verified (for example, scoped `external_directory` permission rules delivered per launch). |
+| OpenCode instructions and resume | Deliver finding instructions and capture the session ID once OpenCode offers a documented per-launch mechanism (for example, through its plugin hooks or server API). |
 | Codex native resume | Capture the session ID through a documented mechanism, such as a trusted `SessionStart` hook that reports `session_id` to the manager, or a future option to pre-assign it; then offer exact-ID `codex resume <id>`. |

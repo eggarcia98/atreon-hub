@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use aim_adapters::{ClaudeCode, Codex, Shell};
+use aim_adapters::{ClaudeCode, Codex, OpenCode, Shell};
 use aim_api::{AgentCli, AppState, InstanceInfo, Tools};
 use aim_core::InstanceName;
 use aim_instance::{Config, InstanceLock, ManagedRoot};
@@ -94,6 +94,25 @@ fn fake_codex(dir: &Path) -> Codex {
     Codex::detect(&home).unwrap()
 }
 
+/// A stand-in for OpenCode: answers `--version`, then shows its arguments.
+fn fake_opencode(dir: &Path) -> OpenCode {
+    let home = dir.join("opencode-home");
+    let bin = home.join(".opencode/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = bin.join("opencode");
+    fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = --version ]; then echo '1.19.6'; exit 0; fi\n\
+         for a in \"$@\"; do printf 'ARG[%s]\\n' \"$a\"; done\n\
+         printf 'AIMCONFIG:%s|\\n' \"$AI_MANAGER_CONFIG\"\n\
+         read line\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    OpenCode::detect(&home).unwrap()
+}
+
 async fn start() -> Server {
     let tmp = tempfile::tempdir().unwrap();
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -141,6 +160,7 @@ async fn start() -> Server {
         },
         claude: Ok(fake_claude(tmp.path())),
         codex: Ok(fake_codex(tmp.path())),
+        opencode: Ok(fake_opencode(tmp.path())),
         agent_cli: Some(AgentCli {
             program: PathBuf::from("/opt/aim/bin/ai-manager"),
             config: PathBuf::from("/etc/aim/dev.toml"),
@@ -549,7 +569,8 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
     assert_eq!(claude["tested"], true);
     assert_eq!(claude["credentials_found"], true);
     assert_eq!(tools[1]["name"], "codex");
-    assert_eq!(tools[2]["name"], "shell");
+    assert_eq!(tools[2]["name"], "opencode");
+    assert_eq!(tools[3]["name"], "shell");
 
     // A two-repository task: the second repository gets its own ID.
     let task = server.ready_task().await;
@@ -948,4 +969,106 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
 fn server_path(run: &Value, repo: &str) -> String {
     let cwd = PathBuf::from(run["cwd"].as_str().unwrap());
     cwd.parent().unwrap().join(repo).display().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
+    let server = start().await;
+    let (_, tools) = server.get("/tools").await;
+    let oc = &tools[2];
+    assert_eq!(oc["name"], "opencode");
+    assert_eq!(oc["version"], "1.19.6");
+    assert_eq!(oc["supports_extra_dirs"], false);
+    assert_eq!(oc["supports_system_prompt"], false);
+
+    server.ready_task().await;
+    let url = server.origin.to_str().unwrap();
+    server
+        .post("/repositories", json!({"id": "backend", "url": url}))
+        .await;
+    let (_, multi) = server
+        .post(
+            "/tasks",
+            json!({"title": "Both", "repositories": [
+                {"repo_id": "frontend", "base_ref": "origin/main"},
+                {"repo_id": "backend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    let task = multi["id"].as_u64().unwrap();
+
+    // Task-wide access over two repositories is refused, not narrowed.
+    let (s, b) = server
+        .post(
+            &format!("/tasks/{task}/runs"),
+            json!({"tool": "opencode", "anchor": "frontend", "idempotency_key": "o0",
+                   "rows": 24, "cols": 80}),
+        )
+        .await;
+    assert_eq!(s, 422, "{b}");
+
+    server
+        .put(
+            &format!("/tasks/{task}/handoff"),
+            json!({"goal": "Check it", "progress": "", "decisions": [], "next_steps": [],
+                   "finding_ids": [], "source_session_id": null, "source_run_id": null}),
+        )
+        .await;
+    let (_, preview) = server
+        .post(
+            &format!("/tasks/{task}/handoff/preview"),
+            json!({"tool": "opencode", "anchor": "frontend", "scope": "anchor",
+                   "describe_repositories": true}),
+        )
+        .await;
+    let text = preview["text"].as_str().unwrap().to_owned();
+    assert!(text.contains("## Task repositories"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "tasks/task-{task}/backend (branch ai/task-{task}; not granted"
+        )),
+        "{text}"
+    );
+    // The same text without the matching flag is refused at launch.
+    let (s, b) = server
+        .post(
+            &format!("/tasks/{task}/runs"),
+            json!({"tool": "opencode", "anchor": "frontend", "scope": "anchor",
+                   "idempotency_key": "o9", "rows": 40, "cols": 200, "handoff_prompt": text}),
+        )
+        .await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (409, Some("handoff_changed"))
+    );
+    // A task-wide preview for OpenCode is refused.
+    let (s, _) = server
+        .post(
+            &format!("/tasks/{task}/handoff/preview"),
+            json!({"tool": "opencode", "anchor": "frontend", "scope": "task"}),
+        )
+        .await;
+    assert_eq!(s, 422);
+    assert!(
+        text.contains("backend (not granted to this session"),
+        "{text}"
+    );
+    let run = launch_body(
+        &server,
+        task,
+        json!({"tool": "opencode", "anchor": "frontend", "scope": "anchor",
+               "idempotency_key": "o1", "rows": 40, "cols": 200, "handoff_prompt": text,
+               "handoff_describe_repositories": true}),
+    )
+    .await;
+    assert_eq!(run["tool_version"], "1.19.6");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &run_id, "AIMCONFIG:/etc/aim/dev.toml|").await;
+    assert!(
+        screen.contains("ARG[--prompt]\r\nARG[Handoff for task-"),
+        "{screen}"
+    );
+    assert!(!screen.contains("--add-dir"), "{screen}");
+    server
+        .post(&format!("/runs/{run_id}/stop"), json!({}))
+        .await;
 }

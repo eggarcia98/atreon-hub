@@ -56,7 +56,13 @@
     }
   });
 
-  const options = $derived<LaunchOptions>({ tool: toolName, anchor, scope, agentInstructions });
+  // Tools that cannot reach other worktrees always start anchor-only.
+  const options = $derived<LaunchOptions>({
+    tool: toolName,
+    anchor,
+    scope: tool?.supports_extra_dirs ? scope : 'anchor',
+    agentInstructions,
+  });
 
   // Default anchor: "frontend" if present, else the first repository ID in
   // ASCII order (the same rule the adapters document).

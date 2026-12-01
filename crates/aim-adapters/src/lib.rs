@@ -7,6 +7,7 @@
 
 mod claude;
 mod codex;
+mod opencode;
 mod shell;
 
 use std::ffi::OsString;
@@ -15,6 +16,7 @@ use std::process::{Command, Stdio};
 
 pub use claude::{ClaudeCode, TESTED_CLAUDE_VERSIONS};
 pub use codex::{Codex, TESTED_CODEX_VERSIONS};
+pub use opencode::{OpenCode, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
 
 /// Tool name of the built-in shell.
@@ -23,6 +25,8 @@ pub const SHELL: &str = "shell";
 pub const CLAUDE_CODE: &str = "claude-code";
 /// Tool name of the OpenAI Codex CLI.
 pub const CODEX: &str = "codex";
+/// Tool name of OpenCode.
+pub const OPENCODE: &str = "opencode";
 
 /// Errors raised while detecting or preparing a tool.
 #[derive(Debug, thiserror::Error)]

@@ -392,7 +392,13 @@ fn launch_blocking(
             ));
         }
         Some(confirmed) => Some(findings::confirmed_handoff(
-            &ws, task, &body.tool, &anchor, scope, confirmed,
+            &ws,
+            task,
+            &body.tool,
+            &anchor,
+            scope,
+            body.handoff_describe_repositories,
+            confirmed,
         )?),
         None => None,
     };
@@ -488,11 +494,33 @@ fn launch_blocking(
                 None,
             )
         }
+        aim_adapters::OPENCODE => {
+            if resume.is_some() {
+                return Err(ApiError::invalid(
+                    "OpenCode sessions cannot be resumed by the manager; use /sessions inside \
+                     OpenCode, or start a new session from the handoff",
+                ));
+            }
+            let opencode = inner.tools.opencode.as_ref().map_err(|why| {
+                ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone())
+            })?;
+            let opencode = opencode.refresh().map_err(adapter_error)?;
+            let mode = SessionMode::New {
+                native_id: String::new(),
+            };
+            (
+                opencode
+                    .command(&mode, &extra_dirs, &prompts)
+                    .map_err(adapter_error)?,
+                None,
+            )
+        }
         other => {
             return Err(ApiError::invalid(format!(
-                "unsupported tool {other:?}; available: {}, {}, {}",
+                "unsupported tool {other:?}; available: {}, {}, {}, {}",
                 aim_adapters::CLAUDE_CODE,
                 aim_adapters::CODEX,
+                aim_adapters::OPENCODE,
                 aim_adapters::SHELL
             )));
         }
@@ -557,9 +585,17 @@ async fn list_tools(State(state): State<AppState>) -> Result<Json<Vec<ToolDto>>,
             },
             Err(why) => unavailable(aim_adapters::CODEX, why.clone()),
         };
+        let opencode = match &inner.tools.opencode {
+            Ok(o) => match o.refresh() {
+                Ok(fresh) => fresh.status(),
+                Err(e) => unavailable(aim_adapters::OPENCODE, e.to_string()),
+            },
+            Err(why) => unavailable(aim_adapters::OPENCODE, why.clone()),
+        };
         Ok(Json(vec![
             claude.into(),
             codex.into(),
+            opencode.into(),
             inner.tools.shell.status().into(),
         ]))
     })

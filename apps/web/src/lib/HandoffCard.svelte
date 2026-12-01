@@ -90,6 +90,8 @@
   let error = $state('');
   let busy = $state(false);
   let preview = $state<HandoffPreview | null>(null);
+  // Describe every task worktree (path, branch) and say they work together.
+  let describeRepositories = $state(true);
 
   async function save() {
     busy = true;
@@ -117,6 +119,7 @@
         tool: options.tool,
         anchor: options.anchor,
         scope: options.scope,
+        describe_repositories: task.members.length > 1 && describeRepositories,
       });
     } catch (e) {
       error = errorMessage(e);
@@ -134,7 +137,7 @@
         task.id,
         { ...options, tool: preview.tool, anchor: preview.anchor, scope: preview.scope },
         newIdempotencyKey(),
-        preview.text,
+        { text: preview.text, describeRepositories: preview.describe_repositories },
       );
       go(`/runs/${run.id}`);
     } catch (e) {
@@ -239,6 +242,21 @@
         Uses the tool, anchor and access chosen in the Agent card: {options.tool} in
         <strong>{options.anchor}</strong>, {options.scope === 'task' ? 'all task worktrees' : 'anchor only'}.
       </p>
+      {#if task.members.length > 1}
+        <label class="check">
+          <input
+            type="checkbox"
+            bind:checked={describeRepositories}
+            onchange={() => (preview = null)}
+          />
+          <span>
+            Describe all task repositories (paths, branches) and that they work together
+            {#if !tool?.supports_extra_dirs}
+              <span class="muted">— {options.tool} is not granted them; it will ask before using them</span>
+            {/if}
+          </span>
+        </label>
+      {/if}
       <button disabled={busy || dirty} onclick={showPreview}>
         {dirty ? 'Save first to preview' : 'Preview first message…'}
       </button>

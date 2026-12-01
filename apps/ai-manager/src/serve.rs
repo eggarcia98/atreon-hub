@@ -77,6 +77,21 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         }
         Err(why) => eprintln!("Codex unavailable: {why}"),
     }
+    match &tools.opencode {
+        Ok(opencode) => {
+            let status = opencode.status();
+            eprintln!(
+                "OpenCode {} at {}{}",
+                opencode.version(),
+                opencode.program().display(),
+                status
+                    .problem
+                    .map(|p| format!(" (warning: {p})"))
+                    .unwrap_or_default()
+            );
+        }
+        Err(why) => eprintln!("OpenCode unavailable: {why}"),
+    }
 
     let instance = InstanceInfo {
         name: config.instance.name.clone(),

@@ -163,17 +163,49 @@ impl Handoff {
     }
 }
 
+/// How a session can use one task repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoAccess {
+    /// The worktree the agent starts in.
+    Current,
+    /// Granted as an extra directory (task scope).
+    Added,
+    /// Not granted by the launch; the tool may still reach it after asking.
+    NotGranted,
+}
+
+impl RepoAccess {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Current => "current directory",
+            Self::Added => "added directory",
+            Self::NotGranted => {
+                "not granted to this session; using it may need the operator's approval"
+            }
+        }
+    }
+}
+
+/// One task repository as a handoff prompt describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptRepo {
+    pub id: RepoId,
+    /// Absolute path of its task worktree.
+    pub path: String,
+    pub branch: String,
+    pub access: RepoAccess,
+}
+
 /// What a handoff prompt says about the session it starts.
 #[derive(Debug, Clone, Copy)]
 pub struct PromptContext<'a> {
     pub task: TaskId,
     pub task_title: &'a str,
-    /// The worktree the agent starts in.
-    pub anchor: &'a RepoId,
-    /// Other task worktrees the agent can access (task scope).
-    pub extra: &'a [RepoId],
-    /// Task worktrees the agent cannot access (anchor scope).
-    pub inaccessible: &'a [RepoId],
+    /// Every task repository, the anchor (`Current`) first.
+    pub repositories: &'a [PromptRepo],
+    /// Add a section with each repository's path and branch, stating that
+    /// they work together. Only used when the task has several.
+    pub describe_repositories: bool,
     /// The task's valid findings; referenced ones are summarized.
     pub findings: &'a [Finding],
 }
@@ -194,12 +226,28 @@ pub fn render_prompt(handoff: &Handoff, ctx: &PromptContext<'_>) -> String {
          operator says in this conversation. Read it, then wait for the operator's request \
          unless the next steps say otherwise.\n",
     );
-    let _ = write!(out, "\nRepositories: {} (current directory)", ctx.anchor);
-    for repo in ctx.extra {
-        let _ = write!(out, ", {repo} (added directory)");
-    }
-    for repo in ctx.inaccessible {
-        let _ = write!(out, ", {repo} (not accessible in this session)");
+    let listed: Vec<String> = ctx
+        .repositories
+        .iter()
+        .map(|r| format!("{} ({})", r.id, r.access.label()))
+        .collect();
+    let _ = write!(out, "\nRepositories: {}", listed.join(", "));
+    if ctx.describe_repositories && ctx.repositories.len() > 1 {
+        out.push_str(
+            "\n\n## Task repositories\n\nThese repositories belong to this task and work \
+             together: base your analysis and changes on them jointly, not on one in \
+             isolation.\n",
+        );
+        for r in ctx.repositories {
+            let _ = write!(
+                out,
+                "\n- {}: {} (branch {}; {})",
+                r.id,
+                r.path,
+                r.branch,
+                r.access.label()
+            );
+        }
     }
     out.push('\n');
 
@@ -325,12 +373,25 @@ mod tests {
         h.goal = "Fix login".into();
         h.decisions = vec!["Keep JWT".into(), "Two\nlines".into()];
         h.finding_ids = vec![finding.id, missing];
-        let ctx = PromptContext {
+        let repos = [
+            PromptRepo {
+                id: repo("frontend"),
+                path: "/r/tasks/task-7/frontend".into(),
+                branch: "ai/task-7".into(),
+                access: RepoAccess::Current,
+            },
+            PromptRepo {
+                id: repo("backend"),
+                path: "/r/tasks/task-7/backend".into(),
+                branch: "ai/task-7".into(),
+                access: RepoAccess::Added,
+            },
+        ];
+        let mut ctx = PromptContext {
             task: task(),
             task_title: "Login bug",
-            anchor: &repo("frontend"),
-            extra: &[repo("backend")],
-            inaccessible: &[],
+            repositories: &repos,
+            describe_repositories: false,
             findings: std::slice::from_ref(&finding),
         };
         let text = render_prompt(&h, &ctx);
@@ -349,6 +410,27 @@ mod tests {
             finding.id
         );
         assert_eq!(text, expected);
+
+        // With the repository section, for a tool that was not granted the
+        // other worktree.
+        let mut not_granted = repos.clone();
+        not_granted[1].access = RepoAccess::NotGranted;
+        ctx.repositories = &not_granted;
+        ctx.describe_repositories = true;
+        let text = render_prompt(&h, &ctx);
+        assert!(
+            text.contains(
+                "Repositories: frontend (current directory), backend (not granted to this \
+                 session; using it may need the operator's approval)\n\n\
+                 ## Task repositories\n\nThese repositories belong to this task and work \
+                 together: base your analysis and changes on them jointly, not on one in \
+                 isolation.\n\n\
+                 - frontend: /r/tasks/task-7/frontend (branch ai/task-7; current directory)\n\
+                 - backend: /r/tasks/task-7/backend (branch ai/task-7; not granted to this \
+                 session; using it may need the operator's approval)\n\n## Goal"
+            ),
+            "{text}"
+        );
         assert!(!text.starts_with('-'));
     }
 }

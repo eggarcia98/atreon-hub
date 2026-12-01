@@ -217,6 +217,9 @@ pub(crate) struct Launch {
     /// returned by the preview. Refused if the handoff changed since.
     #[serde(default)]
     pub handoff_prompt: Option<String>,
+    /// The `describe_repositories` choice the handoff preview was made with.
+    #[serde(default)]
+    pub handoff_describe_repositories: bool,
 }
 
 fn default_true() -> bool {
@@ -230,6 +233,9 @@ pub(crate) struct HandoffPreviewRequest {
     pub anchor: String,
     #[serde(default)]
     pub scope: Option<String>,
+    /// List every task worktree with its path and say they work together.
+    #[serde(default)]
+    pub describe_repositories: bool,
 }
 
 #[derive(Serialize)]
@@ -237,6 +243,7 @@ pub(crate) struct HandoffPreview {
     pub tool: String,
     pub anchor: String,
     pub scope: String,
+    pub describe_repositories: bool,
     pub text: String,
 }
 

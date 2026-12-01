@@ -3,7 +3,7 @@
 use aim_core::{FindingId, RepoId, SessionScope, TaskId};
 use aim_findings::{
     FilesError, Finding, FindingEntry, FindingStatus, FindingType, HandoffEdit, NewFinding, Origin,
-    PromptContext, Severity, render_prompt,
+    PromptContext, PromptRepo, RepoAccess, Severity, render_prompt,
 };
 use aim_store::TaskRecord;
 use aim_workspace::Workspace;
@@ -163,7 +163,7 @@ pub(crate) async fn save_handoff(
 /// Only tools that accept an initial prompt can start from a handoff.
 fn require_prompt_tool(tool: &str) -> Result<(), ApiError> {
     match tool {
-        aim_adapters::CLAUDE_CODE | aim_adapters::CODEX => Ok(()),
+        aim_adapters::CLAUDE_CODE | aim_adapters::CODEX | aim_adapters::OPENCODE => Ok(()),
         aim_adapters::SHELL => Err(ApiError::invalid(
             "the shell does not accept a handoff; choose an agent",
         )),
@@ -172,19 +172,30 @@ fn require_prompt_tool(tool: &str) -> Result<(), ApiError> {
 }
 
 /// The exact initial prompt a new session of `task` would receive from the
-/// current handoff, for this anchor and scope.
+/// current handoff, for this tool, anchor and scope. `describe_repositories`
+/// adds each worktree's path and branch and says they work together.
 pub(crate) fn handoff_text(
     ws: &Workspace,
     task: TaskId,
+    tool: &str,
     anchor: &RepoId,
     scope: SessionScope,
+    describe_repositories: bool,
 ) -> Result<String, ApiError> {
+    require_prompt_tool(tool)?;
     let record = ws.task(task)?;
     let members = members(&record);
     if !members.contains(anchor) {
         return Err(ApiError::invalid(format!(
             "repository {anchor} is not part of task {task}"
         )));
+    }
+    let grants_others = scope == SessionScope::Task && members.len() > 1;
+    if grants_others && tool == aim_adapters::OPENCODE {
+        return Err(ApiError::invalid(
+            "OpenCode cannot be granted other worktrees; choose anchor-only access \
+             (the handoff can still describe the other repositories)",
+        ));
     }
     let files = ws.task_files(task);
     let handoff = files.handoff()?;
@@ -195,11 +206,28 @@ pub(crate) fn handoff_text(
             "the handoff is empty; fill it in before starting a session from it",
         ));
     }
-    let others: Vec<RepoId> = members.iter().filter(|r| *r != anchor).cloned().collect();
-    let (extra, inaccessible) = match scope {
-        SessionScope::Task => (others, Vec::new()),
-        SessionScope::Anchor => (Vec::new(), others),
-    };
+    // The anchor first, then the other repositories in task order.
+    let mut ordered: Vec<_> = record
+        .members
+        .iter()
+        .filter(|m| &m.repo_id == anchor)
+        .collect();
+    ordered.extend(record.members.iter().filter(|m| &m.repo_id != anchor));
+    let repositories: Vec<PromptRepo> = ordered
+        .into_iter()
+        .map(|m| PromptRepo {
+            id: m.repo_id.clone(),
+            path: ws.worktree_path(task, &m.repo_id).display().to_string(),
+            branch: m.branch.clone(),
+            access: if &m.repo_id == anchor {
+                RepoAccess::Current
+            } else if grants_others {
+                RepoAccess::Added
+            } else {
+                RepoAccess::NotGranted
+            },
+        })
+        .collect();
     let findings: Vec<Finding> = files
         .findings(&members)?
         .into_iter()
@@ -213,9 +241,8 @@ pub(crate) fn handoff_text(
         &PromptContext {
             task,
             task_title: &record.title,
-            anchor,
-            extra: &extra,
-            inaccessible: &inaccessible,
+            repositories: &repositories,
+            describe_repositories,
             findings: &findings,
         },
     ))
@@ -229,10 +256,10 @@ pub(crate) fn confirmed_handoff(
     tool: &str,
     anchor: &RepoId,
     scope: SessionScope,
+    describe_repositories: bool,
     confirmed: &str,
 ) -> Result<String, ApiError> {
-    require_prompt_tool(tool)?;
-    let current = handoff_text(ws, task, anchor, scope)?;
+    let current = handoff_text(ws, task, tool, anchor, scope, describe_repositories)?;
     if current != confirmed {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -250,14 +277,21 @@ pub(crate) async fn preview_handoff(
 ) -> Result<Json<HandoffPreview>, ApiError> {
     blocking(&state, move |inner| {
         let task = task_id(id)?;
-        require_prompt_tool(&body.tool)?;
         let anchor = repo_id(&body.anchor)?;
         let scope = parse_scope(body.scope.as_deref())?;
-        let text = handoff_text(&inner.workspace(), task, &anchor, scope)?;
+        let text = handoff_text(
+            &inner.workspace(),
+            task,
+            &body.tool,
+            &anchor,
+            scope,
+            body.describe_repositories,
+        )?;
         Ok(Json(HandoffPreview {
             tool: body.tool,
             anchor: anchor.to_string(),
             scope: scope.to_string(),
+            describe_repositories: body.describe_repositories,
             text,
         }))
     })

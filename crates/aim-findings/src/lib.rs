@@ -22,7 +22,7 @@ pub use finding::{
 };
 pub use handoff::{
     HANDOFF_VERSION, Handoff, HandoffEdit, MAX_ITEM_CHARS, MAX_ITEMS, MAX_TEXT_CHARS,
-    PromptContext, render_prompt,
+    PromptContext, PromptRepo, RepoAccess, render_prompt,
 };
 
 /// Largest finding file read, in bytes.
