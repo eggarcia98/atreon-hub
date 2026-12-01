@@ -1,7 +1,9 @@
 <script lang="ts">
   // Live terminal for one run, over the terminal WebSocket.
   // The server sends a snapshot (the current screen) and then live output.
-  // Only the controlling client may type and resize; others watch.
+  // Only the controlling client may type and resize; others watch. When no
+  // client is in control, this one takes control and focus by itself, so the
+  // operator can type at once; taking it from another client stays explicit.
   import { onDestroy, onMount } from 'svelte';
   import { FitAddon } from '@xterm/addon-fit';
   import { Terminal } from '@xterm/xterm';
@@ -73,6 +75,8 @@
           term.write(fromBase64(m.data));
           controller = m.controller;
           outcome = m.outcome;
+          claimIfFree();
+          if (controller === 'me') term.focus();
           break;
         case 'output':
           term.write(fromBase64(m.data));
@@ -86,6 +90,7 @@
             sendFit();
             term.focus();
           }
+          claimIfFree();
           break;
         case 'exited':
           outcome = m.outcome;
@@ -110,6 +115,11 @@
 
   function takeControl() {
     send({ type: 'take_control' });
+  }
+
+  /** Takes control when nobody has it and the run is still live. */
+  function claimIfFree() {
+    if (controller === null && !outcome) takeControl();
   }
 
   onMount(() => {
