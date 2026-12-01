@@ -337,6 +337,10 @@
               <td>
                 {#if canResume(s)}
                   <button disabled={busy} onclick={() => resume(s)}>Resume</button>
+                {:else if tools.find((t) => t.name === s.tool)?.supports_resume === false && s.tool !== 'shell'}
+                  <span class="muted" title="Use the tool's own session picker inside a run, or a handoff"
+                    >no resume</span
+                  >
                 {/if}
               </td>
             </tr>

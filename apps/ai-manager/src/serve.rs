@@ -62,6 +62,21 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         }
         Err(why) => eprintln!("Claude Code unavailable: {why}"),
     }
+    match &tools.codex {
+        Ok(codex) => {
+            let status = codex.status();
+            eprintln!(
+                "Codex {} at {}{}",
+                codex.version(),
+                codex.program().display(),
+                status
+                    .problem
+                    .map(|p| format!(" (warning: {p})"))
+                    .unwrap_or_default()
+            );
+        }
+        Err(why) => eprintln!("Codex unavailable: {why}"),
+    }
 
     let instance = InstanceInfo {
         name: config.instance.name.clone(),

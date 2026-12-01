@@ -163,7 +163,7 @@ pub(crate) async fn save_handoff(
 /// Only tools that accept an initial prompt can start from a handoff.
 fn require_prompt_tool(tool: &str) -> Result<(), ApiError> {
     match tool {
-        aim_adapters::CLAUDE_CODE => Ok(()),
+        aim_adapters::CLAUDE_CODE | aim_adapters::CODEX => Ok(()),
         aim_adapters::SHELL => Err(ApiError::invalid(
             "the shell does not accept a handoff; choose an agent",
         )),

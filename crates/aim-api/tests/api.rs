@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use aim_adapters::{ClaudeCode, Shell};
+use aim_adapters::{ClaudeCode, Codex, Shell};
 use aim_api::{AgentCli, AppState, InstanceInfo, Tools};
 use aim_core::InstanceName;
 use aim_instance::{Config, InstanceLock, ManagedRoot};
@@ -72,6 +72,28 @@ fn fake_claude(dir: &Path) -> ClaudeCode {
     ClaudeCode::detect(&home).unwrap()
 }
 
+/// A stand-in for the Codex CLI: answers `--version` and `login status`,
+/// then shows its arguments, working directory and selected environment.
+fn fake_codex(dir: &Path) -> Codex {
+    let home = dir.join("codex-home");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = bin.join("codex");
+    fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = --version ]; then echo 'codex-cli 0.172.0'; exit 0; fi\n\
+         if [ \"$1 $2\" = 'login status' ]; then exit 0; fi\n\
+         for a in \"$@\"; do printf 'ARG[%s]\\n' \"$a\"; done\n\
+         printf 'CWD:%s|\\n' \"$(pwd)\"\n\
+         printf 'AIMCONFIG:%s|\\n' \"$AI_MANAGER_CONFIG\"\n\
+         read line\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    Codex::detect(&home).unwrap()
+}
+
 async fn start() -> Server {
     let tmp = tempfile::tempdir().unwrap();
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -118,6 +140,7 @@ async fn start() -> Server {
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         },
         claude: Ok(fake_claude(tmp.path())),
+        codex: Ok(fake_codex(tmp.path())),
         agent_cli: Some(AgentCli {
             program: PathBuf::from("/opt/aim/bin/ai-manager"),
             config: PathBuf::from("/etc/aim/dev.toml"),
@@ -525,7 +548,8 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
     assert_eq!(claude["version"], "2.1.332");
     assert_eq!(claude["tested"], true);
     assert_eq!(claude["credentials_found"], true);
-    assert_eq!(tools[1]["name"], "shell");
+    assert_eq!(tools[1]["name"], "codex");
+    assert_eq!(tools[2]["name"], "shell");
 
     // A two-repository task: the second repository gets its own ID.
     let task = server.ready_task().await;
@@ -829,4 +853,99 @@ async fn findings_and_confirmed_handoff() {
     assert_eq!(list["findings"][0]["id"], fid.as_str());
     let (_, h) = server.get(&handoff).await;
     assert_eq!(h["handoff"]["goal"], "Fix login");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
+    let server = start().await;
+    let (_, tools) = server.get("/tools").await;
+    let codex = &tools[1];
+    assert_eq!(codex["name"], "codex");
+    assert_eq!(codex["version"], "0.172.0");
+    assert_eq!(codex["credentials_found"], true);
+    assert_eq!(codex["supports_resume"], false);
+    assert_eq!(codex["supports_initial_prompt"], true);
+
+    server.ready_task().await;
+    let url = server.origin.to_str().unwrap();
+    assert_eq!(
+        server
+            .post("/repositories", json!({"id": "backend", "url": url}))
+            .await
+            .0,
+        201
+    );
+    let (_, multi) = server
+        .post(
+            "/tasks",
+            json!({"title": "Both", "repositories": [
+                {"repo_id": "frontend", "base_ref": "origin/main"},
+                {"repo_id": "backend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    let task = multi["id"].as_u64().unwrap();
+    let (s, _) = server
+        .put(
+            &format!("/tasks/{task}/handoff"),
+            json!({"goal": "Port the API", "progress": "", "decisions": [], "next_steps": [],
+                   "finding_ids": [], "source_session_id": null, "source_run_id": null}),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (s, preview) = server
+        .post(
+            &format!("/tasks/{task}/handoff/preview"),
+            json!({"tool": "codex", "anchor": "frontend"}),
+        )
+        .await;
+    assert_eq!(s, 200, "{preview}");
+    let text = preview["text"].as_str().unwrap().to_owned();
+
+    let run = launch_body(
+        &server,
+        task,
+        json!({"tool": "codex", "anchor": "frontend", "idempotency_key": "x1",
+               "rows": 40, "cols": 200, "handoff_prompt": text}),
+    )
+    .await;
+    assert_eq!(run["tool_version"], "0.172.0");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &run_id, "AIMCONFIG:/etc/aim/dev.toml|").await;
+    for expected in [
+        "ARG[--no-daemon]".to_owned(),
+        "ARG[check_for_update_on_startup=false]".to_owned(),
+        "ARG[--sandbox]\r\nARG[workspace-write]".to_owned(),
+        "ARG[developer_instructions=\"This session runs inside AI Session Manager".to_owned(),
+        format!("ARG[--add-dir]\r\nARG[{}", server_path(&run, "backend")),
+        format!("ARG[Handoff for task-{task}: Both"),
+        format!("CWD:{}|", server_path(&run, "frontend")),
+    ] {
+        assert!(screen.contains(&expected), "{expected:?} not in {screen}");
+    }
+    server
+        .post(&format!("/runs/{run_id}/stop"), json!({}))
+        .await;
+
+    // No native ID is recorded, so the session cannot be resumed.
+    let (_, sessions) = server.get(&format!("/tasks/{task}/sessions")).await;
+    assert_eq!(sessions[0]["native_session_id"], Value::Null);
+    let sid = sessions[0]["id"].as_str().unwrap();
+    let (s, b) = server
+        .post(
+            &format!("/tasks/{task}/runs"),
+            json!({"tool": "codex", "resume_session": sid, "idempotency_key": "x2",
+                   "rows": 24, "cols": 80}),
+        )
+        .await;
+    assert_eq!(s, 422, "{b}");
+    assert!(
+        b["error"]["message"].as_str().unwrap().contains("/resume"),
+        "{b}"
+    );
+}
+
+/// The worktree path of `repo` for the run's task (its cwd's sibling).
+fn server_path(run: &Value, repo: &str) -> String {
+    let cwd = PathBuf::from(run["cwd"].as_str().unwrap());
+    cwd.parent().unwrap().join(repo).display().to_string()
 }

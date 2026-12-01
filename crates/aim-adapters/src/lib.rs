@@ -6,18 +6,23 @@
 //! conversation itself and never calls a model. See `docs/AGENT_ADAPTERS.md`.
 
 mod claude;
+mod codex;
 mod shell;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub use claude::{ClaudeCode, TESTED_CLAUDE_VERSIONS};
+pub use codex::{Codex, TESTED_CODEX_VERSIONS};
 pub use shell::Shell;
 
 /// Tool name of the built-in shell.
 pub const SHELL: &str = "shell";
 /// Tool name of Claude Code.
 pub const CLAUDE_CODE: &str = "claude-code";
+/// Tool name of the OpenAI Codex CLI.
+pub const CODEX: &str = "codex";
 
 /// Errors raised while detecting or preparing a tool.
 #[derive(Debug, thiserror::Error)]
@@ -123,4 +128,58 @@ fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path)
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
+}
+
+/// A prompt must have text, must not start with `-` (it would be parsed as
+/// an option) and cannot contain NUL (not representable in an argument).
+pub(crate) fn check_prompt(what: &'static str, text: &str) -> Result<(), AdapterError> {
+    let reason = if text.trim().is_empty() {
+        "empty"
+    } else if text.starts_with('-') {
+        "starts with '-'"
+    } else if text.contains('\0') {
+        "contains a NUL character"
+    } else {
+        return Ok(());
+    };
+    Err(AdapterError::InvalidPrompt { what, reason })
+}
+
+/// Runs `<program> --version` with a minimal environment plus `extra_env`
+/// and returns the first token that is a dotted version number, for
+/// example `2.1.332` from `2.1.332 (Claude Code)` or `0.172.0` from
+/// `codex-cli 0.172.0`.
+pub(crate) fn read_version(
+    program: &Path,
+    home: &Path,
+    extra_env: &[(&str, &str)],
+) -> Result<String, AdapterError> {
+    let out = Command::new(program)
+        .arg("--version")
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .envs(extra_env.iter().copied())
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|source| AdapterError::Run {
+            program: program.to_owned(),
+            source,
+        })?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let is_version = |token: &&str| {
+        token.contains('.')
+            && token
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    };
+    // Only the first line, so a release note cannot supply a version.
+    let first_line = text.lines().next().unwrap_or("");
+    match first_line.split_whitespace().find(is_version) {
+        Some(version) if out.status.success() => Ok(version.to_owned()),
+        _ => Err(AdapterError::Version {
+            program: program.to_owned(),
+            output: text,
+        }),
+    }
 }

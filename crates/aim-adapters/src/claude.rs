@@ -16,11 +16,10 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use crate::{
     AdapterError, CLAUDE_CODE, LaunchCommand, Prompts, SessionMode, ToolStatus, base_env,
-    find_in_path, is_executable,
+    check_prompt, find_in_path, is_executable, read_version,
 };
 
 /// Versions whose launch, attach, stop and exact-ID resume were verified
@@ -62,7 +61,7 @@ impl ClaudeCode {
             program: entry.clone(),
             source,
         })?;
-        let version = read_version(&program, home)?;
+        let version = read_version(&program, home, &[("DISABLE_AUTOUPDATER", "1")])?;
         Ok(Self {
             entry,
             program,
@@ -186,54 +185,6 @@ impl ClaudeCode {
     /// `--session-id` requires).
     pub fn new_session_id() -> String {
         uuid::Uuid::new_v4().hyphenated().to_string()
-    }
-}
-
-/// A prompt must have text, must not start with `-` (it would be parsed as
-/// an option) and cannot contain NUL (not representable in an argument).
-fn check_prompt(what: &'static str, text: &str) -> Result<(), AdapterError> {
-    let reason = if text.trim().is_empty() {
-        "empty"
-    } else if text.starts_with('-') {
-        "starts with '-'"
-    } else if text.contains('\0') {
-        "contains a NUL character"
-    } else {
-        return Ok(());
-    };
-    Err(AdapterError::InvalidPrompt { what, reason })
-}
-
-/// Runs `<program> --version` with a minimal environment and returns the
-/// leading version number, for example `2.1.332` from
-/// `2.1.332 (Claude Code)`.
-fn read_version(program: &Path, home: &Path) -> Result<String, AdapterError> {
-    let out = Command::new(program)
-        .arg("--version")
-        .env_clear()
-        .env("HOME", home)
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("DISABLE_AUTOUPDATER", "1")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|source| AdapterError::Run {
-            program: program.to_owned(),
-            source,
-        })?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let version = text.split_whitespace().next().unwrap_or("");
-    let valid = out.status.success()
-        && !version.is_empty()
-        && version
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
-    if valid {
-        Ok(version.to_owned())
-    } else {
-        Err(AdapterError::Version {
-            program: program.to_owned(),
-            output: text,
-        })
     }
 }
 

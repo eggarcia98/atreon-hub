@@ -466,11 +466,34 @@ fn launch_blocking(
                 }
             }
         }
+        aim_adapters::CODEX => {
+            if resume.is_some() {
+                return Err(ApiError::invalid(
+                    "Codex sessions cannot be resumed by the manager; use /resume inside Codex, \
+                     or start a new session from the handoff",
+                ));
+            }
+            let codex = inner.tools.codex.as_ref().map_err(|why| {
+                ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone())
+            })?;
+            // Re-detect so the version that actually runs is recorded.
+            let codex = codex.refresh().map_err(adapter_error)?;
+            let mode = SessionMode::New {
+                native_id: String::new(),
+            };
+            (
+                codex
+                    .command(&mode, &extra_dirs, &prompts)
+                    .map_err(adapter_error)?,
+                None,
+            )
+        }
         other => {
             return Err(ApiError::invalid(format!(
-                "unsupported tool {other:?}; available: {}, {}",
-                aim_adapters::SHELL,
-                aim_adapters::CLAUDE_CODE
+                "unsupported tool {other:?}; available: {}, {}, {}",
+                aim_adapters::CLAUDE_CODE,
+                aim_adapters::CODEX,
+                aim_adapters::SHELL
             )));
         }
     };
@@ -527,7 +550,18 @@ async fn list_tools(State(state): State<AppState>) -> Result<Json<Vec<ToolDto>>,
             },
             Err(why) => unavailable(aim_adapters::CLAUDE_CODE, why.clone()),
         };
-        Ok(Json(vec![claude.into(), inner.tools.shell.status().into()]))
+        let codex = match &inner.tools.codex {
+            Ok(c) => match c.refresh() {
+                Ok(fresh) => fresh.status(),
+                Err(e) => unavailable(aim_adapters::CODEX, e.to_string()),
+            },
+            Err(why) => unavailable(aim_adapters::CODEX, why.clone()),
+        };
+        Ok(Json(vec![
+            claude.into(),
+            codex.into(),
+            inner.tools.shell.status().into(),
+        ]))
     })
     .await
 }

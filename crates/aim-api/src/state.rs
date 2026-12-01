@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use aim_adapters::{ClaudeCode, Shell};
+use aim_adapters::{ClaudeCode, Codex, Shell};
 use aim_core::{InstanceId, InstanceName};
 use aim_instance::ApiToken;
 use aim_runtime::Supervisor;
@@ -35,6 +35,8 @@ pub struct Tools {
     /// `Err` holds why Claude Code is unavailable (for example, not
     /// installed for the service user).
     pub claude: Result<ClaudeCode, String>,
+    /// `Err` holds why Codex is unavailable.
+    pub codex: Result<Codex, String>,
     /// `None` disables finding instructions and `AI_MANAGER_CONFIG` for
     /// agents.
     pub agent_cli: Option<AgentCli>,
@@ -46,6 +48,7 @@ impl Tools {
         Self {
             shell: Shell::detect(),
             claude: ClaudeCode::detect(home).map_err(|e| e.to_string()),
+            codex: Codex::detect(home).map_err(|e| e.to_string()),
             agent_cli,
         }
     }

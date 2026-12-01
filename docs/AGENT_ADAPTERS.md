@@ -29,7 +29,7 @@ Before native adapters exist, the server offers one built-in tool, `shell`: an i
 | Adapter | Single worktree | Multi-repo | Native resume | Initial prompt |
 |---|---|---|---|---|
 | Claude Code | Start in the anchor | `--add-dir <path>` for each other task worktree | Pre-assign the ID with `--session-id <uuid>`; resume with `--resume <uuid>` | Positional prompt argument |
-| Codex | Start in the anchor | `--add-dir` for other worktrees, if confirmed on the installed version | Exact-ID resume, if the ID can be captured reliably | Positional prompt argument |
+| Codex | Start in the anchor | `--add-dir <dir>` for each other task worktree | Not offered in the MVP: the ID cannot be pre-assigned (see below) | Positional prompt argument |
 | OpenCode | Start in the anchor | Unavailable until a supported mechanism is confirmed | Exact-ID session option, if confirmed | Prompt option, if confirmed |
 
 ### Claude Code (implemented)
@@ -49,9 +49,28 @@ Verified against Claude Code 2.1.332 and its [CLI reference](https://code.claude
 | Readiness | Reports whether `~/.claude/.credentials.json` exists (checks presence only, never reads it) and whether the version is in the tested list. Neither blocks a launch; both are shown as warnings. |
 | Initial prompt | A confirmed handoff only, for a new session: the last argument, after every option, so it is never read as an `--add-dir` directory. The text always starts with `Handoff for`, and the adapter refuses any prompt that starts with `-`, is empty or contains NUL. Refused when resuming. |
 
-`--append-system-prompt` and the positional prompt are listed in the `claude --help` output of 2.1.333; the live end-to-end check on the development instance is part of the phase P6 review.
+`--append-system-prompt` and the positional prompt are listed in the `claude --help` output of 2.1.333 and were verified end to end on the development instance with 2.1.332 (phase P6).
 
-Every flag in the table above must be confirmed against the installed version during the adapter's slice. Anything not confirmed is shown as unavailable for that adapter, never guessed. References: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), Codex CLI reference (official link to be confirmed in the Codex slice), [OpenCode CLI](https://opencode.ai/docs/cli/).
+### Codex (implemented)
+
+Verified end to end on the development instance with Codex CLI 0.172.0 (launch, task-wide access, findings, handoff, Stop with no leftover processes), against `codex --help` and `codex resume --help` and the [Codex configuration reference](https://developers.openai.com/codex/config-reference):
+
+| Aspect | Behavior |
+|---|---|
+| Executable | `~/.local/bin/codex` of the service user (standalone installer), else `PATH`. Resolved and re-read with `--version` before every launch, like Claude Code. |
+| Working directory | The anchor worktree. |
+| Scope `task` (default) | `--sandbox workspace-write` plus one `--add-dir <worktree>` per other task worktree. Codex exits at startup if `--add-dir` is given under its read-only default for untrusted directories (each new task worktree is untrusted); workspace-write is the narrowest mode that allows the granted directories. Approval prompts are unchanged. Approved by the owner during the Codex slice. |
+| Scope `anchor` | No `--add-dir` and no sandbox option: Codex applies its own default. |
+| Background server | Always `--no-daemon`. Since 0.157, Codex otherwise hands work to a shared background server that keeps running after the terminal closes and outside the run's process group, so Stop could not end it. |
+| Updates | `-c check_for_update_on_startup=false` on every launch. |
+| Manager instructions | `-c developer_instructions="<text>"` (a single-line TOML string), unless the operator turns it off. For that run it replaces any `developer_instructions` set in the service user's own Codex config. |
+| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM` and `AI_MANAGER_CONFIG`. No API keys. |
+| Readiness | Runs `codex login status` and reports whether it succeeds; the manager never reads Codex credentials. Not logged in and untested versions are warnings, not blocks. |
+| Approvals and sandbox | No `--ask-for-approval` or bypass option is passed, and `--sandbox` only as described for scope `task`; Codex otherwise applies the service user's own configuration and prompts. Codex may ask once whether to trust a new worktree directory; the operator answers in the terminal. |
+| Initial prompt | A confirmed handoff, for a new session, as the last argument. Same checks as Claude Code. |
+| Resume | Not offered. Codex 0.172.0 has no option to pre-assign a session ID, and the manager never scrapes IDs from terminal output, so no native ID is stored. Inside a run, the operator can still use Codex's own `/resume` picker; the manager then records the run as a new session. To continue work in a fresh session, use a handoff. |
+
+Every flag in the table above must be confirmed against the installed version during the adapter's slice. Anything not confirmed is shown as unavailable for that adapter, never guessed. References: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), [Codex CLI reference](https://developers.openai.com/codex/cli/reference), [OpenCode CLI](https://opencode.ai/docs/cli/).
 
 ## Version policy (MVP)
 
@@ -78,3 +97,4 @@ Native credentials and history live in the service user's home, so production an
 | Self-update detection | Invalidate recorded capabilities when the executable or its configuration changes. |
 | Instruction-discovery checks | Verify that each tool reads repository guidance files (such as `CLAUDE.md` or `AGENTS.md`) from every extra directory. |
 | Multi-repo for OpenCode | Enable once a supported cross-directory mechanism is verified. |
+| Codex native resume | Capture the session ID through a documented mechanism, such as a trusted `SessionStart` hook that reports `session_id` to the manager, or a future option to pre-assign it; then offer exact-ID `codex resume <id>`. |
