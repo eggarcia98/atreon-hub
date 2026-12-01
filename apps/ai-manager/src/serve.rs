@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aim_api::{AppState, InstanceInfo, Tools};
+use aim_api::{AgentCli, AppState, InstanceInfo, Tools};
 use aim_instance::Config;
 use aim_runtime::{RuntimeConfig, Supervisor};
 use aim_store::Store;
@@ -39,7 +39,14 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .context("HOME is not set for the service user")?;
-    let tools = Tools::detect(&home);
+    // Agents record findings with this same binary and config.
+    let agent_cli = AgentCli {
+        program: std::env::current_exe().context("could not locate the ai-manager binary")?,
+        config: config_path
+            .canonicalize()
+            .with_context(|| format!("config {}", config_path.display()))?,
+    };
+    let tools = Tools::detect(&home, Some(agent_cli));
     match &tools.claude {
         Ok(claude) => {
             let status = claude.status();

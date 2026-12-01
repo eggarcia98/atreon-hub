@@ -13,6 +13,8 @@ pub enum WorkspaceError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Git(#[from] GitError),
+    #[error(transparent)]
+    Files(#[from] aim_findings::FilesError),
     #[error("{path}: {source}")]
     Io {
         path: PathBuf,

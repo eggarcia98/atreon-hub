@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 aim-adapters.workspace = true
 aim-core.workspace = true
+aim-findings.workspace = true
 aim-instance.workspace = true
 aim-runtime.workspace = true
 aim-store.workspace = true

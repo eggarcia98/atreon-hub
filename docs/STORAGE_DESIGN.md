@@ -67,6 +67,32 @@ Each finding is one Markdown file with front matter, `findings/<finding-id>.md`.
 
 The body holds the title, description, an optional repository-relative location and an optional suggested action. Cross-repository relationships are described in prose.
 
+```markdown
+---
+id: 6f0c2a4e-1b7d-4c55-9a43-2f1e8d7c9b10
+repository: backend
+type: bug
+severity: high
+status: open
+origin: agent
+created_at: 2026-12-01T10:00:00Z
+---
+
+# Token not refreshed
+
+The refresh token expires before the client renews it.
+
+## Location
+
+src/auth.rs:42
+
+## Suggested action
+
+Renew the token one minute before it expires.
+```
+
+The front matter has exactly the seven fields above. The body starts with a `# Title` line; `## Location` and `## Suggested action` are optional sections, each at most once. Text fields therefore cannot contain a line that is exactly `---`, `## Location` or `## Suggested action`. Limits: title 200 characters on one line, description and suggested action 20,000 characters each, location 500 characters. Only the status changes after creation (any status may change to any other, from the UI).
+
 Findings are created in two ways:
 
 - **UI:** the operator fills in a form.
@@ -77,9 +103,13 @@ Findings are created in two ways:
     --title "Token not refreshed" --body "..." [--location src/auth.rs:42]
   ```
 
-  The command reads the instance `config.toml`, determines the task from the current directory (which must be inside one of the instance's task worktrees), validates every field and the repository membership, assigns `id`, `origin: agent` and `created_at`, and writes the file atomically. It prints the new ID. The agent runs it through its normal shell tool, subject to the tool's own approval prompts.
+  The command reads the instance `config.toml` (found through `AI_MANAGER_CONFIG`, which the server sets for every agent), determines the task from the current directory (which must be inside one of the instance's task worktrees, `tasks/task-<id>/<repo>/...`), validates every field and the repository membership, assigns `id`, `origin: agent` and `created_at`, and writes the file atomically. `--repo` defaults to the repository of the current directory. It prints the new ID; `ai-manager finding list` prints the task's findings. The agent runs it through its normal shell tool, subject to the tool's own approval prompts.
 
-Files that fail validation (for example, edited by hand) are shown as invalid in the UI rather than hidden or deleted. Findings are private to the task. A future workflow may promote a finding to a ticket using its stable ID; nothing in the MVP publishes or syncs findings.
+  The command runs while the server holds the instance lock, so it never takes the lock: it opens SQLite only to read the task and its repositories (refusing a schema version other than its own) and creates the file under a new random ID, linking a flushed temporary file into place so an existing file is never replaced.
+
+  When an agent session starts, the server tells the agent about the command with a short text appended to its system prompt (for Claude Code, `--append-system-prompt`), naming the absolute path of the server's own `ai-manager` binary and the task's repositories. The operator can turn this off per launch in the UI.
+
+Files that fail validation (for example, edited by hand, named differently from their `id`, not regular files, larger than 256 KiB, or about a repository that is no longer in the task) are shown as invalid in the UI with the reason, rather than hidden or deleted. Their status cannot be changed until they are fixed by hand. Findings are private to the task. A future workflow may promote a finding to a ticket using its stable ID; nothing in the MVP publishes or syncs findings.
 
 ## Durability and privacy
 

@@ -7,6 +7,9 @@
 //! - A new conversation gets a manager-generated UUID with `--session-id`,
 //!   so the native ID is known without reading terminal output.
 //! - Resume uses `--resume <that exact ID>`, never "latest".
+//! - Manager instructions go through `--append-system-prompt`; a confirmed
+//!   handoff is the positional prompt, placed last and only for a new
+//!   session. Its text never starts with `-`, so it is not read as an option.
 //! - `DISABLE_AUTOUPDATER=1` keeps the version stable between launches, and
 //!   `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` makes Claude read the
 //!   `CLAUDE.md` files of the added worktrees.
@@ -16,8 +19,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::{
-    AdapterError, CLAUDE_CODE, LaunchCommand, SessionMode, ToolStatus, base_env, find_in_path,
-    is_executable,
+    AdapterError, CLAUDE_CODE, LaunchCommand, Prompts, SessionMode, ToolStatus, base_env,
+    find_in_path, is_executable,
 };
 
 /// Versions whose launch, attach, stop and exact-ID resume were verified
@@ -113,13 +116,32 @@ impl ClaudeCode {
             credentials_found: Some(self.credentials_found()),
             supports_resume: true,
             supports_extra_dirs: true,
+            supports_initial_prompt: true,
+            supports_system_prompt: true,
             problem,
         }
     }
 
     /// Builds the launch for `mode`, granting `extra_dirs` (the other task
-    /// worktrees, for a task-wide scope).
-    pub fn command(&self, mode: &SessionMode, extra_dirs: &[PathBuf]) -> LaunchCommand {
+    /// worktrees, for a task-wide scope) and adding `prompts`.
+    pub fn command(
+        &self,
+        mode: &SessionMode,
+        extra_dirs: &[PathBuf],
+        prompts: &Prompts,
+    ) -> Result<LaunchCommand, AdapterError> {
+        if let Some(initial) = &prompts.initial {
+            if matches!(mode, SessionMode::Resume { .. }) {
+                return Err(AdapterError::Unsupported {
+                    tool: CLAUDE_CODE,
+                    mode: "an initial prompt when resuming",
+                });
+            }
+            check_prompt("initial prompt", initial)?;
+        }
+        if let Some(text) = &prompts.append_system {
+            check_prompt("system prompt text", text)?;
+        }
         let mut args: Vec<OsString> = Vec::new();
         // `--add-dir` takes several values; give each its own flag so no
         // later argument is read as another directory.
@@ -137,18 +159,27 @@ impl ClaudeCode {
                 args.push(native_id.into());
             }
         }
+        if let Some(text) = &prompts.append_system {
+            args.push("--append-system-prompt".into());
+            args.push(text.into());
+        }
+        // Last, after options that take exactly one value, so it is the
+        // positional prompt and never another `--add-dir` directory.
+        if let Some(initial) = &prompts.initial {
+            args.push(initial.into());
+        }
         let mut env = base_env();
         env.push(("DISABLE_AUTOUPDATER".into(), "1".into()));
         env.push((
             "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD".into(),
             "1".into(),
         ));
-        LaunchCommand {
+        Ok(LaunchCommand {
             program: self.program.clone(),
             args,
             env,
             version: Some(self.version.clone()),
-        }
+        })
     }
 
     /// A new provider-native conversation ID (a random UUID, as
@@ -156,6 +187,21 @@ impl ClaudeCode {
     pub fn new_session_id() -> String {
         uuid::Uuid::new_v4().hyphenated().to_string()
     }
+}
+
+/// A prompt must have text, must not start with `-` (it would be parsed as
+/// an option) and cannot contain NUL (not representable in an argument).
+fn check_prompt(what: &'static str, text: &str) -> Result<(), AdapterError> {
+    let reason = if text.trim().is_empty() {
+        "empty"
+    } else if text.starts_with('-') {
+        "starts with '-'"
+    } else if text.contains('\0') {
+        "contains a NUL character"
+    } else {
+        return Ok(());
+    };
+    Err(AdapterError::InvalidPrompt { what, reason })
 }
 
 /// Runs `<program> --version` with a minimal environment and returns the
@@ -285,12 +331,15 @@ mod tests {
             PathBuf::from("/r/tasks/task-1/api"),
         ];
 
-        let new = claude.command(
-            &SessionMode::New {
-                native_id: id.clone(),
-            },
-            &extra,
-        );
+        let new = claude
+            .command(
+                &SessionMode::New {
+                    native_id: id.clone(),
+                },
+                &extra,
+                &Prompts::default(),
+            )
+            .unwrap();
         let args: Vec<_> = new.args.iter().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(
             args,
@@ -316,14 +365,76 @@ mod tests {
             "no credentials in env"
         );
 
-        let resume = claude.command(
-            &SessionMode::Resume {
-                native_id: id.clone(),
-            },
-            &[],
-        );
+        let resume = claude
+            .command(
+                &SessionMode::Resume {
+                    native_id: id.clone(),
+                },
+                &[],
+                &Prompts::default(),
+            )
+            .unwrap();
         let args: Vec<_> = resume.args.iter().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(args, ["--resume", id.as_str()]);
+    }
+
+    #[test]
+    fn adds_system_text_and_initial_prompt_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let entry = fake_claude(tmp.path(), "2.1.332 (Claude Code)");
+        let claude = ClaudeCode::at(entry, &tmp.path().join("home")).unwrap();
+        let prompts = Prompts {
+            append_system: Some("Use ai-manager finding add.".into()),
+            initial: Some("Handoff for task-1: x\n- item".into()),
+        };
+        let new = SessionMode::New {
+            native_id: "id".into(),
+        };
+        let cmd = claude
+            .command(&new, &[PathBuf::from("/r/b")], &prompts)
+            .unwrap();
+        let args: Vec<_> = cmd.args.iter().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(
+            args,
+            [
+                "--add-dir",
+                "/r/b",
+                "--session-id",
+                "id",
+                "--append-system-prompt",
+                "Use ai-manager finding add.",
+                "Handoff for task-1: x\n- item"
+            ]
+        );
+
+        // Resume keeps the system text but refuses an initial prompt.
+        let resume = SessionMode::Resume {
+            native_id: "id".into(),
+        };
+        let only_system = Prompts {
+            initial: None,
+            ..prompts.clone()
+        };
+        let args = claude.command(&resume, &[], &only_system).unwrap().args;
+        assert_eq!(args.len(), 4);
+        assert!(matches!(
+            claude.command(&resume, &[], &prompts),
+            Err(AdapterError::Unsupported { .. })
+        ));
+
+        for bad in ["--dangerously-skip-permissions", "  ", "a\0b"] {
+            let prompts = Prompts {
+                initial: Some(bad.into()),
+                append_system: None,
+            };
+            assert!(
+                matches!(
+                    claude.command(&new, &[], &prompts),
+                    Err(AdapterError::InvalidPrompt { .. })
+                ),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

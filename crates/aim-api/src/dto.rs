@@ -210,6 +210,81 @@ pub(crate) struct Launch {
     pub idempotency_key: String,
     pub rows: u16,
     pub cols: u16,
+    /// Tell the agent how to record findings (default true).
+    #[serde(default = "default_true")]
+    pub agent_instructions: bool,
+    /// Start from the handoff: the exact text the operator confirmed, as
+    /// returned by the preview. Refused if the handoff changed since.
+    #[serde(default)]
+    pub handoff_prompt: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HandoffPreviewRequest {
+    pub tool: String,
+    pub anchor: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct HandoffPreview {
+    pub tool: String,
+    pub anchor: String,
+    pub scope: String,
+    pub text: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct FindingDto {
+    #[serde(flatten)]
+    pub finding: aim_findings::Finding,
+    pub file: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct InvalidFindingDto {
+    pub file: String,
+    pub error: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct FindingsDto {
+    pub findings: Vec<FindingDto>,
+    pub invalid: Vec<InvalidFindingDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateFinding {
+    pub repository: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub severity: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetFindingStatus {
+    pub status: String,
+}
+
+/// `handoff` is `null` when the file is invalid; `error` says why.
+#[derive(Serialize)]
+pub(crate) struct HandoffDto {
+    pub handoff: Option<aim_findings::Handoff>,
+    pub error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -222,6 +297,8 @@ pub(crate) struct ToolDto {
     pub credentials_found: Option<bool>,
     pub supports_resume: bool,
     pub supports_extra_dirs: bool,
+    pub supports_initial_prompt: bool,
+    pub supports_system_prompt: bool,
     pub problem: Option<String>,
 }
 
@@ -236,6 +313,8 @@ impl From<aim_adapters::ToolStatus> for ToolDto {
             credentials_found: t.credentials_found,
             supports_resume: t.supports_resume,
             supports_extra_dirs: t.supports_extra_dirs,
+            supports_initial_prompt: t.supports_initial_prompt,
+            supports_system_prompt: t.supports_system_prompt,
             problem: t.problem,
         }
     }

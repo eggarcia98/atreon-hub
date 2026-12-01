@@ -4,6 +4,7 @@ members = [
     "crates/aim-adapters",
     "crates/aim-api",
     "crates/aim-core",
+    "crates/aim-findings",
     "crates/aim-instance",
     "crates/aim-runtime",
     "crates/aim-store",
@@ -21,6 +22,7 @@ publish = false
 aim-adapters = { path = "crates/aim-adapters" }
 aim-api = { path = "crates/aim-api" }
 aim-core = { path = "crates/aim-core" }
+aim-findings = { path = "crates/aim-findings" }
 aim-instance = { path = "crates/aim-instance" }
 aim-runtime = { path = "crates/aim-runtime" }
 aim-store = { path = "crates/aim-store" }
@@ -39,7 +41,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["formatting"] }
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tokio = { version = "1.54.1", features = ["sync"] }
 tokio-tungstenite = "0.30.0"
 toml = "1.2.3"

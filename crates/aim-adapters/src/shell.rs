@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::{AdapterError, LaunchCommand, SHELL, SessionMode, ToolStatus, base_env};
+use crate::{AdapterError, LaunchCommand, Prompts, SHELL, SessionMode, ToolStatus, base_env};
 
 /// An interactive login shell (`/bin/bash -l`, or `/bin/sh`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,14 +42,26 @@ impl Shell {
             credentials_found: None,
             supports_resume: false,
             supports_extra_dirs: false,
+            supports_initial_prompt: false,
+            supports_system_prompt: false,
             problem: None,
         }
     }
 
-    /// The shell has no conversation to resume; only new sessions are
-    /// supported. Extra directories are ignored (a shell can `cd` anywhere
-    /// its user can).
-    pub fn command(&self, mode: &SessionMode) -> Result<LaunchCommand, AdapterError> {
+    /// The shell has no conversation to resume and no prompt; only new
+    /// sessions are supported. Extra directories are ignored (a shell can
+    /// `cd` anywhere its user can), and so is system-prompt text.
+    pub fn command(
+        &self,
+        mode: &SessionMode,
+        prompts: &Prompts,
+    ) -> Result<LaunchCommand, AdapterError> {
+        if prompts.initial.is_some() {
+            return Err(AdapterError::Unsupported {
+                tool: SHELL,
+                mode: "an initial prompt (handoff)",
+            });
+        }
         match mode {
             SessionMode::New { .. } => Ok(LaunchCommand {
                 program: self.program.clone(),

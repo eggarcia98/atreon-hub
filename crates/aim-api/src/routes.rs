@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use aim_adapters::{ClaudeCode, SessionMode};
+use aim_adapters::{ClaudeCode, Prompts, SessionMode};
 use aim_core::{RepoId, RunId, SessionId, SessionScope, TaskId};
 use aim_runtime::{LaunchRequest, Launched, TermSize};
 use aim_workspace::MemberRequest;
@@ -18,7 +18,7 @@ use crate::dto::{
     SessionDto, TaskDto, ToolDto,
 };
 use crate::state::StateInner;
-use crate::{ApiError, AppState, auth, terminal};
+use crate::{ApiError, AppState, auth, findings, terminal};
 
 pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
@@ -37,6 +37,22 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/tasks/{id}/release", post(release_task))
         .route("/tasks/{id}/runs", get(list_runs).post(launch))
         .route("/tasks/{id}/sessions", get(list_sessions))
+        .route(
+            "/tasks/{id}/findings",
+            get(findings::list_findings).post(findings::create_finding),
+        )
+        .route(
+            "/tasks/{id}/findings/{finding}/status",
+            post(findings::set_finding_status),
+        )
+        .route(
+            "/tasks/{id}/handoff",
+            get(findings::get_handoff).put(findings::save_handoff),
+        )
+        .route(
+            "/tasks/{id}/handoff/preview",
+            post(findings::preview_handoff),
+        )
         .route("/tools", get(list_tools))
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
@@ -72,7 +88,7 @@ async fn ui_not_built() -> impl IntoResponse {
 }
 
 /// Runs blocking work (Git, SQLite, process control) off the async threads.
-async fn blocking<T, F>(state: &AppState, f: F) -> Result<T, ApiError>
+pub(crate) async fn blocking<T, F>(state: &AppState, f: F) -> Result<T, ApiError>
 where
     T: Send + 'static,
     F: FnOnce(&StateInner) -> Result<T, ApiError> + Send + 'static,
@@ -83,12 +99,22 @@ where
         .map_err(|e| ApiError::internal(format!("request task failed: {e}")))?
 }
 
-fn task_id(id: u64) -> Result<TaskId, ApiError> {
+pub(crate) fn task_id(id: u64) -> Result<TaskId, ApiError> {
     TaskId::new(id).map_err(|e| ApiError::invalid(e.to_string()))
 }
 
-fn repo_id(id: &str) -> Result<RepoId, ApiError> {
+pub(crate) fn repo_id(id: &str) -> Result<RepoId, ApiError> {
     RepoId::new(id).map_err(|e| ApiError::invalid(e.to_string()))
+}
+
+/// `task` (the default) or `anchor`.
+pub(crate) fn parse_scope(raw: Option<&str>) -> Result<SessionScope, ApiError> {
+    match raw {
+        None => Ok(SessionScope::Task),
+        Some(raw) => raw
+            .parse()
+            .map_err(|e: aim_core::UnknownState| ApiError::invalid(e.to_string())),
+    }
 }
 
 fn run_id(id: &str) -> Result<RunId, ApiError> {
@@ -342,10 +368,7 @@ fn launch_blocking(
                 s.scope
             )));
         }
-        (None, None) => SessionScope::Task,
-        (None, Some(raw)) => raw
-            .parse()
-            .map_err(|e: aim_core::UnknownState| ApiError::invalid(e.to_string()))?,
+        (None, raw) => parse_scope(raw)?,
     };
 
     // The anchor and, for a task-wide scope, every other worktree are
@@ -361,7 +384,33 @@ fn launch_blocking(
             .collect::<Result<Vec<_>, _>>()?,
     };
 
-    let (command, native_session_id) = match body.tool.as_str() {
+    // A confirmed handoff becomes the first message of a new session.
+    let initial = match body.handoff_prompt.as_deref() {
+        Some(_) if resume.is_some() => {
+            return Err(ApiError::invalid(
+                "a handoff starts a new session; it cannot be combined with resume",
+            ));
+        }
+        Some(confirmed) => Some(findings::confirmed_handoff(
+            &ws, task, &body.tool, &anchor, scope, confirmed,
+        )?),
+        None => None,
+    };
+    let members: Vec<RepoId> = record.members.iter().map(|m| m.repo_id.clone()).collect();
+    let append_system = match &inner.tools.agent_cli {
+        Some(cli) if body.agent_instructions => Some(aim_findings::agent_instructions(
+            &cli.program,
+            task,
+            &members,
+        )),
+        _ => None,
+    };
+    let prompts = Prompts {
+        append_system,
+        initial,
+    };
+
+    let (mut command, native_session_id) = match body.tool.as_str() {
         aim_adapters::SHELL => {
             if resume.is_some() {
                 return Err(ApiError::invalid("the shell has no conversation to resume"));
@@ -370,7 +419,11 @@ fn launch_blocking(
                 native_id: String::new(),
             };
             (
-                inner.tools.shell.command(&mode).map_err(adapter_error)?,
+                inner
+                    .tools
+                    .shell
+                    .command(&mode, &prompts)
+                    .map_err(adapter_error)?,
                 None,
             )
         }
@@ -390,19 +443,24 @@ fn launch_blocking(
                         )
                     })?;
                     (
-                        claude.command(&SessionMode::Resume { native_id }, &extra_dirs),
+                        claude
+                            .command(&SessionMode::Resume { native_id }, &extra_dirs, &prompts)
+                            .map_err(adapter_error)?,
                         None,
                     )
                 }
                 None => {
                     let native_id = ClaudeCode::new_session_id();
                     (
-                        claude.command(
-                            &SessionMode::New {
-                                native_id: native_id.clone(),
-                            },
-                            &extra_dirs,
-                        ),
+                        claude
+                            .command(
+                                &SessionMode::New {
+                                    native_id: native_id.clone(),
+                                },
+                                &extra_dirs,
+                                &prompts,
+                            )
+                            .map_err(adapter_error)?,
                         Some(native_id),
                     )
                 }
@@ -416,6 +474,14 @@ fn launch_blocking(
             )));
         }
     };
+
+    // Lets `ai-manager finding add` find this instance from the agent.
+    if let Some(cli) = &inner.tools.agent_cli {
+        command.env.push((
+            "AI_MANAGER_CONFIG".into(),
+            cli.config.clone().into_os_string(),
+        ));
+    }
 
     let launched = inner.supervisor.launch(LaunchRequest {
         task,
@@ -445,7 +511,8 @@ fn launch_blocking(
 
 fn adapter_error(e: aim_adapters::AdapterError) -> ApiError {
     match e {
-        aim_adapters::AdapterError::Unsupported { .. } => ApiError::invalid(e.to_string()),
+        aim_adapters::AdapterError::Unsupported { .. }
+        | aim_adapters::AdapterError::InvalidPrompt { .. } => ApiError::invalid(e.to_string()),
         _ => ApiError::new(StatusCode::CONFLICT, "tool_unavailable", e.to_string()),
     }
 }
@@ -475,6 +542,8 @@ fn unavailable(name: &'static str, problem: String) -> aim_adapters::ToolStatus 
         credentials_found: None,
         supports_resume: false,
         supports_extra_dirs: false,
+        supports_initial_prompt: false,
+        supports_system_prompt: false,
         problem: Some(problem),
     }
 }

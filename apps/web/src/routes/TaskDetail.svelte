@@ -4,6 +4,9 @@
     api,
     errorMessage,
     newIdempotencyKey,
+    type Findings,
+    type HandoffState,
+    type LaunchOptions,
     type ReleasePlan,
     type Run,
     type Session,
@@ -12,6 +15,8 @@
     type Tool,
   } from '../lib/api';
   import { go } from '../lib/router.svelte';
+  import FindingsCard from '../lib/FindingsCard.svelte';
+  import HandoffCard from '../lib/HandoffCard.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
 
   let { id }: { id: number } = $props();
@@ -28,6 +33,30 @@
   let busy = $state(false);
   let plan = $state<ReleasePlan | null>(null);
   let anchor = $state('');
+  let findings = $state<Findings>({ findings: [], invalid: [] });
+  let handoff = $state<HandoffState | null>(null);
+  let filesError = $state('');
+
+  // Whether agents are told how to record findings (`--append-system-prompt`).
+  // Remembered in this browser only.
+  const INSTRUCTIONS_KEY = 'aim.agentInstructions';
+  function readInstructions(): boolean {
+    try {
+      return localStorage.getItem(INSTRUCTIONS_KEY) !== 'off';
+    } catch {
+      return true;
+    }
+  }
+  let agentInstructions = $state(readInstructions());
+  $effect(() => {
+    try {
+      localStorage.setItem(INSTRUCTIONS_KEY, agentInstructions ? 'on' : 'off');
+    } catch {
+      // Storage unavailable; the choice lasts until reload.
+    }
+  });
+
+  const options = $derived<LaunchOptions>({ tool: toolName, anchor, scope, agentInstructions });
 
   // Default anchor: "frontend" if present, else the first repository ID in
   // ASCII order (the same rule the adapters document).
@@ -49,6 +78,18 @@
     } catch (e) {
       error = errorMessage(e);
     }
+    await loadFiles();
+  }
+
+  // Findings and the handoff are files; a problem reading them must not
+  // hide the rest of the task.
+  async function loadFiles() {
+    try {
+      [findings, handoff] = await Promise.all([api.findings(id), api.handoff(id)]);
+      filesError = '';
+    } catch (e) {
+      filesError = errorMessage(e);
+    }
   }
 
   async function act(action: () => Promise<unknown>) {
@@ -68,7 +109,7 @@
     busy = true;
     error = '';
     try {
-      const run = await api.launch(id, { tool: toolName, anchor, scope }, newIdempotencyKey());
+      const run = await api.launch(id, options, newIdempotencyKey());
       go(`/runs/${run.id}`);
     } catch (e) {
       error = errorMessage(e);
@@ -80,7 +121,7 @@
     busy = true;
     error = '';
     try {
-      const run = await api.resume(id, session, newIdempotencyKey());
+      const run = await api.resume(id, session, agentInstructions, newIdempotencyKey());
       go(`/runs/${run.id}`);
     } catch (e) {
       error = errorMessage(e);
@@ -174,6 +215,12 @@
           Start {toolName}
         </button>
       </div>
+      {#if tool?.supports_system_prompt}
+        <label class="inline">
+          <input type="checkbox" bind:checked={agentInstructions} />
+          Tell the agent how to record findings (<code>ai-manager finding add</code>)
+        </label>
+      {/if}
       {#if tool?.problem}<p class="warn-text">⚠ {tool.problem}</p>{/if}
       <p class="muted">
         The agent starts in the anchor worktree
@@ -185,6 +232,23 @@
       <p class="muted">Agents can only start while the task is ready.</p>
     {/if}
   </div>
+
+  {#if filesError}
+    <p class="card error">Could not read findings or handoff: {filesError}</p>
+  {/if}
+  <FindingsCard {task} {findings} onchange={loadFiles} />
+  {#if handoff}
+    <HandoffCard
+      {task}
+      current={handoff}
+      {findings}
+      {sessions}
+      {tool}
+      {options}
+      canLaunch={task.state === 'ready' && !task.active_run}
+      onchange={loadFiles}
+    />
+  {/if}
 
   <div class="card">
     <h2>Lifecycle</h2>
@@ -326,6 +390,15 @@
 
   .path {
     word-break: break-all;
+  }
+
+  label.inline {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    color: var(--text);
+    font-size: 14px;
   }
 
   .warn-text {

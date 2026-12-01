@@ -47,6 +47,11 @@ pub enum StoreError {
     )]
     SchemaTooNew { found: u32, supported: u32 },
     #[error(
+        "database schema version {found} differs from this binary's ({supported}); \
+         restart the server with this binary first"
+    )]
+    SchemaMismatch { found: u32, supported: u32 },
+    #[error(
         "database belongs to instance {found_name} ({found_id}), \
          but the config names {expected_name} ({expected_id})"
     )]
@@ -124,6 +129,28 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         Self::configure(conn)
+    }
+
+    /// Opens an existing database for short reads while another process
+    /// (the server) owns the instance. Never migrates or writes; the schema
+    /// must be exactly the one this binary knows.
+    pub fn open_for_reading(path: &Path) -> Result<Self, StoreError> {
+        if !path.exists() {
+            return Err(StoreError::Missing(path.to_owned()));
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.execute_batch("PRAGMA query_only = ON")?;
+        let store = Self { conn };
+        let found = store.schema_version()?;
+        let supported = Self::supported_schema_version();
+        if found != supported {
+            return Err(StoreError::SchemaMismatch { found, supported });
+        }
+        Ok(store)
     }
 
     /// Opens a private in-memory database, for tests.

@@ -8,16 +8,14 @@ publish.workspace = true
 
 [dependencies]
 aim-core.workspace = true
+aim-findings.workspace = true
 aim-instance.workspace = true
 aim-store.workspace = true
-getrandom.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 thiserror.workspace = true
-time.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

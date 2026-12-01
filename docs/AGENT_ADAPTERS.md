@@ -44,9 +44,12 @@ Verified against Claude Code 2.1.332 and its [CLI reference](https://code.claude
 | Scope `anchor` | No `--add-dir`. |
 | New session | `--session-id <uuid>`; the manager generates the UUID and stores it as the session's native ID before the process starts. |
 | Resume | `--resume <stored uuid>` in a new run of the same session, with the same anchor and scope. Never `--continue` or "latest". |
-| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM`, plus `DISABLE_AUTOUPDATER=1` (no background self-update) and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (read `CLAUDE.md` in added worktrees). No API keys or other variables are passed. |
+| Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM`, `AI_MANAGER_CONFIG` (the instance config, for `ai-manager finding add`), plus `DISABLE_AUTOUPDATER=1` (no background self-update) and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (read `CLAUDE.md` in added worktrees). No API keys or other variables are passed. |
+| Manager instructions | `--append-system-prompt <text>` on new and resumed runs, unless the operator turns it off: how to record a finding with the absolute path of the server's `ai-manager` binary, and the task's repositories. |
 | Readiness | Reports whether `~/.claude/.credentials.json` exists (checks presence only, never reads it) and whether the version is in the tested list. Neither blocks a launch; both are shown as warnings. |
-| Initial prompt | Not used yet; added with confirmed handoff delivery (phase P6). |
+| Initial prompt | A confirmed handoff only, for a new session: the last argument, after every option, so it is never read as an `--add-dir` directory. The text always starts with `Handoff for`, and the adapter refuses any prompt that starts with `-`, is empty or contains NUL. Refused when resuming. |
+
+`--append-system-prompt` and the positional prompt are listed in the `claude --help` output of 2.1.333; the live end-to-end check on the development instance is part of the phase P6 review.
 
 Every flag in the table above must be confirmed against the installed version during the adapter's slice. Anything not confirmed is shown as unavailable for that adapter, never guessed. References: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), Codex CLI reference (official link to be confirmed in the Codex slice), [OpenCode CLI](https://opencode.ai/docs/cli/).
 

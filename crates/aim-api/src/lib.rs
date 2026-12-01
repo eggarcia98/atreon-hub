@@ -11,6 +11,7 @@
 mod auth;
 mod dto;
 mod error;
+mod findings;
 mod routes;
 mod state;
 mod terminal;
@@ -23,7 +24,7 @@ use axum::Router;
 use tokio::net::TcpListener;
 
 pub use error::ApiError;
-pub use state::{AppState, InstanceInfo, Tools};
+pub use state::{AgentCli, AppState, InstanceInfo, Tools};
 
 /// Builds the router: API routes plus the static UI (or a placeholder).
 pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {

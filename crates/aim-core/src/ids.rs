@@ -257,6 +257,12 @@ uuid_id!(
     "run ID"
 );
 
+uuid_id!(
+    /// Finding ID: assigned on creation, never changes; also the file name.
+    FindingId,
+    "finding ID"
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

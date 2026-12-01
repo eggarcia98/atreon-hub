@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use aim_adapters::{ClaudeCode, Shell};
-use aim_api::{AppState, InstanceInfo, Tools};
+use aim_api::{AgentCli, AppState, InstanceInfo, Tools};
 use aim_core::InstanceName;
 use aim_instance::{Config, InstanceLock, ManagedRoot};
 use aim_runtime::{RuntimeConfig, Supervisor};
@@ -64,6 +64,7 @@ fn fake_claude(dir: &Path) -> ClaudeCode {
          printf 'FAKE-CLAUDE ARGS:%s|\\n' \"$*\"\n\
          printf 'CWD:%s|\\n' \"$(pwd)\"\n\
          printf 'AUTOUPDATER:%s|\\n' \"$DISABLE_AUTOUPDATER\"\n\
+         printf 'AIMCONFIG:%s|\\n' \"$AI_MANAGER_CONFIG\"\n\
          read line\n",
     )
     .unwrap();
@@ -117,6 +118,10 @@ async fn start() -> Server {
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         },
         claude: Ok(fake_claude(tmp.path())),
+        agent_cli: Some(AgentCli {
+            program: PathBuf::from("/opt/aim/bin/ai-manager"),
+            config: PathBuf::from("/etc/aim/dev.toml"),
+        }),
     };
     let state = AppState::new(
         workspace,
@@ -171,6 +176,19 @@ impl Server {
         let r = self
             .http
             .post(self.url(path))
+            .bearer_auth(&self.token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = r.status().as_u16();
+        (status, r.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn put(&self, path: &str, body: Value) -> (u16, Value) {
+        let r = self
+            .http
+            .put(self.url(path))
             .bearer_auth(&self.token)
             .json(&body)
             .send()
@@ -648,4 +666,167 @@ async fn terminal_rejects_bad_tokens() {
     let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     send(&mut ws, json!({"type": "take_control"})).await;
     assert_eq!(recv(&mut ws).await.unwrap()["type"], "error");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn findings_and_confirmed_handoff() {
+    let server = start().await;
+    let task = server.ready_task().await;
+    let findings = format!("/tasks/{task}/findings");
+    let (s, list) = server.get(&findings).await;
+    assert_eq!(s, 200);
+    assert_eq!(list, json!({"findings": [], "invalid": []}));
+
+    // Validation: enum values and task membership.
+    let finding = json!({"repository": "frontend", "type": "bug", "severity": "high",
+        "title": "Token not refreshed", "description": "It expires.",
+        "location": "src/auth.rs:42"});
+    let mut bad_type = finding.clone();
+    bad_type["type"] = json!("oops");
+    let mut other_repo = finding.clone();
+    other_repo["repository"] = json!("backend");
+    for body in [bad_type, other_repo] {
+        let (s, b) = server.post(&findings, body).await;
+        assert_eq!(s, 422, "{b}");
+    }
+
+    let (s, created) = server.post(&findings, finding).await;
+    assert_eq!(s, 201, "{created}");
+    assert_eq!(created["origin"], "operator");
+    assert_eq!(created["status"], "open");
+    assert_eq!(created["type"], "bug");
+    let fid = created["id"].as_str().unwrap().to_owned();
+
+    // A hand-edited file is listed as invalid, not hidden.
+    let (_, dto) = server.get(&format!("/tasks/{task}")).await;
+    let worktree = PathBuf::from(dto["members"][0]["path"].as_str().unwrap());
+    let private = worktree.parent().unwrap().join(".ai-manager");
+    fs::write(private.join("findings/broken.md"), "hand edit\n").unwrap();
+    let (_, list) = server.get(&findings).await;
+    assert_eq!(list["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(list["invalid"][0]["file"], "broken.md");
+
+    let (s, updated) = server
+        .post(
+            &format!("{findings}/{fid}/status"),
+            json!({"status": "acknowledged"}),
+        )
+        .await;
+    assert_eq!(s, 200, "{updated}");
+    assert_eq!(updated["status"], "acknowledged");
+
+    // The handoff starts empty and cannot be previewed until filled in.
+    let handoff = format!("/tasks/{task}/handoff");
+    let (_, h) = server.get(&handoff).await;
+    assert_eq!(h["handoff"]["goal"], "");
+    let preview = json!({"tool": "claude-code", "anchor": "frontend"});
+    let (s, b) = server
+        .post(&format!("{handoff}/preview"), preview.clone())
+        .await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (409, Some("handoff_empty"))
+    );
+
+    let edit = json!({"goal": "Fix login", "progress": "", "decisions": ["Keep JWT"],
+        "next_steps": ["Write the test"], "finding_ids": [fid],
+        "source_session_id": null, "source_run_id": null});
+    let mut unknown = edit.clone();
+    unknown["finding_ids"] = json!(["00000000-0000-4000-8000-000000000000"]);
+    assert_eq!(server.put(&handoff, unknown).await.0, 404);
+    let (s, saved) = server.put(&handoff, edit).await;
+    assert_eq!(s, 200, "{saved}");
+    assert_eq!(saved["handoff"]["repositories"], json!(["frontend"]));
+
+    let shell = json!({"tool": "shell", "anchor": "frontend"});
+    assert_eq!(
+        server.post(&format!("{handoff}/preview"), shell).await.0,
+        422
+    );
+    let (s, p) = server.post(&format!("{handoff}/preview"), preview).await;
+    assert_eq!(s, 200, "{p}");
+    let text = p["text"].as_str().unwrap().to_owned();
+    assert!(
+        text.starts_with(&format!("Handoff for task-{task}: Fix login")),
+        "{text}"
+    );
+    assert!(
+        text.contains("- [high bug, acknowledged] frontend: Token not refreshed"),
+        "{text}"
+    );
+
+    // Launch only with exactly the previewed text.
+    let launch = |key: &str, prompt: &str, instructions: bool| {
+        json!({"tool": "claude-code", "anchor": "frontend", "idempotency_key": key,
+               "rows": 40, "cols": 200, "handoff_prompt": prompt,
+               "agent_instructions": instructions})
+    };
+    let (s, b) = server
+        .post(
+            &format!("/tasks/{task}/runs"),
+            launch("h0", &format!("{text}x"), true),
+        )
+        .await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (409, Some("handoff_changed"))
+    );
+
+    let run = launch_body(&server, task, launch("h1", &text, true)).await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &run_id, "AIMCONFIG:/etc/aim/dev.toml|").await;
+    assert!(
+        screen.contains("--append-system-prompt This session runs inside AI Session Manager"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("/opt/aim/bin/ai-manager finding add"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains(&format!("Handoff for task-{task}: Fix login")),
+        "{screen}"
+    );
+    server
+        .post(&format!("/runs/{run_id}/stop"), json!({}))
+        .await;
+
+    // Instructions can be turned off; a handoff cannot be combined with resume.
+    let plain = launch_body(
+        &server,
+        task,
+        json!({"tool": "claude-code", "anchor": "frontend", "idempotency_key": "p1",
+               "rows": 40, "cols": 200, "agent_instructions": false}),
+    )
+    .await;
+    let plain_id = plain["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &plain_id, "AIMCONFIG:").await;
+    assert!(!screen.contains("--append-system-prompt"), "{screen}");
+    server
+        .post(&format!("/runs/{plain_id}/stop"), json!({}))
+        .await;
+    let session = plain["session_id"].as_str().unwrap();
+    let mut resume = launch("r1", &text, true);
+    resume["resume_session"] = json!(session);
+    resume.as_object_mut().unwrap().remove("anchor");
+    let (s, b) = server.post(&format!("/tasks/{task}/runs"), resume).await;
+    assert_eq!(s, 422, "{b}");
+
+    // Findings and the handoff survive close and release.
+    assert_eq!(
+        server
+            .post(&format!("/tasks/{task}/close"), json!({}))
+            .await
+            .0,
+        200
+    );
+    let (s, b) = server
+        .post(&format!("/tasks/{task}/release"), json!({}))
+        .await;
+    assert_eq!(s, 200, "{b}");
+    assert!(!worktree.exists());
+    let (_, list) = server.get(&findings).await;
+    assert_eq!(list["findings"][0]["id"], fid.as_str());
+    let (_, h) = server.get(&handoff).await;
+    assert_eq!(h["handoff"]["goal"], "Fix login");
 }

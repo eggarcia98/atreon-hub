@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 aim-api.workspace = true
 aim-core.workspace = true
+aim-findings.workspace = true
 aim-instance.workspace = true
 aim-runtime.workspace = true
 aim-store.workspace = true

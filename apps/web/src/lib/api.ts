@@ -62,6 +62,8 @@ export type Tool = {
   credentials_found: boolean | null;
   supports_resume: boolean;
   supports_extra_dirs: boolean;
+  supports_initial_prompt: boolean;
+  supports_system_prompt: boolean;
   problem: string | null;
 };
 
@@ -76,6 +78,74 @@ export type Session = {
   created_at: string;
   runs: number;
   last_run: Run | null;
+};
+
+export const FINDING_TYPES = ['bug', 'security', 'performance', 'refactor', 'improvement'] as const;
+export const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+export const FINDING_STATUSES = ['open', 'acknowledged', 'resolved', 'dismissed'] as const;
+
+export type FindingType = (typeof FINDING_TYPES)[number];
+export type Severity = (typeof SEVERITIES)[number];
+export type FindingStatus = (typeof FINDING_STATUSES)[number];
+
+export type Finding = {
+  id: string;
+  repository: string;
+  type: FindingType;
+  severity: Severity;
+  status: FindingStatus;
+  origin: 'operator' | 'agent';
+  created_at: string;
+  title: string;
+  description: string;
+  location: string | null;
+  action: string | null;
+  file: string;
+};
+
+export type Findings = {
+  findings: Finding[];
+  /** Files that failed validation; shown, never hidden or deleted. */
+  invalid: { file: string; error: string }[];
+};
+
+export type NewFinding = {
+  repository: string;
+  type: FindingType;
+  severity: Severity;
+  title: string;
+  description: string;
+  location: string | null;
+  action: string | null;
+};
+
+export type HandoffEdit = {
+  goal: string;
+  progress: string;
+  decisions: string[];
+  next_steps: string[];
+  finding_ids: string[];
+  source_session_id: string | null;
+  source_run_id: string | null;
+};
+
+export type Handoff = HandoffEdit & {
+  version: number;
+  task_id: number;
+  repositories: string[];
+  updated_at: string;
+};
+
+/** `handoff` is null when the file is invalid; `error` says why. */
+export type HandoffState = { handoff: Handoff | null; error: string | null };
+
+export type HandoffPreview = { tool: string; anchor: string; scope: SessionScope; text: string };
+
+export type LaunchOptions = {
+  tool: string;
+  anchor: string;
+  scope: SessionScope;
+  agentInstructions: boolean;
 };
 
 export type ReleasePlan = {
@@ -172,25 +242,47 @@ export const api = {
   tools: () => request<Tool[]>('GET', '/tools'),
   runs: (task: number) => request<Run[]>('GET', `/tasks/${task}/runs`),
   sessions: (task: number) => request<Session[]>('GET', `/tasks/${task}/sessions`),
+  /** `handoffPrompt`: the exact previewed text the operator confirmed. */
   launch: (
     task: number,
-    options: { tool: string; anchor: string; scope: SessionScope },
+    options: LaunchOptions,
     idempotencyKey: string,
+    handoffPrompt?: string,
   ) =>
     request<Run>('POST', `/tasks/${task}/runs`, {
-      ...options,
+      tool: options.tool,
+      anchor: options.anchor,
+      scope: options.scope,
+      agent_instructions: options.agentInstructions,
+      handoff_prompt: handoffPrompt,
       idempotency_key: idempotencyKey,
       rows: 32,
       cols: 120,
     }),
-  resume: (task: number, session: Session, idempotencyKey: string) =>
+  resume: (task: number, session: Session, agentInstructions: boolean, idempotencyKey: string) =>
     request<Run>('POST', `/tasks/${task}/runs`, {
       tool: session.tool,
       resume_session: session.id,
+      agent_instructions: agentInstructions,
       idempotency_key: idempotencyKey,
       rows: 32,
       cols: 120,
     }),
+
+  findings: (task: number) => request<Findings>('GET', `/tasks/${task}/findings`),
+  createFinding: (task: number, finding: NewFinding) =>
+    request<Finding>('POST', `/tasks/${task}/findings`, finding),
+  setFindingStatus: (task: number, finding: string, status: FindingStatus) =>
+    request<Finding>(
+      'POST',
+      `/tasks/${task}/findings/${encodeURIComponent(finding)}/status`,
+      { status },
+    ),
+  handoff: (task: number) => request<HandoffState>('GET', `/tasks/${task}/handoff`),
+  saveHandoff: (task: number, edit: HandoffEdit) =>
+    request<HandoffState>('PUT', `/tasks/${task}/handoff`, edit),
+  previewHandoff: (task: number, options: { tool: string; anchor: string; scope: SessionScope }) =>
+    request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
 };

@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
+use aim_findings::FilesError;
 use aim_runtime::RuntimeError;
 use aim_store::StoreError;
 use aim_workspace::WorkspaceError;
@@ -94,6 +95,7 @@ impl From<WorkspaceError> for ApiError {
         let message = e.to_string();
         match e {
             WorkspaceError::Store(inner) => inner.into(),
+            WorkspaceError::Files(inner) => inner.into(),
             WorkspaceError::TaskNotFound(_) | WorkspaceError::RepositoryNotFound(_) => {
                 Self::not_found(message)
             }
@@ -115,6 +117,24 @@ impl From<WorkspaceError> for ApiError {
             | WorkspaceError::ReleaseFailed { .. }
             | WorkspaceError::Unexpected(_) => Self::conflict(message),
             WorkspaceError::Io { .. } => Self::internal(message),
+        }
+    }
+}
+
+impl From<FilesError> for ApiError {
+    fn from(e: FilesError) -> Self {
+        let message = e.to_string();
+        match e {
+            FilesError::Invalid(_) => Self::invalid(message),
+            FilesError::FindingNotFound(_) => Self::not_found(message),
+            FilesError::InvalidFinding { .. } => {
+                Self::new(StatusCode::CONFLICT, "invalid_finding", message)
+            }
+            FilesError::InvalidHandoff(_) | FilesError::MissingHandoff => {
+                Self::new(StatusCode::CONFLICT, "invalid_handoff", message)
+            }
+            FilesError::Exists(_) => Self::conflict(message),
+            FilesError::Io { .. } => Self::internal(message),
         }
     }
 }

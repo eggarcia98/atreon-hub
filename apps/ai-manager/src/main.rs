@@ -1,5 +1,6 @@
 //! `ai-manager` command-line entry point.
 
+mod finding;
 mod instance;
 mod repo;
 mod serve;
@@ -37,6 +38,9 @@ enum Command {
     /// Create and manage tasks.
     #[command(subcommand)]
     Task(TaskCommand),
+    /// Record or list task findings (also used by agents).
+    #[command(subcommand)]
+    Finding(finding::FindingCommand),
     /// Run the server: HTTP API, terminal WebSocket and web UI on loopback.
     Serve {
         /// Directory with the built web UI (apps/web/dist).
@@ -165,6 +169,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Serve { web_dir } => serve::run(&config, web_dir),
         Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
         Command::Task(cmd) => task::run(&mut open_workspace(&config)?, cmd),
+        Command::Finding(cmd) => finding::run(&config, cmd),
     }
 }
 

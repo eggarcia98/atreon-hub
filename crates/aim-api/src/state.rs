@@ -1,5 +1,6 @@
 //! Shared server state.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use aim_adapters::{ClaudeCode, Shell};
@@ -17,6 +18,15 @@ pub struct InstanceInfo {
     pub version: String,
 }
 
+/// How agents reach this instance's `ai-manager finding` command.
+#[derive(Debug, Clone)]
+pub struct AgentCli {
+    /// Absolute path of the `ai-manager` binary.
+    pub program: PathBuf,
+    /// Absolute path of the instance config, passed as `AI_MANAGER_CONFIG`.
+    pub config: PathBuf,
+}
+
 /// The tools this server can launch, detected at startup for the service
 /// user.
 #[derive(Debug, Clone)]
@@ -25,14 +35,18 @@ pub struct Tools {
     /// `Err` holds why Claude Code is unavailable (for example, not
     /// installed for the service user).
     pub claude: Result<ClaudeCode, String>,
+    /// `None` disables finding instructions and `AI_MANAGER_CONFIG` for
+    /// agents.
+    pub agent_cli: Option<AgentCli>,
 }
 
 impl Tools {
     /// Detects every tool for the user whose home is `home`.
-    pub fn detect(home: &std::path::Path) -> Self {
+    pub fn detect(home: &Path, agent_cli: Option<AgentCli>) -> Self {
         Self {
             shell: Shell::detect(),
             claude: ClaudeCode::detect(home).map_err(|e| e.to_string()),
+            agent_cli,
         }
     }
 }

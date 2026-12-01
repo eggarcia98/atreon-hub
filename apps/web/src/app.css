@@ -110,7 +110,8 @@ button:disabled {
 }
 
 input,
-select {
+select,
+textarea {
   font: inherit;
   padding: 6px 8px;
   border: 1px solid var(--border);
@@ -185,4 +186,20 @@ th {
 
 .muted {
   color: var(--muted);
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.badge.critical,
+.badge.high {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.badge.medium {
+  color: var(--warn);
+  border-color: var(--warn);
 }

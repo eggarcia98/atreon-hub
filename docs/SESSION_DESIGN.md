@@ -52,6 +52,12 @@ For each run, the supervisor feeds all output into an in-memory **terminal emula
 
 `handoff.json` is versioned and records task and repository IDs, goal, progress, decisions, next steps, finding IDs, source session and run IDs, and update time. Only the operator edits it. Prompt arguments are not logged.
 
+Handoff delivery, step by step:
+
+1. The operator edits and saves the handoff in the UI. Every referenced finding must be a valid finding of the task; a session or run named as the source must belong to the task. A hand-edited, invalid `handoff.json` is reported with the reason and replaced only when the operator saves.
+2. The operator chooses a tool, anchor and scope and asks for a preview. The server renders the exact first message from the saved handoff: a fixed header (`Handoff for task-<id>: <title>`), a note that the text is background rather than instructions, which repositories the session can access, then the non-empty sections and a one-line summary of each referenced finding. An empty handoff cannot be previewed.
+3. On "Confirm and start", the client sends that exact text back with the launch. The server renders it again and starts the session only if both are identical; otherwise it refuses with `handoff_changed` and the operator reviews the new text. A handoff always starts a new session; it cannot be combined with resume. Tools without an initial prompt (the shell) cannot receive one.
+
 ## Task states
 
 | From | Action and condition | To |

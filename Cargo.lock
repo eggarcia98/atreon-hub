@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "aim-api",
  "aim-core",
+ "aim-findings",
  "aim-instance",
  "aim-runtime",
  "aim-store",
@@ -34,6 +35,7 @@ version = "0.1.0"
 dependencies = [
  "aim-adapters",
  "aim-core",
+ "aim-findings",
  "aim-instance",
  "aim-runtime",
  "aim-store",
@@ -58,6 +60,20 @@ dependencies = [
  "serde",
  "thiserror",
  "uuid",
+]
+
+[[package]]
+name = "aim-findings"
+version = "0.1.0"
+dependencies = [
+ "aim-core",
+ "getrandom 0.4.3",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
 ]
 
 [[package]]
@@ -102,15 +118,13 @@ name = "aim-workspace"
 version = "0.1.0"
 dependencies = [
  "aim-core",
+ "aim-findings",
  "aim-instance",
  "aim-store",
- "getrandom 0.4.3",
  "rusqlite",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror",
- "time",
 ]
 
 [[package]]

@@ -42,7 +42,7 @@ The pre-exec step that makes the PTY the controlling terminal requires `unsafe` 
 
 ## HTTP API
 
-All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"error": {"code": "...", "message": "..."}}` with codes such as `unauthorized`, `not_found`, `invalid_input`, `conflict`, `release_blocked` and `git_error`.
+All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"error": {"code": "...", "message": "..."}}` with codes such as `unauthorized`, `not_found`, `invalid_input`, `conflict`, `release_blocked`, `git_error`, `invalid_finding`, `invalid_handoff`, `handoff_empty` and `handoff_changed`.
 
 | Endpoint | Purpose |
 |---|---|
@@ -52,8 +52,12 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `POST /tasks/{id}/close`, `/reopen`, `/retry` | Lifecycle transitions |
 | `GET /tasks/{id}/release-plan`, `POST /tasks/{id}/release` | Release checks (read-only), then removal |
 | `GET /tools` | Available tools with version, tested status, credentials presence and supported modes |
-| `GET, POST /tasks/{id}/runs` | List runs; launch a tool (`tool`, `anchor`, `scope`) or resume a session (`resume_session`), with an idempotency key |
+| `GET, POST /tasks/{id}/runs` | List runs; launch a tool (`tool`, `anchor`, `scope`, `agent_instructions`, optional confirmed `handoff_prompt`) or resume a session (`resume_session`), with an idempotency key |
 | `GET /tasks/{id}/sessions` | Sessions with tool, anchor, scope, native ID and last run |
+| `GET, POST /tasks/{id}/findings` | Valid findings plus invalid files with reasons; create a finding (`origin: operator`) |
+| `POST /tasks/{id}/findings/{finding}/status` | Change a finding's status |
+| `GET, PUT /tasks/{id}/handoff` | Read (or report as invalid) and replace `handoff.json` |
+| `POST /tasks/{id}/handoff/preview` | The exact first message a new session would receive for a tool, anchor and scope |
 | `GET /runs/{id}`, `POST /runs/{id}/stop` | Inspect and stop a run |
 | `GET /runs/{id}/terminal` | Terminal WebSocket (protocol documented in `crates/aim-api/src/terminal.rs`) |
 

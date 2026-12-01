@@ -5,11 +5,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use aim_core::{OperationKind, RepoId, RepoState, TaskEvent, TaskId, TaskState, WorktreeState};
+use aim_findings::TaskFiles;
 use aim_instance::{InstanceLock, ManagedRoot};
 use aim_store::{MemberRecord, NewMember, OperationId, RepositoryRecord, Store, TaskRecord};
-use serde::Serialize;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 use crate::fsops;
 use crate::release::{ReleasePlan, check_worktree};
@@ -21,8 +19,6 @@ const MAX_TITLE_CHARS: usize = 200;
 const MAX_REF_LEN: usize = 255;
 /// Maximum remote URL length, in bytes.
 const MAX_URL_LEN: usize = 2048;
-/// Current `handoff.json` schema version.
-const HANDOFF_VERSION: u32 = 1;
 
 /// A repository and base ref requested for a new task.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,22 +31,6 @@ pub struct MemberRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReconcileReport {
     pub actions: Vec<String>,
-}
-
-/// Initial `handoff.json` contents.
-#[derive(Serialize)]
-struct Handoff<'a> {
-    version: u32,
-    task_id: u64,
-    repositories: Vec<&'a str>,
-    goal: &'a str,
-    progress: &'a str,
-    decisions: Vec<String>,
-    next_steps: Vec<String>,
-    finding_ids: Vec<String>,
-    source_session_id: Option<String>,
-    source_run_id: Option<String>,
-    updated_at: String,
 }
 
 /// Exclusive handle on one instance's catalog and task directories.
@@ -102,12 +82,6 @@ fn validate_url(url: &str) -> Result<(), WorkspaceError> {
     Ok(())
 }
 
-fn now_rfc3339() -> Result<String, WorkspaceError> {
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .map_err(|e| WorkspaceError::Unexpected(e.to_string()))
-}
-
 impl Workspace {
     /// Wraps an opened instance. The caller has validated the root,
     /// acquired the lock and verified the database's instance identity.
@@ -150,6 +124,11 @@ impl Workspace {
     /// `<root>/tasks/task-<id>/.ai-manager`.
     pub fn private_dir(&self, task: TaskId) -> PathBuf {
         self.task_dir(task).join(".ai-manager")
+    }
+
+    /// The task's findings and handoff files.
+    pub fn task_files(&self, task: TaskId) -> TaskFiles {
+        TaskFiles::new(task, self.private_dir(task))
     }
 
     // ----- repositories ---------------------------------------------------
@@ -377,26 +356,8 @@ impl Workspace {
         fsops::ensure_private_dir(&private)?;
         fsops::ensure_private_dir(&private.join("findings"))?;
         fsops::ensure_private_dir(&private.join("sessions"))?;
-        let handoff_path = private.join("handoff.json");
-        if !fsops::exists(&handoff_path)? {
-            let handoff = Handoff {
-                version: HANDOFF_VERSION,
-                task_id: record.id.get(),
-                repositories: record.members.iter().map(|m| m.repo_id.as_str()).collect(),
-                goal: "",
-                progress: "",
-                decisions: Vec::new(),
-                next_steps: Vec::new(),
-                finding_ids: Vec::new(),
-                source_session_id: None,
-                source_run_id: None,
-                updated_at: now_rfc3339()?,
-            };
-            let mut json = serde_json::to_vec_pretty(&handoff)
-                .map_err(|e| WorkspaceError::Unexpected(e.to_string()))?;
-            json.push(b'\n');
-            fsops::write_atomic(&handoff_path, &json)?;
-        }
+        let repositories = record.members.iter().map(|m| m.repo_id.clone()).collect();
+        self.task_files(record.id).init_handoff(repositories)?;
         Ok(())
     }
 

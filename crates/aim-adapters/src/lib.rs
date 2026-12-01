@@ -40,6 +40,11 @@ pub enum AdapterError {
         tool: &'static str,
         mode: &'static str,
     },
+    #[error("invalid {what}: {reason}")]
+    InvalidPrompt {
+        what: &'static str,
+        reason: &'static str,
+    },
 }
 
 /// How to start or continue a conversation.
@@ -49,6 +54,17 @@ pub enum SessionMode {
     New { native_id: String },
     /// Continue exactly this provider-native conversation.
     Resume { native_id: String },
+}
+
+/// Text the manager adds to a launch. Both are argument-vector elements,
+/// never shell text, and neither is logged.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Prompts {
+    /// Appended to the tool's system prompt (for example, how to record a
+    /// finding).
+    pub append_system: Option<String>,
+    /// The first user message of a new session (a confirmed handoff).
+    pub initial: Option<String>,
 }
 
 /// A fully built launch: absolute program, argument vector and complete
@@ -76,6 +92,10 @@ pub struct ToolStatus {
     pub credentials_found: Option<bool>,
     pub supports_resume: bool,
     pub supports_extra_dirs: bool,
+    /// Accepts an initial prompt (handoff delivery) for a new session.
+    pub supports_initial_prompt: bool,
+    /// Accepts text appended to its system prompt.
+    pub supports_system_prompt: bool,
     pub problem: Option<String>,
 }
 
