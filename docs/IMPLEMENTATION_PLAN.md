@@ -18,10 +18,9 @@ ai-session-manager/
     atreon-findings/         # finding schema, validation, atomic file storage
     atreon-api/              # Axum routes, token auth, terminal WebSocket, static UI
   apps/
-    atreon/           # the single binary: serve, finding add, instance init/check, install
+    atreon/           # the single binary: serve, instance, repo, task, finding, backup, install/upgrade/uninstall
     web/                  # Svelte 5 + Vite UI (xterm.js)
     desktop/              # Tauri 2 shell around the web UI (phase P7)
-  packaging/systemd/      # atreon@.service (phase P7)
   fixtures/               # deterministic fixture-repo script, fake agent program
   tests/                  # cross-crate integration and end-to-end tests
   docs/
@@ -46,7 +45,7 @@ Technical choices:
 | **P4 API and web UI** | `atreon-api`: Axum API with token auth, terminal WebSocket, `atreon serve`; built-in `shell` tool as the first launchable program; Svelte UI (catalog, tasks, terminal, release dialog) | From a Mac browser through `ssh -L`: create a task, start the fake agent, close the browser, reopen and see the same screen; wrong or missing tokens are rejected. **Milestone 1: functional UI ↔ server.** | 03, 07 |
 | **P5 Claude Code adapter** | `atreon-adapters` (Claude Code and shell), tool status endpoint, sessions with scope and exact-ID resume, UI tool/scope/resume controls, `scripts/deploy-dev.sh`; verified live on the development instance (`ai-manager-dev`) | Launches in the anchor, adds the other worktrees, pre-assigns and resumes by exact session ID, records the version, refuses unsupported modes. | 02, 08 |
 | **P6 Findings and handoff** | `atreon finding add`, findings UI, `handoff.json` editor, confirmed handoff launch | An agent asked to add a finding creates a valid file that appears in the UI; invalid files are flagged; findings survive release; handoff text is sent only after confirmation. | 05, 08 |
-| **P7 Complete MVP** | Codex and OpenCode adapters, Tauri desktop shell, installer, systemd unit, backup and upgrade | Both instances run concurrently with separate users and the [acceptance evidence](INSTALLATION_AND_DEPLOYMENT.md#mvp-acceptance-evidence) passes; every MVP criterion is traced to a test or demo. | 02, 09, 10 |
+| **P7 Complete MVP** | Codex and OpenCode adapters, Tauri desktop shell, installer, systemd unit, backup and upgrade | Both instances run concurrently (production as the owner's user by default, an accepted risk) and the [acceptance evidence](INSTALLATION_AND_DEPLOYMENT.md#mvp-acceptance-evidence) passes; every MVP criterion is traced to a test or demo. | 02, 09, 10 |
 | **R Hardening** | The "Future hardening" items from each document, in owner-chosen batches | Defined per batch. | — |
 
 Testing rules for all phases:

@@ -20,6 +20,8 @@ atreon-store.workspace = true
 atreon-workspace.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+rustix.workspace = true
+time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 
 [dev-dependencies]

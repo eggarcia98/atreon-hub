@@ -83,8 +83,10 @@ dependencies = [
  "atreon-store",
  "atreon-workspace",
  "clap",
+ "rustix",
  "tempfile",
  "thiserror",
+ "time",
  "tokio",
 ]
 

@@ -4,6 +4,7 @@ mod finding;
 mod instance;
 mod repo;
 mod serve;
+mod system;
 mod task;
 
 use std::path::PathBuf;
@@ -47,6 +48,22 @@ enum Command {
         #[arg(long)]
         web_dir: Option<PathBuf>,
     },
+    /// Copy the database (online, consistent) and the config to a new
+    /// backup directory.
+    Backup {
+        /// Directory to create for this backup. Defaults to
+        /// ~/.local/state/atreon/<instance>/backups/<UTC time>.
+        #[arg(long)]
+        dest: Option<PathBuf>,
+    },
+    /// Install an instance as a systemd service (run with sudo).
+    Install(system::InstallArgs),
+    /// Replace an installed instance's binary (and web UI) after a backup.
+    /// Refuses while any run is unfinished (run with sudo).
+    Upgrade(system::UpgradeArgs),
+    /// Remove an instance's service, binary and web UI. Never removes its
+    /// config, repositories, tasks, findings, database or backups.
+    Uninstall(system::UninstallArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -57,6 +74,13 @@ enum InstanceCommand {
     Check,
     /// Print the API token, to paste into a client connection profile.
     Token,
+    /// Print how many runs are unfinished (starting or running). Safe while
+    /// the server runs.
+    ActiveRuns {
+        /// Exit with an error when the count is not zero.
+        #[arg(long)]
+        require_none: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -159,13 +183,26 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
+    let command = match cli.command {
+        Command::Install(args) => return system::install(args),
+        Command::Upgrade(args) => return system::upgrade(args),
+        Command::Uninstall(args) => return system::uninstall(args),
+        other => other,
+    };
     let config = cli
         .config
         .context("--config (or ATREON_CONFIG) is required")?;
-    match cli.command {
+    match command {
         Command::Instance(InstanceCommand::Init(args)) => instance::init(&config, args),
         Command::Instance(InstanceCommand::Check) => instance::check(&config),
         Command::Instance(InstanceCommand::Token) => instance::token(&config),
+        Command::Instance(InstanceCommand::ActiveRuns { require_none }) => {
+            instance::active_runs(&config, require_none)
+        }
+        Command::Backup { dest } => instance::backup(&config, dest),
+        Command::Install(_) | Command::Upgrade(_) | Command::Uninstall(_) => {
+            unreachable!("handled above")
+        }
         Command::Serve { web_dir } => serve::run(&config, web_dir),
         Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
         Command::Task(cmd) => task::run(&mut open_workspace(&config)?, cmd),

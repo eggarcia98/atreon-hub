@@ -6,35 +6,42 @@ The GitHub repository is the source project, not an instance. One codebase produ
 
 | Context | Linux user (example) | Purpose |
 |---|---|---|
-| Source development agent | The developer's normal user | Edits this repository and runs builds and tests |
-| Development instance and its agents | `ai-manager-dev` | Exercises the manager with disposable fixture repositories |
-| Production instance and its agents | `ai-manager-prod` | Manages real projects and sessions |
+| Source development agent | The developer's normal user (for example `atreon`) | Edits this repository and runs builds and tests |
+| Development instance and its agents | `ai-manager-dev` | Exercises the hub with disposable fixture repositories |
+| Production instance and its agents | By default the developer's normal user; a dedicated user when `--user` is given | Manages real projects and sessions |
 
-Each instance runs under its own non-root Linux user with its own home directory (`0700`). That keeps native agent state (for example `~/.claude`), Git credentials and instance files apart. The service users are created once by the operator; creating users is a privileged, manual step and never an agent action. The developer's normal user is not given the production token.
+The development instance runs under its own non-root Linux user with its own home directory (`0700`), which keeps its native agent state (for example `~/.claude`), Git credentials and instance files apart.
+
+**Accepted risk (owner decision).** By default the production instance runs as the owner's own login user, not a dedicated one. As a result:
+- production agents use the owner's home, Git and SSH credentials, and native tool state (`~/.claude`, `~/.codex`, …);
+- source development agents, which run as the same user, can read the production config (including its token), database, repositories and findings.
+
+Instances stay separate in everything the hub controls: managed root, database, port, token and systemd unit. `atreon install --user <name>` installs an instance under a dedicated user instead (and creates it if needed) for full separation.
 
 ## Canonical example
 
 ```text
-/home/<developer>/development/ai-session-manager/  # source checkout
-/home/ai-manager-prod/
-  .local/bin/atreon                         # installed release
-  .config/atreon/config.toml
-  .local/share/atreon/                      # production managed root
+/home/atreon/                                   # owner's user; runs production
+  development/ai-session-manager/               # source checkout
+  .local/bin/atreon                             # installed release (atreon.prev after an upgrade)
+  .local/share/atreon-web/                      # installed web UI
+  .config/atreon/prod.toml                      # production config (0600)
+  .local/share/atreon/prod/                     # production managed root
     repositories/
     tasks/
     data/manager.db
-  .local/state/atreon/                      # logs
+  .local/state/atreon/prod/backups/             # backups
 /home/ai-manager-dev/
-  .local/bin/atreon                         # development build
+  .local/bin/atreon                             # development build
   .config/atreon/config.toml
-  .local/share/atreon/                      # development managed root
+  .local/share/ai-manager/                      # development managed root (created before the rename)
     repositories/frontend/                      # fixture repository
-    repositories/backend/                       # fixture repository
     tasks/task-101/frontend/
-    tasks/task-101/backend/
     tasks/task-101/.atreon/
     data/manager.db
-  .local/state/atreon/
+/etc/systemd/system/
+  atreon@.service                               # shared unit template
+  atreon@prod.service.d/10-instance.conf        # user, paths and command of `prod`
 ```
 
 Paths are examples. The server resolves every absolute path from its explicit configuration, never from the caller's shell or a model.
@@ -64,16 +71,36 @@ sudo -u ai-manager-dev /home/ai-manager-dev/.local/bin/atreon serve \
 
 For UI development, `pnpm web:dev` serves the UI on `127.0.0.1:5173` and proxies `/api` (including the terminal WebSocket) to the development instance; set `ATREON_API` to use another address.
 
-**Production (end of MVP).** A local installer (`atreon install --instance prod`):
+**Production.** Build from the source checkout, then install with `sudo` from your own account:
 
-- checks prerequisites (`git` ≥ 2.36 and the native tools);
-- creates the directories with owner-only permissions;
-- writes `config.toml` with a fresh instance ID and token, and never overwrites existing config or data;
-- installs one systemd unit per instance (`atreon@prod.service`) running `serve` as the service user.
+```sh
+cargo build --release -p atreon
+pnpm web:build
+sudo target/release/atreon install --instance prod --web-dir apps/web/dist \
+  --exclude /home/ai-manager-dev/.local/share/ai-manager
+```
 
-The installer is idempotent: running it again changes nothing that already exists.
+`install` (add `--dry-run` to print the plan without changing anything):
 
-**Upgrade.** Stop production only when no run is active (the server refuses otherwise), take an SQLite online backup plus a copy of `config.toml`, replace the binary, and apply versioned migrations on start. Rollback means restoring the backup together with the previous binary. Uninstall removes the unit and binary only, never repositories, tasks, findings, provider history or databases.
+- refuses to run as root without `--user`, checks `git` ≥ 2.36 and the system tools it uses, and warns about missing native agents;
+- runs the instance as the user who invoked `sudo`, or as `--user <name>` (created if missing);
+- copies the binary to `~/.local/bin/atreon` and the web UI to `~/.local/share/atreon-web`;
+- runs `atreon instance init` as that user (port 7400 by default), which never overwrites an existing config or data;
+- writes the unit template `atreon@.service` and the drop-in `atreon@<instance>.service.d/10-instance.conf` (user, `PATH` with the usual per-user tool directories, `ExecStart`), then enables and starts `atreon@<instance>`.
+
+It is idempotent: a rerun keeps the existing binary, web UI, config and data, and only re-enables the service. Print the token with `atreon --config ~/.config/atreon/prod.toml instance token`; follow the service with `systemctl status atreon@prod` and `journalctl -u atreon@prod`. To add environment variables or paths, use `sudo systemctl edit atreon@prod` (a later drop-in overrides this one).
+
+**Backup.** `atreon --config <config> backup` creates a new directory under `~/.local/state/atreon/<instance>/backups/<UTC time>/` with `manager.db` (copied with SQLite's online backup API, consistent while the server runs) and `config.toml`, both `0600`. Back up repositories and task directories with your usual file backup.
+
+**Upgrade.** Build the new version, then run `sudo target/release/atreon upgrade --instance prod [--web-dir apps/web/dist]`. It stages the new binary as `atreon.new` and, as the instance user:
+
+1. refuses while any run is unfinished (`atreon instance active-runs --require-none`), before anything is stopped;
+2. takes a backup;
+3. stops the service, keeps the old binary as `atreon.prev` (and the old UI as `atreon-web.prev`), installs the new ones and starts the service. Migrations are applied on start.
+
+A run started between the check and the stop is ended by the stop and shown as interrupted afterwards. Rollback: stop the service, restore the backup's `manager.db` and `config.toml`, move `atreon.prev` back to `atreon`, and start it again.
+
+**Uninstall.** `sudo atreon uninstall --instance prod` disables the service and removes its drop-in, the shared template when no other instance uses it, the binary and the web UI. It never removes the config, managed root (repositories, tasks, findings, database), backups or native agent state.
 
 GitHub release artifacts are deferred.
 

@@ -12,11 +12,13 @@ use atreon_core::{InstanceId, InstanceName, TaskId, TransitionError};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 mod catalog;
+mod maintenance;
 mod runs;
 
 pub use catalog::{
     MemberRecord, NewMember, OperationId, OperationRecord, RepositoryRecord, TaskRecord,
 };
+pub use maintenance::{backup_database, unfinished_runs};
 pub use runs::{BeginRun, NewRun, RunEnd, RunRecord, SessionRecord};
 
 /// Ordered schema migrations. Never edit or reorder an applied entry; append

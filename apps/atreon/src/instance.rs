@@ -84,3 +84,73 @@ pub fn token(config_path: &Path) -> Result<ExitCode> {
     println!("{}", config.auth.token.expose());
     Ok(ExitCode::SUCCESS)
 }
+
+pub fn active_runs(config_path: &Path, require_none: bool) -> Result<ExitCode> {
+    let config = Config::load(config_path).context("could not load config")?;
+    let root = ManagedRoot::open(&config).context("managed root failed validation")?;
+    let count = atreon_store::unfinished_runs(&root.database_path())?;
+    println!("{count}");
+    if require_none && count > 0 {
+        anyhow::bail!(
+            "instance {} has {count} unfinished run(s); stop them before upgrading",
+            config.instance.name
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// UTC time as `20261201T101500Z`, for backup directory names.
+fn backup_stamp() -> String {
+    use time::macros::format_description;
+    time::OffsetDateTime::now_utc()
+        .format(format_description!(
+            "[year][month][day]T[hour][minute][second]Z"
+        ))
+        .unwrap_or_else(|_| "unknown-time".into())
+}
+
+pub fn backup(config_path: &Path, dest: Option<std::path::PathBuf>) -> Result<ExitCode> {
+    use std::fs::DirBuilder;
+    use std::os::unix::fs::DirBuilderExt;
+
+    let config = Config::load(config_path).context("could not load config")?;
+    let root = ManagedRoot::open(&config).context("managed root failed validation")?;
+    let dest = match dest {
+        Some(dest) => dest,
+        None => {
+            let home = std::env::var_os("HOME").context("HOME is not set")?;
+            std::path::PathBuf::from(home)
+                .join(".local/state/atreon")
+                .join(config.instance.name.as_str())
+                .join("backups")
+                .join(backup_stamp())
+        }
+    };
+    if let Some(parent) = dest.parent() {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .with_context(|| format!("could not create {}", parent.display()))?;
+    }
+    // A new directory, so an earlier backup is never overwritten.
+    DirBuilder::new()
+        .mode(0o700)
+        .create(&dest)
+        .with_context(|| format!("could not create backup directory {}", dest.display()))?;
+    atreon_store::backup_database(&root.database_path(), &dest.join("manager.db"))
+        .context("database backup failed")?;
+    let config_copy = dest.join("config.toml");
+    std::fs::copy(config_path, &config_copy)
+        .with_context(|| format!("could not copy {}", config_path.display()))?;
+    std::fs::set_permissions(
+        &config_copy,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )?;
+    println!(
+        "Backed up instance {} to {}",
+        config.instance.name,
+        dest.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}

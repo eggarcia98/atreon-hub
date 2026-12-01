@@ -35,7 +35,7 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 futures-util = "0.3.34"
 getrandom = "0.4.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }
 rustix = { version = "1.1.6", features = ["fs", "process", "pty", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
