@@ -94,8 +94,10 @@ dependencies = [
 name = "atreon-adapters"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tempfile",
  "thiserror",
+ "time",
  "toml",
  "uuid",
 ]
@@ -119,6 +121,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+ "time",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tower-http 0.7.1",

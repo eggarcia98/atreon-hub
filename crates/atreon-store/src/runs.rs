@@ -328,6 +328,48 @@ impl Store {
             .transpose()
     }
 
+    /// Sessions of `tool` created at or after `since` (RFC 3339 UTC) whose
+    /// native ID is still unknown, oldest first.
+    pub fn sessions_awaiting_native_id(
+        &self,
+        tool: &str,
+        since: &str,
+    ) -> Result<Vec<SessionRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions \
+             WHERE tool = ?1 AND native_session_id IS NULL AND created_at >= ?2 \
+             ORDER BY created_at, id"
+        ))?;
+        let rows = stmt.query_map(params![tool, since], raw_session)?;
+        rows.map(|r| session_record(r?)).collect()
+    }
+
+    /// Records the native ID found for a session. Returns `false` when the
+    /// session already has one or another session of the same tool owns it.
+    pub fn link_native_session(
+        &mut self,
+        session: SessionId,
+        native_id: &str,
+    ) -> Result<bool, StoreError> {
+        let tx = self.conn.transaction()?;
+        let taken: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sessions s JOIN sessions me ON me.id = ?1 \
+             WHERE s.tool = me.tool AND s.native_session_id = ?2)",
+            params![session.to_string(), native_id],
+            |r| r.get(0),
+        )?;
+        if taken {
+            return Ok(false);
+        }
+        let changed = tx.execute(
+            "UPDATE sessions SET native_session_id = ?2 \
+             WHERE id = ?1 AND native_session_id IS NULL",
+            params![session.to_string(), native_id],
+        )?;
+        tx.commit()?;
+        Ok(changed == 1)
+    }
+
     /// The tool of a run's session and the run's position in it (1 for the
     /// run that started the session, 2 for its first resume, …).
     pub fn run_in_session(&self, id: RunId) -> Result<Option<(String, u32)>, StoreError> {

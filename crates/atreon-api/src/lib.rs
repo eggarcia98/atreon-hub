@@ -13,6 +13,7 @@ mod dto;
 mod error;
 mod findings;
 mod routes;
+mod sessions;
 mod state;
 mod terminal;
 
@@ -24,6 +25,7 @@ use axum::Router;
 use tokio::net::TcpListener;
 
 pub use error::ApiError;
+pub use sessions::spawn_session_linker;
 pub use state::{AgentCli, AppState, InstanceInfo, Tools};
 
 /// Builds the router: API routes plus the static UI (or a placeholder).

@@ -513,19 +513,27 @@ fn launch_blocking(
             }
         }
         atreon_adapters::CODEX => {
-            if resume.is_some() {
-                return Err(ApiError::invalid(
-                    "Codex sessions cannot be resumed by the manager; use /resume inside Codex, \
-                     or start a new session from the handoff",
-                ));
-            }
             let codex = inner.tools.codex.as_ref().map_err(|why| {
                 ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone())
             })?;
             // Re-detect so the version that actually runs is recorded.
             let codex = codex.refresh().map_err(adapter_error)?;
-            let mode = SessionMode::New {
-                native_id: String::new(),
+            // The native ID of a new Codex session is linked afterwards
+            // from Codex's session files (see `sessions::link_native`).
+            let mode = match &resume {
+                Some(session) => SessionMode::Resume {
+                    native_id: session.native_session_id.clone().ok_or_else(|| {
+                        ApiError::new(
+                            StatusCode::CONFLICT,
+                            "conflict",
+                            "this Codex session has not been linked to its conversation yet; \
+                             send a first message in it, or start a new session",
+                        )
+                    })?,
+                },
+                None => SessionMode::New {
+                    native_id: String::new(),
+                },
             };
             (
                 codex

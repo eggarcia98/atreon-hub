@@ -19,13 +19,19 @@
 //!   string>`; this replaces a `developer_instructions` value in the service
 //!   user's own Codex config for that run.
 //! - A confirmed handoff is the positional prompt, last.
-//! - Native resume is not offered: this version cannot be given a session
-//!   ID, and the manager never scrapes it from terminal output. The operator
-//!   can still use Codex's own `/resume` inside a run, or a handoff.
+//! - Native resume: Codex cannot be given a session ID at launch, so the
+//!   server learns it afterwards from Codex's own session files
+//!   (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, whose first line is a
+//!   `session_meta` record with the ID and working directory; see
+//!   [`Codex::sessions_started_in`]). It is never read from terminal
+//!   output. Resume then runs `codex resume <id>`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::{
     AdapterError, CODEX, LaunchCommand, Prompts, SessionMode, ToolStatus, base_env, check_prompt,
@@ -123,7 +129,7 @@ impl Codex {
             version: Some(self.version.clone()),
             tested: self.is_tested(),
             credentials_found: Some(self.logged_in),
-            supports_resume: false,
+            supports_resume: true,
             supports_extra_dirs: true,
             supports_initial_prompt: true,
             supports_system_prompt: true,
@@ -131,31 +137,41 @@ impl Codex {
         }
     }
 
-    /// Builds a new-session launch granting `extra_dirs` and adding
-    /// `prompts`. Resume is refused (see the module notes).
+    /// Builds the launch for `mode`: a new session, or `codex resume <id>`
+    /// of a recorded session, granting `extra_dirs` and adding `prompts`.
     pub fn command(
         &self,
         mode: &SessionMode,
         extra_dirs: &[PathBuf],
         prompts: &Prompts,
     ) -> Result<LaunchCommand, AdapterError> {
-        if matches!(mode, SessionMode::Resume { .. }) {
-            return Err(AdapterError::Unsupported {
-                tool: CODEX,
-                mode: "native resume (use /resume inside Codex, or a handoff)",
-            });
-        }
+        let resume_id = match mode {
+            SessionMode::New { .. } => None,
+            SessionMode::Resume { native_id } => {
+                if uuid::Uuid::parse_str(native_id).is_err() {
+                    return Err(AdapterError::InvalidPrompt {
+                        what: "Codex session ID",
+                        reason: "not a UUID",
+                    });
+                }
+                Some(native_id)
+            }
+        };
         if let Some(initial) = &prompts.initial {
             check_prompt("initial prompt", initial)?;
         }
         if let Some(text) = &prompts.append_system {
             check_prompt("developer instructions", text)?;
         }
-        let mut args: Vec<OsString> = vec![
+        let mut args: Vec<OsString> = Vec::new();
+        if resume_id.is_some() {
+            args.push("resume".into());
+        }
+        args.extend([
             "--no-daemon".into(),
             "-c".into(),
             "check_for_update_on_startup=false".into(),
-        ];
+        ]);
         if let Some(text) = &prompts.append_system {
             args.push("-c".into());
             args.push(format!("developer_instructions={}", toml_basic_string(text)).into());
@@ -168,7 +184,11 @@ impl Codex {
             args.push("--add-dir".into());
             args.push(dir.clone().into_os_string());
         }
-        // Last, after options that each take exactly one value.
+        // Positionals last, after options that each take exactly one value:
+        // the session to resume, then the first message.
+        if let Some(id) = resume_id {
+            args.push(id.into());
+        }
         if let Some(initial) = &prompts.initial {
             args.push(initial.into());
         }
@@ -179,6 +199,107 @@ impl Codex {
             version: Some(self.version.clone()),
         })
     }
+}
+
+/// Largest first line read from a Codex session file.
+const MAX_META_LINE: u64 = 1024 * 1024;
+
+/// A Codex conversation found in its session files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexSession {
+    pub id: String,
+    pub started_at: OffsetDateTime,
+}
+
+impl Codex {
+    /// Conversations Codex recorded for working directory `cwd` that
+    /// started at or after `since`, oldest first. Reads only the first line
+    /// (`session_meta`) of `rollout-*.jsonl` files under
+    /// `~/.codex/sessions/YYYY/MM/DD/`, in day folders from `since` on.
+    /// Files that do not match the expected format are skipped.
+    pub fn sessions_started_in(&self, cwd: &Path, since: OffsetDateTime) -> Vec<CodexSession> {
+        let root = self.home.join(".codex/sessions");
+        let since_day = since.date();
+        let mut found = Vec::new();
+        for year in list_dirs(&root) {
+            for month in list_dirs(&year) {
+                for day in list_dirs(&month) {
+                    let Some(date) = folder_date(&root, &day) else {
+                        continue;
+                    };
+                    // Day folders follow local time; allow one day of skew.
+                    if date.next_day().is_some_and(|d| d < since_day) {
+                        continue;
+                    }
+                    let Ok(entries) = std::fs::read_dir(&day) else {
+                        continue;
+                    };
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        if !(name.starts_with("rollout-") && name.ends_with(".jsonl")) {
+                            continue;
+                        }
+                        if let Some(session) = read_session_meta(&entry.path(), cwd)
+                            && session.started_at >= since
+                        {
+                            found.push(session);
+                        }
+                    }
+                }
+            }
+        }
+        found.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.id.cmp(&b.id)));
+        found
+    }
+}
+
+fn list_dirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+/// `<root>/YYYY/MM/DD` as a date.
+fn folder_date(root: &Path, day: &Path) -> Option<time::Date> {
+    let rel = day.strip_prefix(root).ok()?;
+    let parts: Vec<&str> = rel.iter().filter_map(|p| p.to_str()).collect();
+    let [y, m, d] = parts[..] else { return None };
+    let month = time::Month::try_from(m.parse::<u8>().ok()?).ok()?;
+    time::Date::from_calendar_date(y.parse().ok()?, month, d.parse().ok()?).ok()
+}
+
+/// The `session_meta` record on the first line of a session file, if it
+/// belongs to `cwd`.
+fn read_session_meta(path: &Path, cwd: &Path) -> Option<CodexSession> {
+    use std::io::{BufRead, BufReader, Read};
+    let file = std::fs::File::open(path).ok()?;
+    let mut line = String::new();
+    BufReader::new(file.take(MAX_META_LINE))
+        .read_line(&mut line)
+        .ok()?;
+    let value: serde_json::Value = serde_json::from_str(line.trim_end()).ok()?;
+    if value.get("type")?.as_str()? != "session_meta" {
+        return None;
+    }
+    let payload = value.get("payload")?;
+    if Path::new(payload.get("cwd")?.as_str()?) != cwd {
+        return None;
+    }
+    let id = payload.get("id")?.as_str()?;
+    uuid::Uuid::parse_str(id).ok()?;
+    let started_at = OffsetDateTime::parse(payload.get("timestamp")?.as_str()?, &Rfc3339).ok()?;
+    Some(CodexSession {
+        id: id.to_owned(),
+        started_at,
+    })
 }
 
 /// `text` as a single-line TOML basic string (`"..."` with escapes), the
@@ -258,7 +379,7 @@ mod tests {
         let status = codex.status();
         assert_eq!(status.credentials_found, Some(false));
         assert!(status.problem.unwrap().contains("codex login"));
-        assert!(!status.supports_resume);
+        assert!(status.supports_resume);
 
         fs::write(tmp.path().join("logged-in"), "").unwrap();
         let status = codex.refresh().unwrap().status();
@@ -317,12 +438,33 @@ mod tests {
         assert_eq!(plain.args.len(), 3);
         assert!(!plain.args.iter().any(|a| a == "--sandbox"));
 
+        // Resume: the subcommand first, the exact ID after the options,
+        // then the first message.
+        let id = "01a22f6a-a85f-7a20-af57-7a62e4f3d7ca";
         let resume = SessionMode::Resume {
-            native_id: "x".into(),
+            native_id: id.into(),
+        };
+        let handoff = Prompts {
+            initial: Some("Handoff for task-2: x".into()),
+            append_system: None,
+        };
+        let args: Vec<_> = codex
+            .command(&resume, &[PathBuf::from("/r/b")], &handoff)
+            .unwrap()
+            .args
+            .iter()
+            .map(|a| a.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(args[0], "resume");
+        assert_eq!(args[args.len() - 2], id);
+        assert_eq!(args[args.len() - 1], "Handoff for task-2: x");
+        assert!(args.contains(&"--add-dir".to_owned()));
+        let bad = SessionMode::Resume {
+            native_id: "--last".into(),
         };
         assert!(matches!(
-            codex.command(&resume, &[], &Prompts::default()),
-            Err(AdapterError::Unsupported { .. })
+            codex.command(&bad, &[], &Prompts::default()),
+            Err(AdapterError::InvalidPrompt { .. })
         ));
         let dash = Prompts {
             initial: Some("-c x".into()),
@@ -332,5 +474,55 @@ mod tests {
             codex.command(&new, &[], &dash),
             Err(AdapterError::InvalidPrompt { .. })
         ));
+    }
+
+    #[test]
+    fn finds_sessions_started_in_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let codex = Codex::at(fake_codex(tmp.path()), &tmp.path().join("home")).unwrap();
+        let day = tmp.path().join("home/.codex/sessions/2026/12/01");
+        fs::create_dir_all(&day).unwrap();
+        let meta = |id: &str, cwd: &str, at: &str| {
+            format!(
+                "{{\"timestamp\":\"{at}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"session_id\":\"{id}\",\"timestamp\":\"{at}\",\"cwd\":\"{cwd}\",\"instructions\":\"x\"}}}}\n{{\"type\":\"event\"}}\n"
+            )
+        };
+        let wt = "/r/tasks/task-2/frontend";
+        let a = "01a22f6a-a85f-7a20-af57-7a62e4f3d7ca";
+        let b = "01a22f6a-a85f-7a20-af57-7a62e4f3d7cb";
+        fs::write(
+            day.join(format!("rollout-1-{a}.jsonl")),
+            meta(a, wt, "2026-12-01T10:05:00Z"),
+        )
+        .unwrap();
+        fs::write(
+            day.join(format!("rollout-2-{b}.jsonl")),
+            meta(b, wt, "2026-12-01T10:01:00Z"),
+        )
+        .unwrap();
+        // Another directory, an older session, and files to ignore.
+        fs::write(
+            day.join("rollout-3-other.jsonl"),
+            meta(a, "/elsewhere", "2026-12-01T10:02:00Z"),
+        )
+        .unwrap();
+        fs::write(
+            day.join("rollout-4-old.jsonl"),
+            meta(b, wt, "2026-12-01T09:00:00Z"),
+        )
+        .unwrap();
+        fs::write(day.join("rollout-5-broken.jsonl"), "not json\n").unwrap();
+        fs::write(day.join("notes.txt"), "x").unwrap();
+        fs::create_dir_all(tmp.path().join("home/.codex/sessions/2026/11/01")).unwrap();
+
+        let since = OffsetDateTime::parse("2026-12-01T10:00:00Z", &Rfc3339).unwrap();
+        let found = codex.sessions_started_in(Path::new(wt), since);
+        let ids: Vec<_> = found.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, [b, a], "oldest first, only this directory and time");
+        assert!(
+            codex
+                .sessions_started_in(Path::new("/nowhere"), since)
+                .is_empty()
+        );
     }
 }

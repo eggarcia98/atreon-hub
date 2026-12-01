@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub use claude::{ClaudeCode, TESTED_CLAUDE_VERSIONS};
-pub use codex::{Codex, TESTED_CODEX_VERSIONS};
+pub use codex::{Codex, CodexSession, TESTED_CODEX_VERSIONS};
 pub use opencode::{OpenCode, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
 

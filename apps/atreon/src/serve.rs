@@ -121,6 +121,7 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         if web_dir.is_none() {
             eprintln!("No --web-dir given: only the API is available.");
         }
+        atreon_api::spawn_session_linker(state.clone());
         atreon_api::serve(
             listener,
             atreon_api::router(state, web_dir),

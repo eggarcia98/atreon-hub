@@ -126,6 +126,10 @@ impl Workspace {
         &self.root
     }
 
+    pub fn store_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }

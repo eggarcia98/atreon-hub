@@ -29,7 +29,7 @@ Before native adapters exist, the server offers one built-in tool, `shell`: an i
 | Adapter | Single worktree | Multi-repo | Native resume | Initial prompt |
 |---|---|---|---|---|
 | Claude Code | Start in the anchor | `--add-dir <path>` for each other task worktree | Pre-assign the ID with `--session-id <uuid>`; resume with `--resume <uuid>` | Positional prompt argument |
-| Codex | Start in the anchor | `--add-dir <dir>` for each other task worktree | Not offered in the MVP: the ID cannot be pre-assigned (see below) | Positional prompt argument |
+| Codex | Start in the anchor | `--add-dir <dir>` for each other task worktree | `codex resume <id>`, with the ID linked from Codex's session files (see below) | Positional prompt argument |
 | OpenCode | Start in the anchor | Unavailable: no option to grant other directories | Not offered in the MVP: the ID cannot be assigned or learned | `--prompt <text>` |
 
 ### Claude Code (implemented)
@@ -68,7 +68,7 @@ Verified end to end on the development instance with Codex CLI 0.172.0 (launch, 
 | Readiness | Runs `codex login status` and reports whether it succeeds; the manager never reads Codex credentials. Not logged in and untested versions are warnings, not blocks. |
 | Approvals and sandbox | No `--ask-for-approval` or bypass option is passed, and `--sandbox` only as described for scope `task`; Codex otherwise applies the service user's own configuration and prompts. Codex may ask once whether to trust a new worktree directory; the operator answers in the terminal. |
 | Initial prompt | A confirmed handoff, for a new session, as the last argument. Same checks as Claude Code. |
-| Resume | Not offered. Codex 0.172.0 has no option to pre-assign a session ID, and the manager never scrapes IDs from terminal output, so no native ID is stored. Inside a run, the operator can still use Codex's own `/resume` picker; the manager then records the run as a new session. To continue work in a fresh session, use a handoff. |
+| Resume | Codex 0.172.0 cannot be given a session ID at launch, so the server links it afterwards: every few seconds it checks recent Codex sessions without a native ID and reads the first line of Codex's session files (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, a `session_meta` record with the conversation ID, start time and working directory). The earliest conversation started in the session's anchor worktree after the session was created, and not linked to another session, is recorded. One task has one active run at a time and each anchor is its own directory, so the match is unambiguous. Codex writes the file after the first message, so a session is linked once it has been used. Resume runs `codex resume [options] <id> [prompt]`. The session-file format is internal to Codex: it is verified per version, and a file that does not match is ignored rather than guessed. Nothing is read from terminal output. |
 
 Every flag in the table above must be confirmed against the installed version during the adapter's slice. Anything not confirmed is shown as unavailable for that adapter, never guessed. References: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), [Codex CLI reference](https://developers.openai.com/codex/cli/reference), [OpenCode CLI](https://opencode.ai/docs/cli/).
 
@@ -115,4 +115,4 @@ Native credentials and history live in the service user's home, so production an
 | Instruction-discovery checks | Verify that each tool reads repository guidance files (such as `CLAUDE.md` or `AGENTS.md`) from every extra directory. |
 | Multi-repo for OpenCode | Enable once a supported cross-directory mechanism is verified (for example, scoped `external_directory` permission rules delivered per launch). |
 | OpenCode instructions and resume | Deliver finding instructions and capture the session ID once OpenCode offers a documented per-launch mechanism (for example, through its plugin hooks or server API). |
-| Codex native resume | Capture the session ID through a documented mechanism, such as a trusted `SessionStart` hook that reports `session_id` to the manager, or a future option to pre-assign it; then offer exact-ID `codex resume <id>`. |
+| Codex session capture through a documented API | Replace reading session files with a documented mechanism (a trusted `SessionStart` hook, or a future option to pre-assign the ID). |

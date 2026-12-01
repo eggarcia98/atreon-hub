@@ -19,6 +19,7 @@ base64.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
 tower-http.workspace = true

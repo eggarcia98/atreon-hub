@@ -97,20 +97,33 @@ fn fake_codex(dir: &Path) -> Codex {
     let bin = home.join(".local/bin");
     fs::create_dir_all(&bin).unwrap();
     let script = bin.join("codex");
+    // Like Codex, a new conversation records a session file whose first
+    // line names its ID and working directory.
+    let sessions = home.join(".codex/sessions");
     fs::write(
         &script,
-        "#!/bin/sh\n\
+        format!(
+            "#!/bin/sh\n\
          if [ \"$1\" = --version ]; then echo 'codex-cli 0.172.0'; exit 0; fi\n\
          if [ \"$1 $2\" = 'login status' ]; then exit 0; fi\n\
+         if [ \"$1\" != resume ]; then\n\
+           d={sessions}/$(date -u +%Y/%m/%d); mkdir -p $d\n\
+           printf '{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{CODEX_ID}\",\"timestamp\":\"%s\",\"cwd\":\"%s\"}}}}\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$(pwd)\" > $d/rollout-test-{CODEX_ID}.jsonl\n\
+         fi\n\
          for a in \"$@\"; do printf 'ARG[%s]\\n' \"$a\"; done\n\
          printf 'CWD:%s|\\n' \"$(pwd)\"\n\
          printf 'AIMCONFIG:%s|\\n' \"$ATREON_CONFIG\"\n\
          read line\n",
+            sessions = sessions.display()
+        ),
     )
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     detect_retrying(|| Codex::detect(&home))
 }
+
+/// The conversation ID the fake Codex records.
+const CODEX_ID: &str = "01a22f6a-a85f-7a20-af57-7a62e4f3d7ca";
 
 /// A stand-in for OpenCode: answers `--version`, then shows its arguments.
 fn fake_opencode(dir: &Path) -> OpenCode {
@@ -195,6 +208,7 @@ async fn start() -> Server {
         },
         tools,
     );
+    atreon_api::spawn_session_linker(state.clone());
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -932,7 +946,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
     assert_eq!(codex["name"], "codex");
     assert_eq!(codex["version"], "0.172.0");
     assert_eq!(codex["credentials_found"], true);
-    assert_eq!(codex["supports_resume"], false);
+    assert_eq!(codex["supports_resume"], true);
     assert_eq!(codex["supports_initial_prompt"], true);
 
     server.ready_task().await;
@@ -995,22 +1009,35 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
         .post(&format!("/runs/{run_id}/stop"), json!({}))
         .await;
 
-    // No native ID is recorded, so the session cannot be resumed.
+    // The server links the session to the conversation Codex recorded in
+    // the anchor worktree, then resumes it by that exact ID.
+    let mut linked = Value::Null;
+    for _ in 0..50 {
+        let (_, sessions) = server.get(&format!("/tasks/{task}/sessions")).await;
+        linked = sessions[0]["native_session_id"].clone();
+        if !linked.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(linked, CODEX_ID);
     let (_, sessions) = server.get(&format!("/tasks/{task}/sessions")).await;
-    assert_eq!(sessions[0]["native_session_id"], Value::Null);
-    let sid = sessions[0]["id"].as_str().unwrap();
-    let (s, b) = server
-        .post(
-            &format!("/tasks/{task}/runs"),
-            json!({"tool": "codex", "resume_session": sid, "idempotency_key": "x2",
-                   "rows": 24, "cols": 80}),
-        )
+    let sid = sessions[0]["id"].as_str().unwrap().to_owned();
+    let resumed = launch_body(
+        &server,
+        task,
+        json!({"tool": "codex", "resume_session": sid, "idempotency_key": "x2",
+               "rows": 40, "cols": 200}),
+    )
+    .await;
+    assert_eq!(resumed["session_run"], 2);
+    let resumed_id = resumed["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &resumed_id, "AIMCONFIG:").await;
+    assert!(screen.contains("ARG[resume]"), "{screen}");
+    assert!(screen.contains(&format!("ARG[{CODEX_ID}]")), "{screen}");
+    server
+        .post(&format!("/runs/{resumed_id}/stop"), json!({}))
         .await;
-    assert_eq!(s, 422, "{b}");
-    assert!(
-        b["error"]["message"].as_str().unwrap().contains("/resume"),
-        "{b}"
-    );
 }
 
 /// The worktree path of `repo` for the run's task (its cwd's sibling).
