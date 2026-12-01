@@ -17,7 +17,10 @@
 //!   `opencode session list --format json`, run in the session's anchor
 //!   worktree (OpenCode lists sessions per directory; see
 //!   [`OpenCode::sessions_started_in`]). Resume runs `opencode --session
-//!   <id>`.
+//!   <id>`. The TUI ignores `--prompt` when it resumes (verified with
+//!   1.19.6), so a handoff into a resumed session runs two steps in the
+//!   same terminal: `opencode run --session <id> <text>` sends it, then
+//!   `opencode --session <id>` opens the TUI on that conversation.
 //! - Updates follow the service user's `update` setting (default: notify
 //!   before installing); the version is re-read before every launch.
 
@@ -147,30 +150,56 @@ impl OpenCode {
                 mode: "access to other task worktrees (choose anchor-only access)",
             });
         }
-        let mut args: Vec<OsString> = Vec::new();
-        if let SessionMode::Resume { native_id } = mode {
-            if !valid_session_id(native_id) {
-                return Err(AdapterError::InvalidPrompt {
-                    what: "OpenCode session ID",
-                    reason: "not an OpenCode session ID",
-                });
-            }
-            args.push("--session".into());
-            args.push(native_id.into());
-        }
         if let Some(initial) = &prompts.initial {
             check_prompt("initial prompt", initial)?;
-            args.push("--prompt".into());
-            args.push(initial.into());
+        }
+        let mut program = self.program.clone();
+        let mut args: Vec<OsString> = Vec::new();
+        match (mode, &prompts.initial) {
+            (SessionMode::Resume { native_id }, initial) => {
+                if !valid_session_id(native_id) {
+                    return Err(AdapterError::InvalidPrompt {
+                        what: "OpenCode session ID",
+                        reason: "not an OpenCode session ID",
+                    });
+                }
+                match initial {
+                    // Send the handoff with `run`, then open the TUI on the
+                    // same conversation. The text, program and ID are
+                    // positional parameters of the script, never shell text.
+                    Some(text) => {
+                        program = PathBuf::from("/bin/sh");
+                        args.extend([
+                            "-c".into(),
+                            HANDOFF_THEN_TUI.into(),
+                            "atreon-opencode-handoff".into(),
+                            self.program.clone().into_os_string(),
+                            native_id.into(),
+                            text.into(),
+                        ]);
+                    }
+                    None => args.extend(["--session".into(), native_id.into()]),
+                }
+            }
+            (SessionMode::New { .. }, Some(text)) => {
+                args.push("--prompt".into());
+                args.push(text.into());
+            }
+            (SessionMode::New { .. }, None) => {}
         }
         Ok(LaunchCommand {
-            program: self.program.clone(),
+            program,
             args,
             env: base_env(),
             version: Some(self.version.clone()),
         })
     }
 }
+
+/// Sends a handoff to an existing session, then opens the TUI on it, even
+/// if sending failed (the operator can repeat it there). `$1` is the
+/// OpenCode executable, `$2` the session ID, `$3` the message.
+const HANDOFF_THEN_TUI: &str = r#""$1" run --session "$2" "$3"; exec "$1" --session "$2""#;
 
 /// How long `opencode session list` may take.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -327,15 +356,30 @@ mod tests {
             .iter()
             .map(|a| a.to_str().unwrap().to_owned())
             .collect();
+        let program = oc.program().display().to_string();
         assert_eq!(
             args,
             [
-                "--session",
+                "-c",
+                HANDOFF_THEN_TUI,
+                "atreon-opencode-handoff",
+                program.as_str(),
                 "ses_dcfb5d021ffeVS3gzFmVaYE9Yd",
-                "--prompt",
                 "Handoff for task-3: x"
             ]
         );
+        assert_eq!(
+            oc.command(&resume, &[], &prompts).unwrap().program,
+            PathBuf::from("/bin/sh")
+        );
+        let plain: Vec<_> = oc
+            .command(&resume, &[], &Prompts::default())
+            .unwrap()
+            .args
+            .iter()
+            .map(|a| a.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(plain, ["--session", "ses_dcfb5d021ffeVS3gzFmVaYE9Yd"]);
         for bad in ["--last", "ses_", "ses_a b", "x"] {
             let mode = SessionMode::Resume {
                 native_id: bad.into(),
