@@ -1,4 +1,4 @@
-// Minimal hash router: #/tasks, #/tasks/12, #/runs/<id>, #/repositories.
+// Minimal hash router: #/tasks, #/tasks/12, #/runs/<id>, #/repositories, #/agents.
 
 function current(): string {
   return location.hash.replace(/^#/, '') || '/tasks';

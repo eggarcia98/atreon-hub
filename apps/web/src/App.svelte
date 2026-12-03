@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { ApiError, api, clearToken, errorMessage, getToken, type Instance } from './lib/api';
   import { route } from './lib/router.svelte';
+  import Agents from './routes/Agents.svelte';
   import Login from './routes/Login.svelte';
   import Repositories from './routes/Repositories.svelte';
   import RunView from './routes/RunView.svelte';
@@ -79,8 +80,9 @@
       <span class="instance" title="Instance {instance.id}">{instance.name}</span>
     </div>
     <nav>
-      <a href="#/tasks" class:active={parts[0] !== 'repositories'}>Tasks</a>
+      <a href="#/tasks" class:active={parts[0] !== 'repositories' && parts[0] !== 'agents'}>Tasks</a>
       <a href="#/repositories" class:active={parts[0] === 'repositories'}>Repositories</a>
+      <a href="#/agents" class:active={parts[0] === 'agents'}>Agents</a>
     </nav>
     <button onclick={signOut}>Disconnect</button>
   </header>
@@ -89,6 +91,8 @@
   <main class:wide={parts[0] === 'runs'}>
     {#if parts[0] === 'repositories'}
       <Repositories />
+    {:else if parts[0] === 'agents'}
+      <Agents />
     {:else if parts[0] === 'tasks' && parts[1]}
       {#key parts[1]}
         <TaskDetail id={Number(parts[1])} />

@@ -15,7 +15,8 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dto::{
     BranchDto, CreateRepository, CreateTask, DeletePlanDto, DeleteTask, InstanceDto, Launch,
-    OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone, RunDto, SessionDto, TaskDto, ToolDto,
+    OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone, RunDto, SessionDto, SkillDto,
+    SkillRootDto, SkillsDto, TaskDto, ToolDto,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, findings, terminal};
@@ -58,6 +59,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             post(findings::preview_handoff),
         )
         .route("/tools", get(list_tools))
+        .route("/skills", get(list_skills))
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
         // Applies to every route above; the terminal route below
@@ -752,6 +754,36 @@ fn adapter_error(e: atreon_adapters::AdapterError) -> ApiError {
         | atreon_adapters::AdapterError::InvalidPrompt { .. } => ApiError::invalid(e.to_string()),
         _ => ApiError::new(StatusCode::CONFLICT, "tool_unavailable", e.to_string()),
     }
+}
+
+/// The global skills each agent can see, read from their folders.
+async fn list_skills(State(state): State<AppState>) -> Result<Json<SkillsDto>, ApiError> {
+    blocking(&state, |inner| {
+        let home = &inner.tools.home;
+        let roots = atreon_adapters::skill_roots(home, inner.tools.config_home.as_deref());
+        let skills = atreon_adapters::scan_skills(home, &roots);
+        Ok(Json(SkillsDto {
+            roots: roots
+                .into_iter()
+                .map(|r| SkillRootDto {
+                    path: r.display,
+                    tools: r.tools,
+                    exists: r.exists,
+                })
+                .collect(),
+            skills: skills
+                .into_iter()
+                .map(|s| SkillDto {
+                    name: s.name,
+                    description: s.description,
+                    locations: s.locations,
+                    tools: s.tools,
+                    problems: s.problems,
+                })
+                .collect(),
+        }))
+    })
+    .await
 }
 
 async fn list_tools(State(state): State<AppState>) -> Result<Json<Vec<ToolDto>>, ApiError> {

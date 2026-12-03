@@ -90,6 +90,29 @@ export type Tool = {
   problem: string | null;
 };
 
+/** A folder where agents look for global skills. */
+export type SkillRoot = { path: string; tools: string[]; exists: boolean };
+
+/** One skill name, every folder it is in, and the agents that see it. */
+export type Skill = {
+  name: string;
+  description: string | null;
+  locations: string[];
+  tools: string[];
+  problems: string[];
+};
+
+export type Skills = { roots: SkillRoot[]; skills: Skill[] };
+
+/** The native agents, in display order (the shell is not an agent). */
+export const AGENTS = ['claude-code', 'codex', 'opencode'] as const;
+export const AGENT_LABELS: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  shell: 'Shell',
+};
+
 export type SessionScope = 'task' | 'anchor';
 
 export type Session = {
@@ -362,6 +385,7 @@ export const api = {
     },
   ) => request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
+  skills: () => request<Skills>('GET', '/skills'),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
   /** Opens the task's console: a shell in one worktree, beside the agent. */
   openConsole: (taskId: number, anchor: string, idempotencyKey: string) =>

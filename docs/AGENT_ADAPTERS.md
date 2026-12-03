@@ -89,6 +89,23 @@ Verified end to end on the development instance with OpenCode 1.19.6 (launch, ha
 | Approvals | No `--auto` or other approval option is passed; OpenCode applies the service user's permission configuration. |
 | Resume | A new session's ID cannot be assigned at launch, so the server links it afterwards with OpenCode's own command: every 12 seconds, for sessions up to two hours old that have no native ID, it runs `opencode session list --format json -n 20` in the session's anchor worktree (OpenCode lists sessions per directory; the command has a 10-second timeout) and records the earliest conversation created there after the session, not linked to another session. Resume runs `opencode --session <id>`. The TUI ignores `--prompt` when it resumes (verified with 1.19.6), so a handoff into a resumed session runs two steps in the same terminal: `opencode run --session <id> <text>` sends it (the reply streams in the terminal; tools that need approval cannot be approved in this step), then `opencode --session <id>` opens the TUI on that conversation. The steps run through `/bin/sh -c` with the executable, ID and text as positional parameters, never as shell text. |
 
+## Global skills
+
+The Agents page lists the skills in the service user's global skill folders and which agents can see each one. A skill is a directory with a `SKILL.md` whose YAML front matter gives `name` and `description`; only direct children of a folder count, and hidden entries and folders without a `SKILL.md` (for example Claude Code's own `synced/`) are skipped. Skills with the same `name` in several folders are shown as one row with every location. Skill files are read as data and never executed.
+
+| Folder | Read by | Source |
+|---|---|---|
+| `~/.claude/skills/<name>/SKILL.md` | Claude Code; OpenCode (compatibility) | Verified on the server with Claude Code 2.1.335; OpenCode documentation |
+| `~/.agents/skills/<name>/SKILL.md` | Codex; OpenCode (compatibility) | Codex and OpenCode documentation |
+| `/etc/codex/skills/<name>/SKILL.md` | Codex (all users) | Codex documentation |
+| `$XDG_CONFIG_HOME/opencode/skills/<name>/SKILL.md` (default `~/.config`) | OpenCode | OpenCode documentation |
+
+Limitations, shown here rather than guessed:
+
+- The Codex and OpenCode folders come from their current documentation and still need to be confirmed against the tested versions (Codex 0.172.0, OpenCode 1.19.6). Older Codex releases used `~/.codex/skills`; it is not listed until a tested version is shown to read it.
+- Project skills (`.claude/skills`, `.agents/skills`, `.opencode/skills` inside a repository), plugin skills, skills bundled inside a tool, extra paths from a tool's configuration and skills a tool disables in its configuration are not shown.
+- OpenCode also accepts loose `*.md` files in a skills folder; only `<name>/SKILL.md` directories are listed.
+
 ## Version policy (MVP)
 
 - Resolve the executable to its real absolute path once per launch and record the path and `--version` output with the run. Claude Code's native installer places a symlink in `~/.local/bin/` that points into a versions directory; recording the resolved path shows which version actually ran.

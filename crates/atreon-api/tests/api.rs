@@ -23,7 +23,7 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
 struct Server {
-    _tmp: TempDir,
+    tmp: TempDir,
     addr: SocketAddr,
     token: String,
     origin: PathBuf,
@@ -206,6 +206,8 @@ async fn start() -> Server {
             program: PathBuf::from("/opt/aim/bin/atreon"),
             config: PathBuf::from("/etc/aim/dev.toml"),
         }),
+        home: tmp.path().join("skills-home"),
+        config_home: None,
     };
     let state = AppState::new(
         workspace,
@@ -231,7 +233,7 @@ async fn start() -> Server {
         },
     ));
     Server {
-        _tmp: tmp,
+        tmp,
         addr,
         token: config.auth.token.expose().to_owned(),
         origin,
@@ -1380,4 +1382,32 @@ async fn a_console_runs_beside_the_agent() {
         )
         .await;
     assert!(s >= 400);
+}
+
+#[tokio::test]
+async fn skills_list_who_can_see_each_skill() {
+    let server = start().await;
+    let home = server.tmp.path().join("skills-home");
+    let skill = home.join(".agents/skills/release-notes");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: release-notes\ndescription: Drafts release notes\n---\nBody\n",
+    )
+    .unwrap();
+
+    let (s, body) = server.get("/skills").await;
+    assert_eq!(s, 200, "{body}");
+    let roots = body["roots"].as_array().unwrap();
+    assert!(
+        roots
+            .iter()
+            .any(|r| r["path"] == "~/.claude/skills" && r["exists"] == false)
+    );
+    let skills = body["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), 1, "{body}");
+    assert_eq!(skills[0]["name"], "release-notes");
+    assert_eq!(skills[0]["description"], "Drafts release notes");
+    assert_eq!(skills[0]["locations"][0], "~/.agents/skills/release-notes");
+    assert_eq!(skills[0]["tools"], json!(["codex", "opencode"]));
 }

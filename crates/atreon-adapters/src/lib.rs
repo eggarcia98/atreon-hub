@@ -9,6 +9,7 @@ mod claude;
 mod codex;
 mod opencode;
 mod shell;
+mod skills;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ pub use claude::{ClaudeCode, TESTED_CLAUDE_VERSIONS};
 pub use codex::{Codex, CodexSession, TESTED_CODEX_VERSIONS};
 pub use opencode::{OpenCode, OpenCodeSession, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
+pub use skills::{Skill, SkillRoot, scan as scan_skills, skill_roots};
 
 /// Tool name of the built-in shell.
 pub const SHELL: &str = "shell";

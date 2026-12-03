@@ -330,6 +330,29 @@ pub(crate) struct OpenConsole {
     pub cols: u16,
 }
 
+#[derive(Serialize)]
+pub(crate) struct SkillRootDto {
+    pub path: String,
+    pub tools: Vec<&'static str>,
+    pub exists: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SkillDto {
+    pub name: String,
+    pub description: Option<String>,
+    pub locations: Vec<String>,
+    pub tools: Vec<&'static str>,
+    pub problems: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SkillsDto {
+    /// Where each agent looks for global skills.
+    pub roots: Vec<SkillRootDto>,
+    pub skills: Vec<SkillDto>,
+}
+
 fn default_true() -> bool {
     true
 }

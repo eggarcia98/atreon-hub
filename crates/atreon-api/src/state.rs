@@ -42,6 +42,10 @@ pub struct Tools {
     /// `None` disables finding instructions and `ATREON_CONFIG` for
     /// agents.
     pub agent_cli: Option<AgentCli>,
+    /// Home of the service user, where the agents' global skills live.
+    pub home: PathBuf,
+    /// `$XDG_CONFIG_HOME` of the service user, if set.
+    pub config_home: Option<PathBuf>,
 }
 
 impl Tools {
@@ -53,6 +57,10 @@ impl Tools {
             codex: Codex::detect(home).map_err(|e| e.to_string()),
             opencode: OpenCode::detect(home).map_err(|e| e.to_string()),
             agent_cli,
+            home: home.to_path_buf(),
+            config_home: std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute()),
         }
     }
 }
