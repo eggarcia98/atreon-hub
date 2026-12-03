@@ -10,6 +10,8 @@
   let error = $state('');
   let loading = $state(true);
   let filter = $state('');
+  // Agent cards whose details (program, skill folders) are shown.
+  let details = $state<Record<string, boolean>>({});
 
   const agents = $derived(
     AGENTS.map((name) => tools.find((t) => t.name === name)).filter((t): t is Tool => !!t),
@@ -70,11 +72,27 @@
             >
           {/if}
         </p>
-        <p class="mono muted path">{t.program}</p>
       {:else}
         <p><span class="badge">not installed</span></p>
       {/if}
       {#if t.problem}<p class="muted small">{t.problem}</p>{/if}
+      <button class="link small" onclick={() => (details[t.name] = !details[t.name])}>
+        {details[t.name] ? 'Hide details' : 'Show details'}
+      </button>
+      {#if details[t.name]}
+        <dl class="small">
+          {#if t.program}
+            <dt>Program</dt>
+            <dd class="mono">{t.program}</dd>
+          {/if}
+          <dt>Global skill folders</dt>
+          {#each skills.roots.filter((r) => r.tools.includes(t.name)) as r (r.path)}
+            <dd class="mono" class:muted={!r.exists}>
+              {r.path}{r.exists ? '' : ' (not created)'}
+            </dd>
+          {/each}
+        </dl>
+      {/if}
     </div>
   {/each}
 </div>
@@ -84,21 +102,8 @@
     <h2>Global skills</h2>
     <input bind:value={filter} placeholder="Filter skills" aria-label="Filter skills" />
   </div>
-  <p class="muted small">
-    Skills in the service user's folders, visible in every task. Where each agent looks:
-  </p>
-  <ul class="roots">
-    {#each skills.roots as r (r.path)}
-      <li class:missing={!r.exists}>
-        <span class="mono">{r.path}</span>
-        {#each r.tools as tool (tool)}<AgentIcon {tool} />{/each}
-        {#if !r.exists}<span class="muted small">(no folder)</span>{/if}
-      </li>
-    {/each}
-  </ul>
-
   {#if skills.skills.length === 0}
-    <p class="muted">{loading ? 'Loading…' : 'No global skills found.'}</p>
+    <p class="muted">{loading ? 'Loading…' : 'No skills registered.'}</p>
   {:else}
     <table>
       <thead>
@@ -164,34 +169,30 @@
     gap: 8px;
   }
 
-  .path {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: block !important;
+  button.link {
+    border: none;
+    background: none;
+    padding: 0;
+    margin-top: 10px;
+    color: var(--accent);
+  }
+
+  dl {
+    margin: 8px 0 0;
+  }
+
+  dt {
+    color: var(--muted);
+    margin-top: 6px;
+  }
+
+  dd {
+    margin: 2px 0 0;
+    overflow-wrap: anywhere;
   }
 
   .small {
     font-size: 12.5px;
-  }
-
-  .roots {
-    list-style: none;
-    padding: 0;
-    margin: 0 0 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .roots li {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .roots li.missing .mono {
-    color: var(--muted);
   }
 
   .icons {
