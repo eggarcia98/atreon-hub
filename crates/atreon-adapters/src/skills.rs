@@ -508,44 +508,71 @@ pub fn read_skill(
     })
 }
 
+/// What saving or deleting a skill changed, as shown to the operator.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillChange {
+    /// Skill directories written.
+    pub written: Vec<String>,
+    /// Skill directories removed.
+    pub removed: Vec<String>,
+}
+
+/// The agent a copy is written for: the first tool of its folder. OpenCode
+/// also reads Claude Code's and Codex's folders, so it is not their owner.
+fn owner(found: &Found) -> &'static str {
+    found.root.tools[0]
+}
+
 /// Saves a skill: rewrites the description and instructions in every copy
-/// in the service user's home, keeping its other front matter fields, and
-/// writes new copies for agents that did not see it. Refused when any copy
-/// changed since `version` was read. Access is never removed here.
+/// in the service user's home, keeping its other front matter fields. An
+/// agent in `tools` that does not see the skill gets a new copy; an agent
+/// left out of `tools` loses the copy written for it. Refused when any copy
+/// changed since `version` was read.
 pub fn update_skill(
     home: &Path,
     config_home: Option<&Path>,
     name: &str,
     update: &SkillUpdate<'_>,
-) -> Result<Vec<String>, SkillError> {
+) -> Result<SkillChange, SkillError> {
     let detail = read_skill(home, config_home, name)?;
     if detail.version != update.version {
         return Err(SkillError::Changed(name.to_owned()));
     }
     let description = check_text(update.description, update.body)?;
+    // Checks that `tools` is not empty and names known agents.
+    skill_destinations(home, config_home, update.tools)?;
+    let wants = |t: &str| update.tools.iter().any(|x| x == t);
     let roots = skill_roots(home, config_home);
     let found = find_copies(home, &roots, name);
-    let editable: Vec<&Found> = found.iter().filter(|f| !f.read_only).collect();
-    let Some(template) = editable.first() else {
+    let Some(template) = found.iter().find(|f| !f.read_only) else {
         return Err(SkillError::Invalid(format!(
             "{name} is installed only outside the service user's home and cannot be edited here"
         )));
     };
 
-    // New copies for agents that do not see the skill yet.
-    let seen: Vec<&str> = found.iter().flat_map(|f| f.root.tools.clone()).collect();
-    let wanted: Vec<String> = update
+    // Copies written for agents the operator left out are removed.
+    let (removing, kept): (Vec<&Found>, Vec<&Found>) = found.iter().partition(|f| !wants(owner(f)));
+    if let Some(f) = removing.iter().find(|f| f.read_only) {
+        return Err(SkillError::Invalid(format!(
+            "{} reads {name} from {}, outside the service user's home; the hub does not change it",
+            owner(f),
+            display(home, &f.dir)
+        )));
+    }
+
+    // New copies for chosen agents that would not see the skill.
+    let missing: Vec<String> = update
         .tools
         .iter()
-        .filter(|t| !seen.contains(&t.as_str()))
+        .filter(|t| !kept.iter().any(|f| f.root.tools.contains(&t.as_str())))
         .cloned()
         .collect();
-    let new_roots: Vec<SkillRoot> = if wanted.is_empty() {
+    let new_roots: Vec<SkillRoot> = if missing.is_empty() {
         Vec::new()
     } else {
-        skill_destinations(home, config_home, &wanted)?
+        skill_destinations(home, config_home, &missing)?
             .into_iter()
-            .filter(|r| !found.iter().any(|f| f.root.path == r.path))
+            .filter(|r| !kept.iter().any(|f| f.root.path == r.path))
             .collect()
     };
     if !new_roots.is_empty() && detail.copies.iter().any(|c| c.has_other_files) {
@@ -568,10 +595,11 @@ pub fn update_skill(
         .unwrap_or_else(|| vec![format!("name: {name}")]);
     let text = compose(&front, description, update.body);
 
-    let mut written = Vec::new();
-    for f in &editable {
+    // Write first, remove last, so a failure never leaves fewer copies.
+    let mut change = SkillChange::default();
+    for f in kept.iter().filter(|f| !f.read_only) {
         write_atomic(&f.dir.join("SKILL.md"), &text)?;
-        written.push(display(home, &f.dir));
+        change.written.push(display(home, &f.dir));
     }
     for root in &new_roots {
         let dir = root.path.join(name);
@@ -584,9 +612,56 @@ pub fn update_skill(
             source: e,
         })?;
         write_atomic(&dir.join("SKILL.md"), &text)?;
-        written.push(display(home, &dir));
+        change.written.push(display(home, &dir));
     }
-    Ok(written)
+    for f in removing {
+        remove_copy(&f.dir)?;
+        change.removed.push(display(home, &f.dir));
+    }
+    Ok(change)
+}
+
+/// Deletes every copy of a skill in the service user's home, with the
+/// files beside its `SKILL.md`. Copies outside the home (such as
+/// `/etc/codex/skills`) are kept. Refused when any copy changed since
+/// `version` was read.
+pub fn delete_skill(
+    home: &Path,
+    config_home: Option<&Path>,
+    name: &str,
+    version: &str,
+) -> Result<SkillChange, SkillError> {
+    let detail = read_skill(home, config_home, name)?;
+    if detail.version != version {
+        return Err(SkillError::Changed(name.to_owned()));
+    }
+    let roots = skill_roots(home, config_home);
+    let found = find_copies(home, &roots, name);
+    if found.iter().all(|f| f.read_only) {
+        return Err(SkillError::Invalid(format!(
+            "{name} is installed only outside the service user's home and cannot be deleted here"
+        )));
+    }
+    let mut change = SkillChange::default();
+    for f in found.iter().filter(|f| !f.read_only) {
+        remove_copy(&f.dir)?;
+        change.removed.push(display(home, &f.dir));
+    }
+    Ok(change)
+}
+
+/// Removes one skill directory. A link is removed, not what it points to.
+fn remove_copy(dir: &Path) -> Result<(), SkillError> {
+    let io = |source| SkillError::Io {
+        path: dir.to_path_buf(),
+        source,
+    };
+    let meta = std::fs::symlink_metadata(dir).map_err(io)?;
+    if meta.file_type().is_symlink() {
+        std::fs::remove_file(dir).map_err(io)
+    } else {
+        std::fs::remove_dir_all(dir).map_err(io)
+    }
 }
 
 /// Replaces `path` with `text` through a temporary file in the same folder.
@@ -853,8 +928,9 @@ mod tests {
             tools: &all,
             version: &detail.version,
         };
-        let written = update_skill(h, None, "review", &update).unwrap();
-        assert_eq!(written.len(), 2);
+        let change = update_skill(h, None, "review", &update).unwrap();
+        assert_eq!(change.written.len(), 2);
+        assert!(change.removed.is_empty());
         let text = std::fs::read_to_string(h.join(".agents/skills/review/SKILL.md")).unwrap();
         assert_eq!(
             text,
@@ -889,9 +965,9 @@ mod tests {
             tools: &all,
             version: &detail.version,
         };
-        let written = update_skill(h, None, "notes", &update).unwrap();
+        let change = update_skill(h, None, "notes", &update).unwrap();
         assert_eq!(
-            written,
+            change.written,
             ["~/.claude/skills/notes", "~/.agents/skills/notes"]
         );
         let skills = scan(h, &skill_roots(h, None));
@@ -909,6 +985,71 @@ mod tests {
             update_skill(h, None, "notes", &update),
             Err(SkillError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn editing_can_take_access_away() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let text = "---\nname: notes\ndescription: Takes notes\n---\nBody\n";
+        skill(&h.join(".claude/skills"), "notes", text);
+        skill(&h.join(".agents/skills"), "notes", text);
+        std::fs::write(h.join(".claude/skills/notes/run.sh"), "echo").unwrap();
+
+        // Claude Code left out: its copy goes, with the files beside it.
+        let detail = read_skill(h, None, "notes").unwrap();
+        let codex = tools(&[CODEX, OPENCODE]);
+        let update = SkillUpdate {
+            description: "Takes notes",
+            body: "Body\n",
+            tools: &codex,
+            version: &detail.version,
+        };
+        let change = update_skill(h, None, "notes", &update).unwrap();
+        assert_eq!(change.written, ["~/.agents/skills/notes"]);
+        assert_eq!(change.removed, ["~/.claude/skills/notes"]);
+        assert!(!h.join(".claude/skills/notes").exists());
+
+        // OpenCode only: it gets its own copy before Codex's is removed.
+        let detail = read_skill(h, None, "notes").unwrap();
+        let opencode = tools(&[OPENCODE]);
+        let update = SkillUpdate {
+            tools: &opencode,
+            version: &detail.version,
+            ..update
+        };
+        let change = update_skill(h, None, "notes", &update).unwrap();
+        assert_eq!(change.written, ["~/.config/opencode/skills/notes"]);
+        assert_eq!(change.removed, ["~/.agents/skills/notes"]);
+        let skills = scan(h, &skill_roots(h, None));
+        assert_eq!(skills[0].tools, [OPENCODE]);
+    }
+
+    #[test]
+    fn deletes_every_copy_in_the_home() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let text = "---\nname: notes\ndescription: Takes notes\n---\nBody\n";
+        skill(&h.join(".claude/skills"), "notes", text);
+        skill(&h.join(".agents/skills"), "notes", text);
+        skill(
+            &h.join(".claude/skills"),
+            "other",
+            text.replace("notes", "other").as_str(),
+        );
+        assert!(matches!(
+            delete_skill(h, None, "notes", "stale"),
+            Err(SkillError::Changed(_))
+        ));
+        let detail = read_skill(h, None, "notes").unwrap();
+        let change = delete_skill(h, None, "notes", &detail.version).unwrap();
+        assert_eq!(
+            change.removed,
+            ["~/.claude/skills/notes", "~/.agents/skills/notes"]
+        );
+        let skills = scan(h, &skill_roots(h, None));
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].name, "other");
     }
 
     #[test]

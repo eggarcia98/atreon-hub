@@ -114,6 +114,9 @@ export type SkillDetail = {
   version: string;
 };
 
+/** Skill directories written and removed by a save or delete. */
+export type SkillChange = { written: string[]; removed: string[] };
+
 /** The native agents, in display order (the shell is not an agent). */
 export const AGENTS = ['claude-code', 'codex', 'opencode'] as const;
 export const AGENT_LABELS: Record<string, string> = {
@@ -400,11 +403,18 @@ export const api = {
   createSkill: (skill: { name: string; description: string; body: string; tools: string[] }) =>
     request<{ locations: string[] }>('POST', '/skills', skill),
   skill: (name: string) => request<SkillDetail>('GET', `/skills/${encodeURIComponent(name)}`),
-  /** Saves every copy and gives the skill to more agents; `version` is from `skill()`. */
+  /**
+   * Saves every copy and gives the skill to exactly the chosen agents: new
+   * copies for new agents, removed copies for agents left out. `version`
+   * is from `skill()`.
+   */
   updateSkill: (
     name: string,
     update: { description: string; body: string; tools: string[]; version: string },
-  ) => request<{ locations: string[] }>('PUT', `/skills/${encodeURIComponent(name)}`, update),
+  ) => request<SkillChange>('PUT', `/skills/${encodeURIComponent(name)}`, update),
+  /** Deletes every copy in the service user's home; `version` is from `skill()`. */
+  deleteSkill: (name: string, version: string) =>
+    request<SkillChange>('DELETE', `/skills/${encodeURIComponent(name)}`, { version }),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
   /** Opens the task's console: a shell in one worktree, beside the agent. */
   openConsole: (taskId: number, anchor: string, idempotencyKey: string) =>

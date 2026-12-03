@@ -1454,10 +1454,45 @@ async fn skills_can_be_edited() {
     let (s, body) = server.put("/skills/notes", save.clone()).await;
     assert_eq!(s, 200, "{body}");
     assert_eq!(
-        body["locations"],
+        body["written"],
         json!(["~/.claude/skills/notes", "~/.agents/skills/notes"])
     );
     let (s, _) = server.put("/skills/notes", save).await;
     assert_eq!(s, 409, "a stale version is refused");
     assert_eq!(server.get("/skills/missing").await.0, 404);
+
+    // Claude Code left out: its copy is removed.
+    let (_, detail) = server.get("/skills/notes").await;
+    let save = json!({"description": "Takes short notes", "body": "New\n",
+                      "tools": ["codex", "opencode"], "version": detail["version"]});
+    let (s, body) = server.put("/skills/notes", save).await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(body["removed"], json!(["~/.claude/skills/notes"]));
+}
+
+#[tokio::test]
+async fn skills_can_be_deleted() {
+    let server = start().await;
+    let (s, _) = server
+        .post(
+            "/skills",
+            json!({"name": "notes", "description": "Takes notes", "body": "Body\n",
+                   "tools": ["claude-code", "codex"]}),
+        )
+        .await;
+    assert_eq!(s, 201);
+    let (s, _) = server
+        .delete("/skills/notes", json!({"version": "stale"}))
+        .await;
+    assert_eq!(s, 409, "a stale version is refused");
+    let (_, detail) = server.get("/skills/notes").await;
+    let (s, body) = server
+        .delete("/skills/notes", json!({"version": detail["version"]}))
+        .await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(
+        body["removed"],
+        json!(["~/.claude/skills/notes", "~/.agents/skills/notes"])
+    );
+    assert_eq!(server.get("/skills/notes").await.0, 404);
 }

@@ -408,6 +408,30 @@ pub(crate) struct UpdateSkill {
     pub version: String,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct DeleteSkill {
+    /// `SkillDetail::version` the operator confirmed.
+    pub version: String,
+}
+
+/// What saving or deleting a skill changed.
+#[derive(Serialize)]
+pub(crate) struct SkillChangeDto {
+    /// Skill directories written, as shown to the operator.
+    pub written: Vec<String>,
+    /// Skill directories removed.
+    pub removed: Vec<String>,
+}
+
+impl From<atreon_adapters::SkillChange> for SkillChangeDto {
+    fn from(c: atreon_adapters::SkillChange) -> Self {
+        Self {
+            written: c.written,
+            removed: c.removed,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct CreatedSkillDto {
     /// Skill directories written, as shown to the operator.

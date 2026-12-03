@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { AGENT_LABELS, AGENTS, api, errorMessage, type Skills, type Tool } from '../lib/api';
   import AddSkillModal from '../lib/AddSkillModal.svelte';
+  import DeleteSkillModal from '../lib/DeleteSkillModal.svelte';
   import AgentIcon from '../lib/AgentIcon.svelte';
 
   let tools = $state<Tool[]>([]);
@@ -15,6 +16,7 @@
   let details = $state<Record<string, boolean>>({});
   let adding = $state(false);
   let editing = $state<string | null>(null);
+  let deleting = $state<string | null>(null);
 
   const agents = $derived(
     AGENTS.map((name) => tools.find((t) => t.name === name)).filter((t): t is Tool => !!t),
@@ -130,7 +132,7 @@
             <td class="mono small">
               {#each s.locations as l (l)}<div>{l}</div>{/each}
             </td>
-            <td>
+            <td class="actions">
               <button
                 class="icon-button"
                 title="Edit {s.name}"
@@ -143,6 +145,23 @@
                     fill="none"
                     stroke="currentColor"
                     stroke-width="1.4"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+              <button
+                class="icon-button delete"
+                title="Delete {s.name}"
+                aria-label="Delete {s.name}"
+                onclick={() => (deleting = s.name)}
+              >
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <path
+                    d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5M6.8 7v4M9.2 7v4"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
                     stroke-linejoin="round"
                   />
                 </svg>
@@ -173,6 +192,17 @@
   />
 {/if}
 
+{#if deleting}
+  <DeleteSkillModal
+    name={deleting}
+    oncancel={() => (deleting = null)}
+    ondeleted={() => {
+      deleting = null;
+      void load();
+    }}
+  />
+{/if}
+
 <style>
   .tools {
     display: flex;
@@ -195,6 +225,19 @@
     border-color: var(--accent);
   }
 
+  .icon-button.delete:hover {
+    color: var(--danger);
+    border-color: var(--danger);
+  }
+
+  .actions {
+    white-space: nowrap;
+  }
+
+  .actions .icon-button + .icon-button {
+    margin-left: 6px;
+  }
+
   .head {
     display: flex;
     justify-content: space-between;
@@ -204,7 +247,7 @@
 
   .agents {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
     gap: 16px;
     margin-bottom: 16px;
   }

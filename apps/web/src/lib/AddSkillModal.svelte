@@ -2,7 +2,8 @@
   // Adds a global skill: the hub writes SKILL.md (front matter plus the
   // instructions) to the folders of the agents the operator chooses. An
   // existing skill is never replaced. With `editName`, edits that skill
-  // instead: every copy gets the new text, and more agents can be given it.
+  // instead: every copy gets the new text, and the agents with access are
+  // exactly the ones checked (unchecking one removes the copy written for it).
   import { onMount } from 'svelte';
   import { AGENT_LABELS, AGENTS, api, errorMessage, type SkillDetail, type Tool } from './api';
   import AgentIcon from './AgentIcon.svelte';
@@ -15,9 +16,15 @@
   }: { tools: Tool[]; editName?: string; onadded: () => void; oncancel: () => void } = $props();
 
   let detail = $state<SkillDetail | null>(null);
-  // Agents that already see the skill being edited; access is not removed here.
+  // Agents that already see the skill being edited.
   const hasAccess = $derived(new Set(detail?.copies.flatMap((c) => c.tools) ?? []));
   const otherFiles = $derived(!!detail?.copies.some((c) => c.has_other_files));
+  // A copy belongs to the first agent of its folder (OpenCode also reads
+  // Claude Code's and Codex's). Copies outside the home are never changed,
+  // so their agent keeps access.
+  const lockedBy = $derived(
+    new Set(detail?.copies.filter((c) => c.read_only).map((c) => c.tools[0]) ?? []),
+  );
 
   let name = $state('');
   let description = $state('');
@@ -101,6 +108,11 @@
   });
 
   const installed = (a: string) => !!tools.find((t) => t.name === a)?.available;
+
+  // Copies that saving removes: those of agents now left out.
+  const removing = $derived(
+    detail?.copies.filter((c) => !c.read_only && !(selected as readonly string[]).includes(c.tools[0])) ?? [],
+  );
 
   async function add() {
     busy = true;
@@ -198,20 +210,23 @@
       <legend>Agents with access</legend>
       {#each AGENTS as a (a)}
         {@const implied = a === 'opencode' && openCodeImplied}
-        {@const kept = hasAccess.has(a)}
+        {@const locked = lockedBy.has(a)}
+        {@const had = hasAccess.has(a)}
         <label class="check">
           <input
             type="checkbox"
-            checked={chosen[a] || implied || kept}
-            disabled={implied || kept || (!!detail && otherFiles)}
+            checked={chosen[a] || implied || locked}
+            disabled={implied || locked || (!!detail && otherFiles && !had)}
             onchange={(e) => (chosen[a] = e.currentTarget.checked)}
           />
           <AgentIcon tool={a} dim={!installed(a)} />
           <span>
             {AGENT_LABELS[a]}
             {#if !installed(a)}<span class="muted">(not installed)</span>{/if}
-            {#if kept}
-              <span class="muted">— has it</span>
+            {#if locked}
+              <span class="muted">— reads a copy the hub does not change</span>
+            {:else if detail && had && !selected.includes(a)}
+              <span class="warn-text">— loses access on save</span>
             {:else if implied}
               <span class="muted">— also reads Claude Code's and Codex's skills</span>
             {/if}
@@ -222,10 +237,7 @@
 
     {#if detail}
       <p class="muted small">
-        Saves every copy:
-        {#each detail.copies.filter((c) => !c.read_only) as c, i (c.location)}{i > 0 ? ', ' : ''}<span
-            class="mono">{c.location}</span
-          >{/each}. Other front matter fields are kept.
+        The new text is saved in every copy that stays. Other front matter fields are kept.
         {#if otherFiles}
           This skill has other files, so it can be given to more agents only by copying its folder by
           hand.
@@ -234,6 +246,14 @@
           Copies outside the service user's home are not changed.
         {/if}
       </p>
+      {#if removing.length > 0}
+        <p class="warn-text small">
+          Saving deletes
+          {#each removing as c, i (c.location)}{i > 0 ? ', ' : ''}<span class="mono"
+              >{c.location}</span
+            >{/each}{otherFiles ? ' with every file in it' : ''}.
+        </p>
+      {/if}
     {:else if destinations.length > 0 && validName}
       <p class="muted small">
         Saved as

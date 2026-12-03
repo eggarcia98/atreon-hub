@@ -15,9 +15,9 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dto::{
     BranchDto, CreateRepository, CreateSkill, CreateTask, CreatedSkillDto, DeletePlanDto,
-    DeleteTask, InstanceDto, Launch, OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone,
-    RunDto, SessionDto, SkillDetailDto, SkillDto, SkillRootDto, SkillsDto, TaskDto, ToolDto,
-    UpdateSkill,
+    DeleteSkill, DeleteTask, InstanceDto, Launch, OpenConsole, ReleasePlanDto, RepositoryDto,
+    RetryClone, RunDto, SessionDto, SkillChangeDto, SkillDetailDto, SkillDto, SkillRootDto,
+    SkillsDto, TaskDto, ToolDto, UpdateSkill,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, findings, terminal};
@@ -61,7 +61,10 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         )
         .route("/tools", get(list_tools))
         .route("/skills", get(list_skills).post(create_skill))
-        .route("/skills/{name}", get(get_skill).put(update_skill))
+        .route(
+            "/skills/{name}",
+            get(get_skill).put(update_skill).delete(delete_skill),
+        )
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
         // Applies to every route above; the terminal route below
@@ -830,12 +833,13 @@ async fn get_skill(
 }
 
 /// Saves a skill's description and instructions in every copy, and gives
-/// it to more agents. Refused if a copy changed since it was opened.
+/// it to the chosen agents only. Refused if a copy changed since it was
+/// opened.
 async fn update_skill(
     State(state): State<AppState>,
     Path(name): Path<String>,
     Json(body): Json<UpdateSkill>,
-) -> Result<Json<CreatedSkillDto>, ApiError> {
+) -> Result<Json<SkillChangeDto>, ApiError> {
     blocking(&state, move |inner| {
         let update = atreon_adapters::SkillUpdate {
             description: &body.description,
@@ -843,14 +847,34 @@ async fn update_skill(
             tools: &body.tools,
             version: &body.version,
         };
-        let locations = atreon_adapters::update_skill(
+        let change = atreon_adapters::update_skill(
             &inner.tools.home,
             inner.tools.config_home.as_deref(),
             &name,
             &update,
         )
         .map_err(skill_error)?;
-        Ok(Json(CreatedSkillDto { locations }))
+        Ok(Json(change.into()))
+    })
+    .await
+}
+
+/// Deletes every copy of a skill in the service user's home. Refused if a
+/// copy changed since the operator confirmed.
+async fn delete_skill(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<DeleteSkill>,
+) -> Result<Json<SkillChangeDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let change = atreon_adapters::delete_skill(
+            &inner.tools.home,
+            inner.tools.config_home.as_deref(),
+            &name,
+            &body.version,
+        )
+        .map_err(skill_error)?;
+        Ok(Json(change.into()))
     })
     .await
 }
