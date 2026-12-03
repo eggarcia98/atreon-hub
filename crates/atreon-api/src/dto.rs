@@ -346,6 +346,23 @@ pub(crate) struct SkillDto {
     pub problems: Vec<String>,
 }
 
+/// A new global skill: the hub writes `SKILL.md` with this front matter
+/// and body to the folders of the chosen agents.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateSkill {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub tools: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CreatedSkillDto {
+    /// Skill directories written, as shown to the operator.
+    pub locations: Vec<String>,
+}
+
 #[derive(Serialize)]
 pub(crate) struct SkillsDto {
     /// Where each agent looks for global skills.

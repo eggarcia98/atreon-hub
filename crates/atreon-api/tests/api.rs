@@ -1411,3 +1411,26 @@ async fn skills_list_who_can_see_each_skill() {
     assert_eq!(skills[0]["locations"][0], "~/.agents/skills/release-notes");
     assert_eq!(skills[0]["tools"], json!(["codex", "opencode"]));
 }
+
+#[tokio::test]
+async fn skills_are_added_for_the_chosen_agents() {
+    let server = start().await;
+    let skill = |tools: Value| {
+        json!({"name": "release-notes", "description": "Drafts release notes",
+               "body": "# Release notes\n", "tools": tools})
+    };
+    let (s, body) = server
+        .post("/skills", skill(json!(["codex", "opencode"])))
+        .await;
+    assert_eq!(s, 201, "{body}");
+    assert_eq!(body["locations"], json!(["~/.agents/skills/release-notes"]));
+
+    let (_, list) = server.get("/skills").await;
+    assert_eq!(list["skills"][0]["tools"], json!(["codex", "opencode"]));
+
+    // Adding the same name again, for any agent, is refused.
+    let (s, body) = server.post("/skills", skill(json!(["claude-code"]))).await;
+    assert_eq!(s, 409, "{body}");
+    let (s, _) = server.post("/skills", skill(json!([]))).await;
+    assert_eq!(s, 422);
+}

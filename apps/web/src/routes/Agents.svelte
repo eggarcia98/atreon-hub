@@ -3,6 +3,7 @@
   // skills each one can see.
   import { onMount } from 'svelte';
   import { AGENT_LABELS, AGENTS, api, errorMessage, type Skills, type Tool } from '../lib/api';
+  import AddSkillModal from '../lib/AddSkillModal.svelte';
   import AgentIcon from '../lib/AgentIcon.svelte';
 
   let tools = $state<Tool[]>([]);
@@ -12,6 +13,7 @@
   let filter = $state('');
   // Agent cards whose details (program, skill folders) are shown.
   let details = $state<Record<string, boolean>>({});
+  let adding = $state(false);
 
   const agents = $derived(
     AGENTS.map((name) => tools.find((t) => t.name === name)).filter((t): t is Tool => !!t),
@@ -100,7 +102,14 @@
 <div class="card">
   <div class="head">
     <h2>Global skills</h2>
-    <input bind:value={filter} placeholder="Filter skills" aria-label="Filter skills" />
+    <div class="tools">
+      <input bind:value={filter} placeholder="Filter skills" aria-label="Filter skills" />
+      <button class="icon-button" title="Add skill" aria-label="Add skill" onclick={() => (adding = true)}>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
   </div>
   {#if skills.skills.length === 0}
     <p class="muted">{loading ? 'Loading…' : 'No skills registered.'}</p>
@@ -137,7 +146,39 @@
   {/if}
 </div>
 
+{#if adding}
+  <AddSkillModal
+    {tools}
+    oncancel={() => (adding = false)}
+    onadded={() => {
+      adding = false;
+      void load();
+    }}
+  />
+{/if}
+
 <style>
+  .tools {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    color: var(--muted);
+  }
+
+  .icon-button:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+
   .head {
     display: flex;
     justify-content: space-between;

@@ -14,9 +14,9 @@ use axum::{Json, Router, middleware};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dto::{
-    BranchDto, CreateRepository, CreateTask, DeletePlanDto, DeleteTask, InstanceDto, Launch,
-    OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone, RunDto, SessionDto, SkillDto,
-    SkillRootDto, SkillsDto, TaskDto, ToolDto,
+    BranchDto, CreateRepository, CreateSkill, CreateTask, CreatedSkillDto, DeletePlanDto,
+    DeleteTask, InstanceDto, Launch, OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone,
+    RunDto, SessionDto, SkillDto, SkillRootDto, SkillsDto, TaskDto, ToolDto,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, findings, terminal};
@@ -59,7 +59,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             post(findings::preview_handoff),
         )
         .route("/tools", get(list_tools))
-        .route("/skills", get(list_skills))
+        .route("/skills", get(list_skills).post(create_skill))
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
         // Applies to every route above; the terminal route below
@@ -782,6 +782,36 @@ async fn list_skills(State(state): State<AppState>) -> Result<Json<SkillsDto>, A
                 })
                 .collect(),
         }))
+    })
+    .await
+}
+
+/// Writes a new skill to the folders of the agents the operator chose.
+/// Never replaces an existing skill.
+async fn create_skill(
+    State(state): State<AppState>,
+    Json(body): Json<CreateSkill>,
+) -> Result<(StatusCode, Json<CreatedSkillDto>), ApiError> {
+    blocking(&state, move |inner| {
+        let skill = atreon_adapters::NewSkill {
+            name: body.name.trim(),
+            description: &body.description,
+            body: &body.body,
+            tools: &body.tools,
+        };
+        let locations = atreon_adapters::add_skill(
+            &inner.tools.home,
+            inner.tools.config_home.as_deref(),
+            &skill,
+        )
+        .map_err(|e| match e {
+            atreon_adapters::SkillError::Invalid(_) => ApiError::invalid(e.to_string()),
+            atreon_adapters::SkillError::Exists { .. } => {
+                ApiError::new(StatusCode::CONFLICT, "conflict", e.to_string())
+            }
+            atreon_adapters::SkillError::Io { .. } => ApiError::internal(e.to_string()),
+        })?;
+        Ok((StatusCode::CREATED, Json(CreatedSkillDto { locations })))
     })
     .await
 }

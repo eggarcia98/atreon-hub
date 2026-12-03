@@ -100,6 +100,8 @@ The Agents page lists the skills in the service user's global skill folders and 
 | `/etc/codex/skills/<name>/SKILL.md` | Codex (all users) | Codex documentation |
 | `$XDG_CONFIG_HOME/opencode/skills/<name>/SKILL.md` (default `~/.config`) | OpenCode | OpenCode documentation |
 
+**Adding a skill.** The operator writes the name, a one-line description and the instructions (a standard template is pre-filled) and chooses which agents get it. The hub writes a plain `SKILL.md` (front matter with `name` and `description`, then the instructions) into each chosen agent's folder: `~/.claude/skills/<name>/` for Claude Code and `~/.agents/skills/<name>/` for Codex. OpenCode reads both of those folders, so it gets every skill written for either agent; a skill for OpenCode alone goes to its own folder. The hub never creates symbolic links, and a name already used in any agent's folder is refused, so an existing skill is never replaced and two different skills never share a name. Choosing Claude Code and Codex writes two copies; editing one later does not change the other.
+
 Limitations, shown here rather than guessed:
 
 - The Codex and OpenCode folders come from their current documentation and still need to be confirmed against the tested versions (Codex 0.172.0, OpenCode 1.19.6). Older Codex releases used `~/.codex/skills`; it is not listed until a tested version is shown to read it.

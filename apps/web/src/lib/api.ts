@@ -386,6 +386,9 @@ export const api = {
   ) => request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
   skills: () => request<Skills>('GET', '/skills'),
+  /** Writes a new skill for the chosen agents; never replaces one. */
+  createSkill: (skill: { name: string; description: string; body: string; tools: string[] }) =>
+    request<{ locations: string[] }>('POST', '/skills', skill),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
   /** Opens the task's console: a shell in one worktree, beside the agent. */
   openConsole: (taskId: number, anchor: string, idempotencyKey: string) =>

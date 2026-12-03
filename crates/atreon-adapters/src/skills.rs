@@ -133,6 +133,187 @@ pub fn scan(home: &Path, roots: &[SkillRoot]) -> Vec<Skill> {
     skills
 }
 
+/// A new global skill, written by the operator.
+#[derive(Debug, Clone)]
+pub struct NewSkill<'a> {
+    /// Folder and front matter name: lowercase letters, digits and single
+    /// hyphens, 1-64 characters.
+    pub name: &'a str,
+    /// One line, 1-1024 characters.
+    pub description: &'a str,
+    /// Markdown after the front matter.
+    pub body: &'a str,
+    /// Agents chosen by the operator.
+    pub tools: &'a [String],
+}
+
+/// Why a skill could not be added.
+#[derive(Debug, thiserror::Error)]
+pub enum SkillError {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("a skill named {name} already exists at {location}; it is never replaced")]
+    Exists { name: String, location: String },
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Largest skill body accepted.
+const MAX_BODY: usize = 60 * 1024;
+
+/// The folders a skill is written to so that `tools` see it: Claude
+/// Code's folder for Claude Code, the shared `~/.agents/skills` for Codex
+/// (OpenCode reads both), and OpenCode's own folder only when OpenCode is
+/// the only agent chosen.
+pub fn skill_destinations(
+    home: &Path,
+    config_home: Option<&Path>,
+    tools: &[String],
+) -> Result<Vec<SkillRoot>, SkillError> {
+    if tools.is_empty() {
+        return Err(SkillError::Invalid("choose at least one agent".into()));
+    }
+    if let Some(other) = tools
+        .iter()
+        .find(|t| ![CLAUDE_CODE, CODEX, OPENCODE].contains(&t.as_str()))
+    {
+        return Err(SkillError::Invalid(format!("unknown agent {other:?}")));
+    }
+    let roots = skill_roots(home, config_home);
+    let root = |i: usize| roots[i].clone();
+    let has = |t: &str| tools.iter().any(|x| x == t);
+    let mut out = Vec::new();
+    if has(CLAUDE_CODE) {
+        out.push(root(0));
+    }
+    if has(CODEX) {
+        out.push(root(1));
+    }
+    if out.is_empty() {
+        // OpenCode only.
+        out.push(root(3));
+    }
+    Ok(out)
+}
+
+/// Writes a new skill to the folders of the chosen agents and returns the
+/// skill directories, as shown to the operator. A skill of the same name in
+/// any agent's folder is never replaced: nothing is written then.
+pub fn add_skill(
+    home: &Path,
+    config_home: Option<&Path>,
+    skill: &NewSkill<'_>,
+) -> Result<Vec<String>, SkillError> {
+    let name = skill.name;
+    let valid_name = !name.is_empty()
+        && name.len() <= 64
+        && name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        });
+    if !valid_name {
+        return Err(SkillError::Invalid(
+            "the name must be 1-64 lowercase letters, digits and single hyphens, such as release-notes"
+                .into(),
+        ));
+    }
+    let description = skill.description.trim();
+    if description.is_empty() || description.chars().count() > MAX_DESCRIPTION {
+        return Err(SkillError::Invalid(format!(
+            "the description must be 1-{MAX_DESCRIPTION} characters"
+        )));
+    }
+    if description.chars().any(char::is_control) {
+        return Err(SkillError::Invalid(
+            "the description must be one line".into(),
+        ));
+    }
+    if skill.body.len() > MAX_BODY {
+        return Err(SkillError::Invalid(format!(
+            "the instructions must be at most {} KiB",
+            MAX_BODY / 1024
+        )));
+    }
+    let destinations = skill_destinations(home, config_home, skill.tools)?;
+
+    // A name is used once across every agent's folder, so two different
+    // skills never share it. Checked before anything is written.
+    let roots = skill_roots(home, config_home);
+    for root in &roots {
+        let dir = root.path.join(name);
+        if std::fs::symlink_metadata(&dir).is_ok() {
+            return Err(SkillError::Exists {
+                name: name.to_owned(),
+                location: display(home, &dir),
+            });
+        }
+    }
+    if let Some(existing) = scan(home, &roots).into_iter().find(|s| s.name == name) {
+        return Err(SkillError::Exists {
+            name: name.to_owned(),
+            location: existing.locations.join(", "),
+        });
+    }
+
+    let escaped = description.replace('\\', "\\\\").replace('"', "\\\"");
+    let body = skill.body.trim_start_matches(['\n', '\r']);
+    let text = format!("---\nname: {name}\ndescription: \"{escaped}\"\n---\n\n{body}");
+    let text = if text.ends_with('\n') {
+        text
+    } else {
+        text + "\n"
+    };
+
+    let mut created: Vec<PathBuf> = Vec::new();
+    let result = (|| {
+        for root in &destinations {
+            let io = |path: &Path| {
+                let path = path.to_path_buf();
+                move |source| SkillError::Io { path, source }
+            };
+            std::fs::create_dir_all(&root.path).map_err(io(&root.path))?;
+            let dir = root.path.join(name);
+            // `create_dir` fails if anything exists there, so a skill that
+            // appeared since the check is not replaced either.
+            std::fs::create_dir(&dir).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    SkillError::Exists {
+                        name: name.to_owned(),
+                        location: display(home, &dir),
+                    }
+                } else {
+                    SkillError::Io {
+                        path: dir.clone(),
+                        source: e,
+                    }
+                }
+            })?;
+            created.push(dir.clone());
+            let file = dir.join("SKILL.md");
+            std::fs::write(&file, &text).map_err(io(&file))?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        // Remove only the directories this call created.
+        for dir in created {
+            let _ = std::fs::remove_file(dir.join("SKILL.md"));
+            let _ = std::fs::remove_dir(&dir);
+        }
+        return Err(e);
+    }
+    Ok(destinations
+        .iter()
+        .map(|r| display(home, &r.path.join(name)))
+        .collect())
+}
+
 fn display(home: &Path, path: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) => format!("~/{}", rest.display()),
@@ -215,7 +396,21 @@ fn unquote(value: &str) -> String {
     {
         let inner = &v[1..v.len() - 1];
         if v.starts_with('"') {
-            inner.replace("\\\"", "\"").replace("\\n", "\n")
+            let mut out = String::with_capacity(inner.len());
+            let mut chars = inner.chars();
+            while let Some(c) = chars.next() {
+                if c != '\\' {
+                    out.push(c);
+                    continue;
+                }
+                match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => out.push(other),
+                    None => out.push('\\'),
+                }
+            }
+            out
         } else {
             inner.replace("''", "'")
         }
@@ -251,6 +446,101 @@ mod tests {
         assert_eq!(f.name.as_deref(), Some("it's"));
         assert_eq!(f.description.as_deref(), Some("One two"));
         assert_eq!(parse_front_matter("# no front matter"), None);
+    }
+
+    fn tools(list: &[&str]) -> Vec<String> {
+        list.iter().map(|t| t.to_string()).collect()
+    }
+
+    #[test]
+    fn destinations_follow_the_chosen_agents() {
+        let h = Path::new("/home/u");
+        let paths = |t: &[&str]| -> Vec<String> {
+            skill_destinations(h, None, &tools(t))
+                .unwrap()
+                .into_iter()
+                .map(|r| r.display)
+                .collect()
+        };
+        assert_eq!(paths(&[CLAUDE_CODE]), ["~/.claude/skills"]);
+        assert_eq!(paths(&[CODEX, OPENCODE]), ["~/.agents/skills"]);
+        assert_eq!(paths(&[OPENCODE]), ["~/.config/opencode/skills"]);
+        assert_eq!(
+            paths(&[CLAUDE_CODE, CODEX, OPENCODE]),
+            ["~/.claude/skills", "~/.agents/skills"]
+        );
+        assert!(skill_destinations(h, None, &[]).is_err());
+        assert!(skill_destinations(h, None, &tools(&["shell"])).is_err());
+    }
+
+    #[test]
+    fn adds_a_skill_and_never_replaces_one() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let chosen = tools(&[CLAUDE_CODE, CODEX]);
+        let new = NewSkill {
+            name: "release-notes",
+            description: "Drafts \"release\" notes \\ fast",
+            body: "# Release notes\n",
+            tools: &chosen,
+        };
+        let written = add_skill(h, None, &new).unwrap();
+        assert_eq!(
+            written,
+            [
+                "~/.claude/skills/release-notes",
+                "~/.agents/skills/release-notes"
+            ]
+        );
+        let skills = scan(h, &skill_roots(h, None));
+        assert_eq!(skills.len(), 1);
+        assert_eq!(
+            skills[0].description.as_deref(),
+            Some("Drafts \"release\" notes \\ fast")
+        );
+        assert_eq!(skills[0].tools, [CLAUDE_CODE, CODEX, OPENCODE]);
+
+        // Already present in one folder: nothing is written anywhere.
+        let only_codex = tools(&[CODEX]);
+        let again = NewSkill {
+            tools: &only_codex,
+            ..new.clone()
+        };
+        assert!(matches!(
+            add_skill(h, None, &again),
+            Err(SkillError::Exists { .. })
+        ));
+        let opencode = tools(&[OPENCODE]);
+        let other = NewSkill {
+            name: "solo",
+            tools: &opencode,
+            ..new.clone()
+        };
+        std::fs::create_dir_all(h.join(".config/opencode/skills/solo")).unwrap();
+        assert!(matches!(
+            add_skill(h, None, &other),
+            Err(SkillError::Exists { .. })
+        ));
+
+        for bad in ["", "Bad", "a--b", "-a", "a_b"] {
+            let n = NewSkill {
+                name: bad,
+                ..new.clone()
+            };
+            assert!(
+                matches!(add_skill(h, None, &n), Err(SkillError::Invalid(_))),
+                "{bad}"
+            );
+        }
+        let n = NewSkill {
+            name: "x",
+            description: "two\nlines",
+            ..new.clone()
+        };
+        assert!(matches!(
+            add_skill(h, None, &n),
+            Err(SkillError::Invalid(_))
+        ));
     }
 
     #[test]
