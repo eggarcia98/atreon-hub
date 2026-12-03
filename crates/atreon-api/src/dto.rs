@@ -358,6 +358,57 @@ pub(crate) struct CreateSkill {
 }
 
 #[derive(Serialize)]
+pub(crate) struct SkillCopyDto {
+    pub location: String,
+    pub tools: Vec<&'static str>,
+    pub read_only: bool,
+    pub has_other_files: bool,
+}
+
+/// A skill opened for editing.
+#[derive(Serialize)]
+pub(crate) struct SkillDetailDto {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub copies: Vec<SkillCopyDto>,
+    pub copies_differ: bool,
+    /// Sent back on save; the save is refused if a copy changed since.
+    pub version: String,
+}
+
+impl From<atreon_adapters::SkillDetail> for SkillDetailDto {
+    fn from(d: atreon_adapters::SkillDetail) -> Self {
+        Self {
+            name: d.name,
+            description: d.description,
+            body: d.body,
+            copies: d
+                .copies
+                .into_iter()
+                .map(|c| SkillCopyDto {
+                    location: c.location,
+                    tools: c.tools,
+                    read_only: c.read_only,
+                    has_other_files: c.has_other_files,
+                })
+                .collect(),
+            copies_differ: d.copies_differ,
+            version: d.version,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateSkill {
+    pub description: String,
+    pub body: String,
+    pub tools: Vec<String>,
+    pub version: String,
+}
+
+#[derive(Serialize)]
 pub(crate) struct CreatedSkillDto {
     /// Skill directories written, as shown to the operator.
     pub locations: Vec<String>,

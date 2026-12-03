@@ -16,7 +16,8 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::dto::{
     BranchDto, CreateRepository, CreateSkill, CreateTask, CreatedSkillDto, DeletePlanDto,
     DeleteTask, InstanceDto, Launch, OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone,
-    RunDto, SessionDto, SkillDto, SkillRootDto, SkillsDto, TaskDto, ToolDto,
+    RunDto, SessionDto, SkillDetailDto, SkillDto, SkillRootDto, SkillsDto, TaskDto, ToolDto,
+    UpdateSkill,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, findings, terminal};
@@ -60,6 +61,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         )
         .route("/tools", get(list_tools))
         .route("/skills", get(list_skills).post(create_skill))
+        .route("/skills/{name}", get(get_skill).put(update_skill))
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
         // Applies to every route above; the terminal route below
@@ -804,16 +806,65 @@ async fn create_skill(
             inner.tools.config_home.as_deref(),
             &skill,
         )
-        .map_err(|e| match e {
-            atreon_adapters::SkillError::Invalid(_) => ApiError::invalid(e.to_string()),
-            atreon_adapters::SkillError::Exists { .. } => {
-                ApiError::new(StatusCode::CONFLICT, "conflict", e.to_string())
-            }
-            atreon_adapters::SkillError::Io { .. } => ApiError::internal(e.to_string()),
-        })?;
+        .map_err(skill_error)?;
         Ok((StatusCode::CREATED, Json(CreatedSkillDto { locations })))
     })
     .await
+}
+
+/// One skill with every copy, to edit it.
+async fn get_skill(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<SkillDetailDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let detail = atreon_adapters::read_skill(
+            &inner.tools.home,
+            inner.tools.config_home.as_deref(),
+            &name,
+        )
+        .map_err(skill_error)?;
+        Ok(Json(detail.into()))
+    })
+    .await
+}
+
+/// Saves a skill's description and instructions in every copy, and gives
+/// it to more agents. Refused if a copy changed since it was opened.
+async fn update_skill(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<UpdateSkill>,
+) -> Result<Json<CreatedSkillDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let update = atreon_adapters::SkillUpdate {
+            description: &body.description,
+            body: &body.body,
+            tools: &body.tools,
+            version: &body.version,
+        };
+        let locations = atreon_adapters::update_skill(
+            &inner.tools.home,
+            inner.tools.config_home.as_deref(),
+            &name,
+            &update,
+        )
+        .map_err(skill_error)?;
+        Ok(Json(CreatedSkillDto { locations }))
+    })
+    .await
+}
+
+fn skill_error(e: atreon_adapters::SkillError) -> ApiError {
+    use atreon_adapters::SkillError;
+    match e {
+        SkillError::Invalid(_) => ApiError::invalid(e.to_string()),
+        SkillError::Exists { .. } | SkillError::Changed(_) => {
+            ApiError::new(StatusCode::CONFLICT, "conflict", e.to_string())
+        }
+        SkillError::NotFound(_) => ApiError::new(StatusCode::NOT_FOUND, "not_found", e.to_string()),
+        SkillError::Io { .. } => ApiError::internal(e.to_string()),
+    }
 }
 
 async fn list_tools(State(state): State<AppState>) -> Result<Json<Vec<ToolDto>>, ApiError> {

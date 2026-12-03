@@ -14,11 +14,11 @@
   // Agent cards whose details (program, skill folders) are shown.
   let details = $state<Record<string, boolean>>({});
   let adding = $state(false);
+  let editing = $state<string | null>(null);
 
   const agents = $derived(
     AGENTS.map((name) => tools.find((t) => t.name === name)).filter((t): t is Tool => !!t),
   );
-  const installed = $derived(agents.filter((t) => t.available).map((t) => t.name));
 
   const shown = $derived.by(() => {
     const q = filter.trim().toLowerCase();
@@ -28,8 +28,6 @@
     );
   });
 
-  /** Installed agents that do not see the skill. */
-  const missingFor = (tools: string[]) => installed.filter((t) => !tools.includes(t));
 
   async function load() {
     loading = true;
@@ -116,7 +114,7 @@
   {:else}
     <table>
       <thead>
-        <tr><th>Name</th><th>Agents</th><th>Description</th><th>Location</th><th>Missing for</th></tr>
+        <tr><th>Name</th><th>Agents</th><th>Description</th><th>Location</th><th></th></tr>
       </thead>
       <tbody>
         {#each shown as s (s.name)}
@@ -132,10 +130,23 @@
             <td class="mono small">
               {#each s.locations as l (l)}<div>{l}</div>{/each}
             </td>
-            <td class="icons">
-              {#each missingFor(s.tools) as tool (tool)}<AgentIcon {tool} dim />{:else}<span
-                  class="muted">—</span
-                >{/each}
+            <td>
+              <button
+                class="icon-button"
+                title="Edit {s.name}"
+                aria-label="Edit {s.name}"
+                onclick={() => (editing = s.name)}
+              >
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <path
+                    d="M10.5 2.5l3 3L6 13H3v-3l7.5-7.5z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
             </td>
           </tr>
         {:else}
@@ -146,12 +157,17 @@
   {/if}
 </div>
 
-{#if adding}
+{#if adding || editing}
   <AddSkillModal
     {tools}
-    oncancel={() => (adding = false)}
+    editName={editing ?? undefined}
+    oncancel={() => {
+      adding = false;
+      editing = null;
+    }}
     onadded={() => {
       adding = false;
+      editing = null;
       void load();
     }}
   />

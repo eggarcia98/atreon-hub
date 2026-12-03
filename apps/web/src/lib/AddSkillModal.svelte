@@ -1,15 +1,23 @@
 <script lang="ts">
   // Adds a global skill: the hub writes SKILL.md (front matter plus the
   // instructions) to the folders of the agents the operator chooses. An
-  // existing skill is never replaced.
-  import { AGENT_LABELS, AGENTS, api, errorMessage, type Tool } from './api';
+  // existing skill is never replaced. With `editName`, edits that skill
+  // instead: every copy gets the new text, and more agents can be given it.
+  import { onMount } from 'svelte';
+  import { AGENT_LABELS, AGENTS, api, errorMessage, type SkillDetail, type Tool } from './api';
   import AgentIcon from './AgentIcon.svelte';
 
   let {
     tools,
+    editName,
     onadded,
     oncancel,
-  }: { tools: Tool[]; onadded: () => void; oncancel: () => void } = $props();
+  }: { tools: Tool[]; editName?: string; onadded: () => void; oncancel: () => void } = $props();
+
+  let detail = $state<SkillDetail | null>(null);
+  // Agents that already see the skill being edited; access is not removed here.
+  const hasAccess = $derived(new Set(detail?.copies.flatMap((c) => c.tools) ?? []));
+  const otherFiles = $derived(!!detail?.copies.some((c) => c.has_other_files));
 
   let name = $state('');
   let description = $state('');
@@ -58,6 +66,21 @@
     if (!bodyEdited) body = template(title);
   });
 
+  onMount(async () => {
+    if (!editName) return;
+    try {
+      const d = await api.skill(editName);
+      detail = d;
+      name = d.name;
+      description = d.description;
+      bodyEdited = true;
+      body = d.body;
+      for (const a of AGENTS) chosen[a] = d.copies.some((c) => c.tools.includes(a));
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  });
+
   // Every installed agent is chosen by default.
   // svelte-ignore state_referenced_locally
   let chosen = $state<Record<string, boolean>>(
@@ -83,12 +106,21 @@
     busy = true;
     error = '';
     try {
-      await api.createSkill({
-        name: finalName,
-        description: description.trim(),
-        body,
-        tools: [...selected],
-      });
+      if (detail) {
+        await api.updateSkill(detail.name, {
+          description: description.trim(),
+          body,
+          tools: [...selected],
+          version: detail.version,
+        });
+      } else {
+        await api.createSkill({
+          name: finalName,
+          description: description.trim(),
+          body,
+          tools: [...selected],
+        });
+      }
       onadded();
     } catch (e) {
       error = errorMessage(e);
@@ -102,10 +134,19 @@
 
 <div class="backdrop" role="presentation" onclick={oncancel}></div>
 <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="skill-title">
-  <h2 id="skill-title">Add skill</h2>
+  <h2 id="skill-title">{editName ? `Edit ${editName}` : 'Add skill'}</h2>
   {#if error}<p class="error">{error}</p>{/if}
+  {#if editName && !detail && !error}<p class="muted">Loading…</p>{/if}
+  {#if detail?.copies_differ}
+    <p class="warn-text">
+      The copies of this skill are not the same. Saving writes the text below (from
+      <span class="mono">{detail.copies.find((c) => !c.read_only)?.location}</span>) to all of them.
+    </p>
+  {/if}
 
+  {#if !editName || detail}
   <div class="form">
+    {#if !editName}
     <label>
       Name
       <input
@@ -120,6 +161,7 @@
         autocomplete="off"
       />
     </label>
+    {/if}
     <label>
       Description
       <textarea
@@ -133,7 +175,7 @@
     <label>
       <span class="label-row">
         Instructions
-        {#if bodyEdited}
+        {#if bodyEdited && !editName}
           <button
             type="button"
             class="link"
@@ -156,18 +198,21 @@
       <legend>Agents with access</legend>
       {#each AGENTS as a (a)}
         {@const implied = a === 'opencode' && openCodeImplied}
+        {@const kept = hasAccess.has(a)}
         <label class="check">
           <input
             type="checkbox"
-            checked={chosen[a] || implied}
-            disabled={implied}
+            checked={chosen[a] || implied || kept}
+            disabled={implied || kept || (!!detail && otherFiles)}
             onchange={(e) => (chosen[a] = e.currentTarget.checked)}
           />
           <AgentIcon tool={a} dim={!installed(a)} />
           <span>
             {AGENT_LABELS[a]}
             {#if !installed(a)}<span class="muted">(not installed)</span>{/if}
-            {#if implied}
+            {#if kept}
+              <span class="muted">— has it</span>
+            {:else if implied}
               <span class="muted">— also reads Claude Code's and Codex's skills</span>
             {/if}
           </span>
@@ -175,7 +220,21 @@
       {/each}
     </fieldset>
 
-    {#if destinations.length > 0 && validName}
+    {#if detail}
+      <p class="muted small">
+        Saves every copy:
+        {#each detail.copies.filter((c) => !c.read_only) as c, i (c.location)}{i > 0 ? ', ' : ''}<span
+            class="mono">{c.location}</span
+          >{/each}. Other front matter fields are kept.
+        {#if otherFiles}
+          This skill has other files, so it can be given to more agents only by copying its folder by
+          hand.
+        {/if}
+        {#if detail.copies.some((c) => c.read_only)}
+          Copies outside the service user's home are not changed.
+        {/if}
+      </p>
+    {:else if destinations.length > 0 && validName}
       <p class="muted small">
         Saved as
         {#each destinations as d, i (d)}{i > 0 ? ' and ' : ''}<span class="mono"
@@ -184,14 +243,18 @@
       </p>
     {/if}
   </div>
+  {/if}
 
   <div class="row">
     <button
       class="primary"
-      disabled={busy || !validName || !description.trim() || selected.length === 0}
+      disabled={busy ||
+        (editName ? !detail : !validName) ||
+        !description.trim() ||
+        selected.length === 0}
       onclick={add}
     >
-      {busy ? 'Adding…' : 'Add skill'}
+      {#if editName}{busy ? 'Saving…' : 'Save'}{:else}{busy ? 'Adding…' : 'Add skill'}{/if}
     </button>
     <button disabled={busy} onclick={oncancel}>Cancel</button>
   </div>
@@ -265,5 +328,9 @@
   .small {
     font-size: 12.5px;
     margin: 0;
+  }
+
+  .warn-text {
+    color: var(--warn);
   }
 </style>

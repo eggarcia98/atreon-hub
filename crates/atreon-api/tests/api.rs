@@ -1434,3 +1434,30 @@ async fn skills_are_added_for_the_chosen_agents() {
     let (s, _) = server.post("/skills", skill(json!([]))).await;
     assert_eq!(s, 422);
 }
+
+#[tokio::test]
+async fn skills_can_be_edited() {
+    let server = start().await;
+    let (s, _) = server
+        .post(
+            "/skills",
+            json!({"name": "notes", "description": "Takes notes", "body": "Old\n",
+                   "tools": ["claude-code"]}),
+        )
+        .await;
+    assert_eq!(s, 201);
+    let (s, detail) = server.get("/skills/notes").await;
+    assert_eq!(s, 200, "{detail}");
+    assert_eq!(detail["body"], "Old");
+    let save = json!({"description": "Takes short notes", "body": "New\n",
+                      "tools": ["claude-code", "codex"], "version": detail["version"]});
+    let (s, body) = server.put("/skills/notes", save.clone()).await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(
+        body["locations"],
+        json!(["~/.claude/skills/notes", "~/.agents/skills/notes"])
+    );
+    let (s, _) = server.put("/skills/notes", save).await;
+    assert_eq!(s, 409, "a stale version is refused");
+    assert_eq!(server.get("/skills/missing").await.0, 404);
+}

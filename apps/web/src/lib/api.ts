@@ -104,6 +104,16 @@ export type Skill = {
 
 export type Skills = { roots: SkillRoot[]; skills: Skill[] };
 
+/** A skill opened for editing, with every copy of it. */
+export type SkillDetail = {
+  name: string;
+  description: string;
+  body: string;
+  copies: { location: string; tools: string[]; read_only: boolean; has_other_files: boolean }[];
+  copies_differ: boolean;
+  version: string;
+};
+
 /** The native agents, in display order (the shell is not an agent). */
 export const AGENTS = ['claude-code', 'codex', 'opencode'] as const;
 export const AGENT_LABELS: Record<string, string> = {
@@ -389,6 +399,12 @@ export const api = {
   /** Writes a new skill for the chosen agents; never replaces one. */
   createSkill: (skill: { name: string; description: string; body: string; tools: string[] }) =>
     request<{ locations: string[] }>('POST', '/skills', skill),
+  skill: (name: string) => request<SkillDetail>('GET', `/skills/${encodeURIComponent(name)}`),
+  /** Saves every copy and gives the skill to more agents; `version` is from `skill()`. */
+  updateSkill: (
+    name: string,
+    update: { description: string; body: string; tools: string[]; version: string },
+  ) => request<{ locations: string[] }>('PUT', `/skills/${encodeURIComponent(name)}`, update),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
   /** Opens the task's console: a shell in one worktree, beside the agent. */
   openConsole: (taskId: number, anchor: string, idempotencyKey: string) =>

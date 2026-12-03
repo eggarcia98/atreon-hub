@@ -75,26 +75,12 @@ pub fn skill_roots(home: &Path, config_home: Option<&Path>) -> Vec<SkillRoot> {
 pub fn scan(home: &Path, roots: &[SkillRoot]) -> Vec<Skill> {
     let mut by_name: BTreeMap<String, Skill> = BTreeMap::new();
     for root in roots.iter().filter(|r| r.exists) {
-        let Ok(entries) = std::fs::read_dir(&root.path) else {
-            continue;
-        };
-        let mut dirs: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-            .map(|e| e.path())
-            .filter(|p| p.join("SKILL.md").is_file())
-            .collect();
-        dirs.sort();
-        for dir in dirs {
-            let folder = dir
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+        for dir in skill_dirs(&root.path) {
             let (front, problem) = match read_front_matter(&dir.join("SKILL.md")) {
                 Ok(front) => (front, None),
                 Err(why) => (FrontMatter::default(), Some(why)),
             };
-            let name = front.name.clone().unwrap_or_else(|| folder.clone());
+            let name = skill_name(&dir, &front);
             let skill = by_name.entry(name.clone()).or_insert_with(|| Skill {
                 name,
                 description: None,
@@ -133,6 +119,30 @@ pub fn scan(home: &Path, roots: &[SkillRoot]) -> Vec<Skill> {
     skills
 }
 
+/// Skill directories directly under `root`: not hidden, with a `SKILL.md`.
+fn skill_dirs(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .map(|e| e.path())
+        .filter(|p| p.join("SKILL.md").is_file())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+/// The front matter `name`, or else the folder name.
+fn skill_name(dir: &Path, front: &FrontMatter) -> String {
+    front.name.clone().unwrap_or_else(|| {
+        dir.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    })
+}
+
 /// A new global skill, written by the operator.
 #[derive(Debug, Clone)]
 pub struct NewSkill<'a> {
@@ -154,6 +164,10 @@ pub enum SkillError {
     Invalid(String),
     #[error("a skill named {name} already exists at {location}; it is never replaced")]
     Exists { name: String, location: String },
+    #[error("no skill named {0}")]
+    NotFound(String),
+    #[error("{0} changed since it was opened; reopen it and edit again")]
+    Changed(String),
     #[error("{path}: {source}")]
     Io {
         path: PathBuf,
@@ -223,23 +237,7 @@ pub fn add_skill(
                 .into(),
         ));
     }
-    let description = skill.description.trim();
-    if description.is_empty() || description.chars().count() > MAX_DESCRIPTION {
-        return Err(SkillError::Invalid(format!(
-            "the description must be 1-{MAX_DESCRIPTION} characters"
-        )));
-    }
-    if description.chars().any(char::is_control) {
-        return Err(SkillError::Invalid(
-            "the description must be one line".into(),
-        ));
-    }
-    if skill.body.len() > MAX_BODY {
-        return Err(SkillError::Invalid(format!(
-            "the instructions must be at most {} KiB",
-            MAX_BODY / 1024
-        )));
-    }
+    let description = check_text(skill.description, skill.body)?;
     let destinations = skill_destinations(home, config_home, skill.tools)?;
 
     // A name is used once across every agent's folder, so two different
@@ -261,14 +259,7 @@ pub fn add_skill(
         });
     }
 
-    let escaped = description.replace('\\', "\\\\").replace('"', "\\\"");
-    let body = skill.body.trim_start_matches(['\n', '\r']);
-    let text = format!("---\nname: {name}\ndescription: \"{escaped}\"\n---\n\n{body}");
-    let text = if text.ends_with('\n') {
-        text
-    } else {
-        text + "\n"
-    };
+    let text = compose(&[format!("name: {name}")], description, skill.body);
 
     let mut created: Vec<PathBuf> = Vec::new();
     let result = (|| {
@@ -312,6 +303,304 @@ pub fn add_skill(
         .iter()
         .map(|r| display(home, &r.path.join(name)))
         .collect())
+}
+
+/// Validates a description and body; returns the trimmed description.
+fn check_text<'a>(description: &'a str, body: &str) -> Result<&'a str, SkillError> {
+    let description = description.trim();
+    if description.is_empty() || description.chars().count() > MAX_DESCRIPTION {
+        return Err(SkillError::Invalid(format!(
+            "the description must be 1-{MAX_DESCRIPTION} characters"
+        )));
+    }
+    if description.chars().any(char::is_control) {
+        return Err(SkillError::Invalid(
+            "the description must be one line".into(),
+        ));
+    }
+    if body.len() > MAX_BODY {
+        return Err(SkillError::Invalid(format!(
+            "the instructions must be at most {} KiB",
+            MAX_BODY / 1024
+        )));
+    }
+    Ok(description)
+}
+
+/// `SKILL.md` text: the given front matter lines, then the description as
+/// a quoted string, then the body.
+fn compose(front: &[String], description: &str, body: &str) -> String {
+    let escaped = description.replace('\\', "\\\\").replace('"', "\\\"");
+    let body = body.trim_start_matches(['\n', '\r']);
+    let mut text = String::from("---\n");
+    for line in front {
+        text.push_str(line);
+        text.push('\n');
+    }
+    text.push_str(&format!("description: \"{escaped}\"\n---\n\n{body}"));
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+/// Splits `SKILL.md` into its front matter lines without `description`
+/// (and the lines that continue it), and the body.
+fn split_skill(text: &str) -> Option<(Vec<String>, String)> {
+    let mut lines = text.lines();
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    let mut front = Vec::new();
+    let mut in_description = false;
+    let mut closed = false;
+    for line in lines.by_ref() {
+        if line.trim_end() == "---" {
+            closed = true;
+            break;
+        }
+        let indented = line.starts_with([' ', '\t']);
+        if in_description && (indented || line.trim().is_empty()) {
+            continue;
+        }
+        in_description = !indented
+            && line
+                .split_once(':')
+                .is_some_and(|(k, _)| k.trim() == "description");
+        if !in_description {
+            front.push(line.to_owned());
+        }
+    }
+    if !closed {
+        return None;
+    }
+    let body = lines.collect::<Vec<_>>().join("\n");
+    Some((front, body.trim_start_matches('\n').to_owned()))
+}
+
+/// FNV-1a, a stable hash for detecting changes between opening and saving.
+fn fingerprint<'a>(parts: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for (a, b) in parts {
+        for byte in a.bytes().chain([0]).chain(b.bytes()).chain([0]) {
+            h ^= u64::from(byte);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("{h:016x}")
+}
+
+/// One copy of a skill, in one agent folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCopy {
+    pub location: String,
+    pub tools: Vec<&'static str>,
+    /// Outside the service user's home (such as `/etc/codex/skills`): shown
+    /// but never changed.
+    pub read_only: bool,
+    /// The folder holds more than `SKILL.md` (scripts, references).
+    pub has_other_files: bool,
+}
+
+/// A skill opened for editing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillDetail {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub copies: Vec<SkillCopy>,
+    /// The editable copies do not all have the same `SKILL.md`.
+    pub copies_differ: bool,
+    /// Changes whenever any copy's `SKILL.md` changes.
+    pub version: String,
+}
+
+/// Changes to a skill: its description and instructions in every copy, and
+/// agents to give it to.
+#[derive(Debug, Clone)]
+pub struct SkillUpdate<'a> {
+    pub description: &'a str,
+    pub body: &'a str,
+    /// Agents that should see it; agents that see it already keep it.
+    pub tools: &'a [String],
+    /// `SkillDetail::version` the edit started from.
+    pub version: &'a str,
+}
+
+struct Found {
+    root: SkillRoot,
+    dir: PathBuf,
+    text: String,
+    read_only: bool,
+}
+
+fn find_copies(home: &Path, roots: &[SkillRoot], name: &str) -> Vec<Found> {
+    let mut out = Vec::new();
+    for root in roots.iter().filter(|r| r.exists) {
+        for dir in skill_dirs(&root.path) {
+            let front = read_front_matter(&dir.join("SKILL.md")).unwrap_or_default();
+            if skill_name(&dir, &front) != name {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(dir.join("SKILL.md")) else {
+                continue;
+            };
+            out.push(Found {
+                root: root.clone(),
+                read_only: !dir.starts_with(home),
+                dir,
+                text,
+            });
+        }
+    }
+    out
+}
+
+/// Reads a skill and every copy of it.
+pub fn read_skill(
+    home: &Path,
+    config_home: Option<&Path>,
+    name: &str,
+) -> Result<SkillDetail, SkillError> {
+    let roots = skill_roots(home, config_home);
+    let found = find_copies(home, &roots, name);
+    let first = found
+        .iter()
+        .find(|f| !f.read_only)
+        .or(found.first())
+        .ok_or_else(|| SkillError::NotFound(name.to_owned()))?;
+    let description = parse_front_matter(&first.text)
+        .and_then(|f| f.description)
+        .unwrap_or_default();
+    let body = split_skill(&first.text)
+        .map(|(_, b)| b)
+        .unwrap_or_else(|| first.text.clone());
+    let editable: Vec<&Found> = found.iter().filter(|f| !f.read_only).collect();
+    let copies_differ = editable.windows(2).any(|w| w[0].text != w[1].text);
+    let paths: Vec<String> = found.iter().map(|f| f.dir.display().to_string()).collect();
+    let version = fingerprint(
+        paths
+            .iter()
+            .zip(&found)
+            .map(|(p, f)| (p.as_str(), f.text.as_str())),
+    );
+    let copies = found
+        .iter()
+        .map(|f| SkillCopy {
+            location: display(home, &f.dir),
+            tools: f.root.tools.clone(),
+            read_only: f.read_only,
+            has_other_files: std::fs::read_dir(&f.dir)
+                .map(|e| {
+                    e.filter_map(Result::ok)
+                        .any(|e| e.file_name() != "SKILL.md")
+                })
+                .unwrap_or(false),
+        })
+        .collect();
+    Ok(SkillDetail {
+        name: name.to_owned(),
+        description,
+        body,
+        copies,
+        copies_differ,
+        version,
+    })
+}
+
+/// Saves a skill: rewrites the description and instructions in every copy
+/// in the service user's home, keeping its other front matter fields, and
+/// writes new copies for agents that did not see it. Refused when any copy
+/// changed since `version` was read. Access is never removed here.
+pub fn update_skill(
+    home: &Path,
+    config_home: Option<&Path>,
+    name: &str,
+    update: &SkillUpdate<'_>,
+) -> Result<Vec<String>, SkillError> {
+    let detail = read_skill(home, config_home, name)?;
+    if detail.version != update.version {
+        return Err(SkillError::Changed(name.to_owned()));
+    }
+    let description = check_text(update.description, update.body)?;
+    let roots = skill_roots(home, config_home);
+    let found = find_copies(home, &roots, name);
+    let editable: Vec<&Found> = found.iter().filter(|f| !f.read_only).collect();
+    let Some(template) = editable.first() else {
+        return Err(SkillError::Invalid(format!(
+            "{name} is installed only outside the service user's home and cannot be edited here"
+        )));
+    };
+
+    // New copies for agents that do not see the skill yet.
+    let seen: Vec<&str> = found.iter().flat_map(|f| f.root.tools.clone()).collect();
+    let wanted: Vec<String> = update
+        .tools
+        .iter()
+        .filter(|t| !seen.contains(&t.as_str()))
+        .cloned()
+        .collect();
+    let new_roots: Vec<SkillRoot> = if wanted.is_empty() {
+        Vec::new()
+    } else {
+        skill_destinations(home, config_home, &wanted)?
+            .into_iter()
+            .filter(|r| !found.iter().any(|f| f.root.path == r.path))
+            .collect()
+    };
+    if !new_roots.is_empty() && detail.copies.iter().any(|c| c.has_other_files) {
+        return Err(SkillError::Invalid(format!(
+            "{name} has files besides SKILL.md; copy its folder to the other agent by hand"
+        )));
+    }
+    for root in &new_roots {
+        let dir = root.path.join(name);
+        if std::fs::symlink_metadata(&dir).is_ok() {
+            return Err(SkillError::Exists {
+                name: name.to_owned(),
+                location: display(home, &dir),
+            });
+        }
+    }
+
+    let front = split_skill(&template.text)
+        .map(|(f, _)| f)
+        .unwrap_or_else(|| vec![format!("name: {name}")]);
+    let text = compose(&front, description, update.body);
+
+    let mut written = Vec::new();
+    for f in &editable {
+        write_atomic(&f.dir.join("SKILL.md"), &text)?;
+        written.push(display(home, &f.dir));
+    }
+    for root in &new_roots {
+        let dir = root.path.join(name);
+        std::fs::create_dir_all(&root.path).map_err(|e| SkillError::Io {
+            path: root.path.clone(),
+            source: e,
+        })?;
+        std::fs::create_dir(&dir).map_err(|e| SkillError::Io {
+            path: dir.clone(),
+            source: e,
+        })?;
+        write_atomic(&dir.join("SKILL.md"), &text)?;
+        written.push(display(home, &dir));
+    }
+    Ok(written)
+}
+
+/// Replaces `path` with `text` through a temporary file in the same folder.
+fn write_atomic(path: &Path, text: &str) -> Result<(), SkillError> {
+    let io = |source| SkillError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let tmp = path.with_file_name(".SKILL.md.atreon-tmp");
+    std::fs::write(&tmp, text).map_err(io)?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        io(e)
+    })
 }
 
 fn display(home: &Path, path: &Path) -> String {
@@ -539,6 +828,85 @@ mod tests {
         };
         assert!(matches!(
             add_skill(h, None, &n),
+            Err(SkillError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn edits_every_copy_and_keeps_other_fields() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let original = "---\nname: review\nlicense: MIT\ndescription: >\n  Old\n  text\nallowed-tools: Read\n---\n\n# Old\n";
+        skill(&h.join(".claude/skills"), "review", original);
+        skill(&h.join(".agents/skills"), "review", original);
+
+        let detail = read_skill(h, None, "review").unwrap();
+        assert_eq!(detail.description, "Old text");
+        assert_eq!(detail.body, "# Old");
+        assert_eq!(detail.copies.len(), 2);
+        assert!(!detail.copies_differ);
+
+        let all = tools(&[CLAUDE_CODE, CODEX]);
+        let update = SkillUpdate {
+            description: "New",
+            body: "# New\n",
+            tools: &all,
+            version: &detail.version,
+        };
+        let written = update_skill(h, None, "review", &update).unwrap();
+        assert_eq!(written.len(), 2);
+        let text = std::fs::read_to_string(h.join(".agents/skills/review/SKILL.md")).unwrap();
+        assert_eq!(
+            text,
+            "---\nname: review\nlicense: MIT\nallowed-tools: Read\ndescription: \"New\"\n---\n\n# New\n"
+        );
+
+        // The old version is refused now.
+        assert!(matches!(
+            update_skill(h, None, "review", &update),
+            Err(SkillError::Changed(_))
+        ));
+        assert!(matches!(
+            read_skill(h, None, "nope"),
+            Err(SkillError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn editing_can_give_access_to_more_agents() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        skill(
+            &h.join(".claude/skills"),
+            "notes",
+            "---\nname: notes\ndescription: Takes notes\n---\nBody\n",
+        );
+        let detail = read_skill(h, None, "notes").unwrap();
+        let all = tools(&[CLAUDE_CODE, CODEX, OPENCODE]);
+        let update = SkillUpdate {
+            description: "Takes notes",
+            body: "Body\n",
+            tools: &all,
+            version: &detail.version,
+        };
+        let written = update_skill(h, None, "notes", &update).unwrap();
+        assert_eq!(
+            written,
+            ["~/.claude/skills/notes", "~/.agents/skills/notes"]
+        );
+        let skills = scan(h, &skill_roots(h, None));
+        assert_eq!(skills[0].tools, [CLAUDE_CODE, CODEX, OPENCODE]);
+
+        // A skill with other files is not copied to another agent.
+        std::fs::write(h.join(".claude/skills/notes/run.sh"), "echo").unwrap();
+        std::fs::remove_dir_all(h.join(".agents/skills/notes")).unwrap();
+        let detail = read_skill(h, None, "notes").unwrap();
+        let update = SkillUpdate {
+            version: &detail.version,
+            ..update
+        };
+        assert!(matches!(
+            update_skill(h, None, "notes", &update),
             Err(SkillError::Invalid(_))
         ));
     }

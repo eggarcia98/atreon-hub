@@ -20,8 +20,8 @@ pub use codex::{Codex, CodexSession, TESTED_CODEX_VERSIONS};
 pub use opencode::{OpenCode, OpenCodeSession, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
 pub use skills::{
-    NewSkill, Skill, SkillError, SkillRoot, add_skill, scan as scan_skills, skill_destinations,
-    skill_roots,
+    NewSkill, Skill, SkillCopy, SkillDetail, SkillError, SkillRoot, SkillUpdate, add_skill,
+    read_skill, scan as scan_skills, skill_destinations, skill_roots, update_skill,
 };
 
 /// Whether `version` matches one of the tested version patterns.
