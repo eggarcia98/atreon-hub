@@ -1,43 +1,47 @@
 <script lang="ts">
-  // A small badge that stands for one agent, with its name on hover.
+  // The agent's own logo, with its name on hover. `dim` shows it greyed
+  // out, for an agent that is not installed.
   import { AGENT_LABELS } from './api';
+  import { AGENT_LOGOS } from './agentLogos';
 
-  let { tool, dim = false }: { tool: string; dim?: boolean } = $props();
+  let { tool, dim = false, size = 18 }: { tool: string; dim?: boolean; size?: number } = $props();
 
-  const MARKS: Record<string, { text: string; color: string }> = {
-    'claude-code': { text: 'Cl', color: '#d97757' },
-    codex: { text: 'Cx', color: '#10a37f' },
-    opencode: { text: 'Oc', color: '#7a6ff0' },
-  };
-  const mark = $derived(MARKS[tool] ?? { text: tool.slice(0, 2), color: '#5d6673' });
+  const logo = $derived(AGENT_LOGOS[tool]);
+  const label = $derived(AGENT_LABELS[tool] ?? tool);
 </script>
 
-<span
-  class="icon"
-  class:dim
-  style:--c={mark.color}
-  title={AGENT_LABELS[tool] ?? tool}
-  aria-label={AGENT_LABELS[tool] ?? tool}>{mark.text}</span
->
+<span class="icon" class:dim title={label} aria-label={label} role="img">
+  {#if logo}
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+      <path
+        d={logo.path}
+        fill={logo.color}
+        fill-rule={logo.evenOdd ? 'evenodd' : undefined}
+        clip-rule={logo.evenOdd ? 'evenodd' : undefined}
+      />
+    </svg>
+  {:else}
+    <span class="text">{label.slice(0, 2)}</span>
+  {/if}
+</span>
 
 <style>
   .icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 20px;
-    border-radius: 5px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #fff;
-    background: var(--c);
-    letter-spacing: 0.02em;
+    vertical-align: middle;
+    color: var(--text);
   }
 
   .icon.dim {
-    background: transparent;
+    opacity: 0.35;
+    filter: grayscale(1);
+  }
+
+  .text {
+    font-size: 11px;
+    font-weight: 700;
     color: var(--muted);
-    border: 1px dashed var(--border);
   }
 </style>

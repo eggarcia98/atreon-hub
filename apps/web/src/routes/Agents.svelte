@@ -54,7 +54,7 @@
   {#each agents as t (t.name)}
     <div class="card agent">
       <div class="title">
-        <AgentIcon tool={t.name} dim={!t.available} />
+        <AgentIcon tool={t.name} dim={!t.available} size={22} />
         <strong>{AGENT_LABELS[t.name]}</strong>
       </div>
       {#if t.available}
