@@ -202,8 +202,9 @@
     position: absolute;
     left: 6px;
     right: 6px;
-    top: 3px;
-    height: 1px;
+    top: 2px;
+    height: 3px;
+    border-radius: 2px;
     background: #4a5361;
     transition: background 0.15s;
   }
