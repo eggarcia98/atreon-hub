@@ -204,7 +204,7 @@
     right: 6px;
     top: 3px;
     height: 1px;
-    background: #2d333b;
+    background: #4a5361;
     transition: background 0.15s;
   }
 
