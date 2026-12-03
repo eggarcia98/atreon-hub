@@ -330,6 +330,23 @@ pub(crate) struct OpenConsole {
     pub cols: u16,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StartSignIn {
+    pub rows: u16,
+    pub cols: u16,
+}
+
+/// A tool's sign-in terminal. Attach to `run` with the terminal WebSocket.
+#[derive(Serialize)]
+pub(crate) struct SignInDto {
+    pub tool: String,
+    pub run: String,
+    pub running: bool,
+    /// Exit code once it ended; 0 usually means signed in.
+    pub exit_code: Option<i32>,
+}
+
 #[derive(Serialize)]
 pub(crate) struct SkillRootDto {
     pub path: String,

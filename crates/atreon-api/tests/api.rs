@@ -1496,3 +1496,40 @@ async fn skills_can_be_deleted() {
     );
     assert_eq!(server.get("/skills/notes").await.0, 404);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_sign_in_in_a_terminal_of_their_own() {
+    let server = start().await;
+    let home = server.tmp.path().join("skills-home");
+    fs::create_dir_all(&home).unwrap();
+    let size = json!({"rows": 24, "cols": 80});
+
+    assert_eq!(server.get("/tools/claude-code/sign-in").await.0, 404);
+    let (s, first) = server
+        .post("/tools/claude-code/sign-in", size.clone())
+        .await;
+    assert_eq!(s, 201, "{first}");
+    assert_eq!(first["running"], true);
+    let run = first["run"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &run, "AUTOUPDATER").await;
+    assert!(screen.contains("ARGS:auth login|"), "{screen}");
+    assert!(
+        screen.contains(&format!("CWD:{}|", home.display())),
+        "{screen}"
+    );
+
+    // Asking again returns the running sign-in; it is not a task run.
+    let (s, again) = server
+        .post("/tools/claude-code/sign-in", size.clone())
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(again["run"], run.as_str());
+    assert_eq!(server.get(&format!("/runs/{run}")).await.0, 404);
+
+    let (s, stopped) = server
+        .post("/tools/claude-code/sign-in/stop", json!({}))
+        .await;
+    assert_eq!(s, 200, "{stopped}");
+    assert_eq!(stopped["running"], false);
+    assert_eq!(server.post("/tools/nope/sign-in", size).await.0, 404);
+}

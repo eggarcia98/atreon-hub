@@ -107,7 +107,14 @@ pub(crate) struct LiveTerminal {
 }
 
 impl LiveTerminal {
-    pub(crate) fn new(size: TermSize, scrollback: usize, log: File, log_limit: u64) -> Self {
+    /// `log` is `None` for a terminal whose output must not be kept (a
+    /// sign-in, which can show codes).
+    pub(crate) fn new(
+        size: TermSize,
+        scrollback: usize,
+        log: Option<File>,
+        log_limit: u64,
+    ) -> Self {
         let (rows, cols) = size.non_zero();
         Self {
             parser: vt100::Parser::new(rows, cols, scrollback),
@@ -117,7 +124,7 @@ impl LiveTerminal {
             controller: None,
             outcome: None,
             stop_requested: false,
-            log: Some(log),
+            log,
             log_bytes: 0,
             log_limit,
             log_truncated: false,

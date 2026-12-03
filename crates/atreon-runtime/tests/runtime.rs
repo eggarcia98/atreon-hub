@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use atreon_core::{InstanceName, RepoId, RunId, RunState, TaskEvent, TaskId};
 use atreon_instance::{Config, ManagedRoot};
 use atreon_runtime::{
-    Event, LaunchRequest, Launched, RuntimeConfig, RuntimeError, Supervisor, TermSize,
+    Event, LaunchRequest, Launched, RuntimeConfig, RuntimeError, SignInRequest, Supervisor,
+    TermSize,
 };
 use atreon_store::{NewMember, NewTask, Store, StoreError};
 use tempfile::TempDir;
@@ -494,4 +495,61 @@ fn output_is_logged_privately_with_a_size_limit() {
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&log), 0o600);
     assert_eq!(mode(log.parent().unwrap()), 0o700);
+}
+
+#[test]
+fn sign_in_runs_outside_tasks_and_leaves_no_record() {
+    let env = setup();
+    let (sup, _) = start(&env);
+    let sign_in = |script: &str| SignInRequest {
+        tool: "fake".into(),
+        program: PathBuf::from("/bin/sh"),
+        args: vec!["-c".into(), script.into()],
+        cwd: env.home.clone(),
+        env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        size: TermSize::new(24, 80).unwrap(),
+    };
+    let first = sup.sign_in(sign_in(TUI)).unwrap();
+    let Launched::Started(run) = first else {
+        panic!("expected a new sign-in")
+    };
+    wait_for_screen(&sup, run, "READY");
+
+    // One per tool: asking again returns the running one.
+    assert!(matches!(sup.sign_in(sign_in(TUI)).unwrap(), Launched::Existing(r) if r == run));
+
+    // Clients attach and type as with any run.
+    let att = sup.attach(run).unwrap();
+    att.take_control().unwrap();
+    att.input(b"code-123\n").unwrap();
+    wait_for_screen(&sup, run, "GOT:code-123");
+    drop(att);
+
+    let outcome = sup.stop_sign_in("fake").unwrap().unwrap();
+    assert_eq!(outcome.state, RunState::Stopped);
+    let (id, ended) = sup.sign_in_status("fake").unwrap();
+    assert_eq!(id, run);
+    assert!(ended.is_some());
+
+    // Nothing in the store, and no output log anywhere under the root.
+    assert!(db(&env).run(run).unwrap().is_none());
+    let logs = walk(env.root.tasks_dir().as_path());
+    assert!(logs.iter().all(|p| !p.ends_with("output.log")), "{logs:?}");
+
+    // After it ended, a new sign-in starts.
+    assert!(matches!(sup.sign_in(sign_in(TUI)).unwrap(), Launched::Started(r) if r != run));
+    assert!(sup.stop_sign_in("other").unwrap().is_none());
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }

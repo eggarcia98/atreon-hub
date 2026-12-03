@@ -108,6 +108,8 @@ impl Launched {
 
 struct Run {
     id: RunId,
+    /// Recorded in the store. A sign-in terminal is not.
+    record: bool,
     /// Process group ID, equal to the leader's PID. Only signaled while the
     /// leader has not been reaped (checked under `live`), so the ID cannot
     /// have been reused.
@@ -130,6 +132,9 @@ struct Inner {
     root: ManagedRoot,
     config: RuntimeConfig,
     runs: Mutex<HashMap<RunId, Arc<Run>>>,
+    /// The latest sign-in terminal of each tool, by tool name. Kept after
+    /// it ends so clients see how it ended; replaced by the next one.
+    sign_ins: Mutex<HashMap<String, Arc<Run>>>,
     next_client: AtomicU64,
     shutting_down: AtomicBool,
 }
@@ -137,6 +142,20 @@ struct Inner {
 impl Inner {
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn sign_ins(&self) -> MutexGuard<'_, HashMap<String, Arc<Run>>> {
+        self.sign_ins.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A live run or a sign-in terminal, to attach to or read. Stopping a
+    /// sign-in goes through [`Supervisor::stop_sign_in`].
+    fn viewable_run(&self, id: RunId) -> Result<Arc<Run>, RuntimeError> {
+        let sign_in = self.sign_ins().values().find(|r| r.id == id).cloned();
+        match sign_in {
+            Some(run) => Ok(run),
+            None => self.live_run(id),
+        }
     }
 
     fn live_run(&self, id: RunId) -> Result<Arc<Run>, RuntimeError> {
@@ -148,6 +167,30 @@ impl Inner {
             None => Err(RuntimeError::RunNotFound(id)),
         }
     }
+}
+
+/// What to start in a new PTY.
+struct Spawn<'a> {
+    program: &'a std::path::Path,
+    args: &'a [OsString],
+    cwd: &'a std::path::Path,
+    env: &'a [(OsString, OsString)],
+    size: TermSize,
+}
+
+/// A tool's native sign-in, started outside any task.
+#[derive(Debug, Clone)]
+pub struct SignInRequest {
+    /// Adapter name, for example `claude-code`.
+    pub tool: String,
+    /// Absolute path of the executable.
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    /// The service user's home.
+    pub cwd: PathBuf,
+    /// Complete environment. `TERM` defaults to `xterm-256color`.
+    pub env: Vec<(OsString, OsString)>,
+    pub size: TermSize,
 }
 
 struct SpawnJob {
@@ -203,6 +246,7 @@ impl Supervisor {
                 root,
                 config,
                 runs: Mutex::new(HashMap::new()),
+                sign_ins: Mutex::new(HashMap::new()),
                 next_client: AtomicU64::new(1),
                 shutting_down: AtomicBool::new(false),
             }),
@@ -315,7 +359,48 @@ impl Supervisor {
             .open(&log_path)
             .map_err(|e| RuntimeError::io(format!("create {}", log_path.display()), e))?;
 
-        let mut env = req.env.clone();
+        let inner = self.inner.clone();
+        self.spawn(
+            run_id,
+            true,
+            Spawn {
+                program: &req.program,
+                args: &req.args,
+                cwd: &req.cwd,
+                env: &req.env,
+                size: req.size,
+            },
+            Some(log),
+            |run| {
+                inner
+                    .runs
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(run_id, run.clone());
+                inner.store().apply_run_event(
+                    run_id,
+                    RunEvent::Spawned,
+                    Some(i64::from(run.pgid.as_raw_nonzero().get())),
+                    &RunEnd::default(),
+                )?;
+                Ok(())
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Starts `spec` in a new PTY. `register` runs before the reader and
+    /// waiter threads start, so nothing about the run's end can be recorded
+    /// before it.
+    fn spawn(
+        &self,
+        id: RunId,
+        record: bool,
+        spec: Spawn<'_>,
+        log: Option<File>,
+        register: impl FnOnce(&Arc<Run>) -> Result<(), RuntimeError>,
+    ) -> Result<Arc<Run>, RuntimeError> {
+        let mut env = spec.env.to_vec();
         if !env.iter().any(|(k, _)| k == "TERM") {
             env.push(("TERM".into(), "xterm-256color".into()));
         }
@@ -324,11 +409,11 @@ impl Supervisor {
             .as_ref()
             .ok_or(RuntimeError::ShuttingDown)?
             .send(SpawnJob {
-                program: req.program.clone(),
-                args: req.args.clone(),
-                cwd: req.cwd.clone(),
+                program: spec.program.to_path_buf(),
+                args: spec.args.to_vec(),
+                cwd: spec.cwd.to_path_buf(),
                 env,
-                size: req.size,
+                size: spec.size,
                 reply: reply_tx,
             })
             .map_err(|_| RuntimeError::ShuttingDown)?;
@@ -336,7 +421,7 @@ impl Supervisor {
             .recv()
             .map_err(|_| RuntimeError::ShuttingDown)?
             .map_err(|source| RuntimeError::Spawn {
-                program: req.program.clone(),
+                program: spec.program.to_path_buf(),
                 source,
             })?;
 
@@ -345,47 +430,106 @@ impl Supervisor {
             .try_clone()
             .map_err(|e| RuntimeError::io("clone PTY master", e))?;
         let run = Arc::new(Run {
-            id: run_id,
+            id,
+            record,
             pgid,
             master: Mutex::new(master),
             live: Mutex::new(LiveTerminal::new(
-                req.size,
+                spec.size,
                 self.inner.config.scrollback_lines,
                 log,
                 self.inner.config.log_limit_bytes,
             )),
             exited: Condvar::new(),
         });
-        self.inner
-            .runs
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(run_id, run.clone());
-        self.inner.store().apply_run_event(
-            run_id,
-            RunEvent::Spawned,
-            Some(i64::from(pgid.as_raw_nonzero().get())),
-            &RunEnd::default(),
-        )?;
+        register(&run)?;
 
         let (done_tx, done_rx) = std_mpsc::channel();
         let reader_run = run.clone();
         thread::Builder::new()
-            .name(format!("atreon-read-{run_id}"))
+            .name(format!("atreon-read-{id}"))
             .spawn(move || read_loop(&reader_run, reader, &done_tx))
             .map_err(|e| RuntimeError::io("start reader thread", e))?;
         let inner = self.inner.clone();
+        let waiter_run = run.clone();
         thread::Builder::new()
-            .name(format!("atreon-wait-{run_id}"))
-            .spawn(move || wait_loop(&inner, &run, child, &done_rx))
+            .name(format!("atreon-wait-{id}"))
+            .spawn(move || wait_loop(&inner, &waiter_run, child, &done_rx))
             .map_err(|e| RuntimeError::io("start waiter thread", e))?;
-        Ok(())
+        Ok(run)
+    }
+
+    /// Starts the native sign-in of `req.tool` in a terminal of its own,
+    /// outside any task: not recorded in the store and without an output
+    /// log, because the screen can show sign-in codes. A tool has at most
+    /// one running; asking again returns it.
+    pub fn sign_in(&self, req: SignInRequest) -> Result<Launched, RuntimeError> {
+        if self.inner.shutting_down.load(Ordering::SeqCst) {
+            return Err(RuntimeError::ShuttingDown);
+        }
+        let bad = |m: String| Err(RuntimeError::InvalidRequest(m));
+        if req.tool.is_empty() || req.tool.len() > 64 || req.tool.chars().any(char::is_control) {
+            return bad("tool name must be 1-64 printable characters".into());
+        }
+        if !req.program.is_absolute() || !req.program.is_file() {
+            return bad(format!(
+                "program must be an absolute path to a file: {}",
+                req.program.display()
+            ));
+        }
+        if !req.cwd.is_absolute() || !req.cwd.is_dir() {
+            return bad(format!(
+                "working directory must be an absolute directory: {}",
+                req.cwd.display()
+            ));
+        }
+        // Held while starting, so two requests never start two sign-ins.
+        let mut sign_ins = self.inner.sign_ins();
+        if let Some(run) = sign_ins.get(&req.tool)
+            && run.lock().outcome.is_none()
+        {
+            return Ok(Launched::Existing(run.id));
+        }
+        let id = RunId::generate();
+        let run = self.spawn(
+            id,
+            false,
+            Spawn {
+                program: &req.program,
+                args: &req.args,
+                cwd: &req.cwd,
+                env: &req.env,
+                size: req.size,
+            },
+            None,
+            |_| Ok(()),
+        )?;
+        sign_ins.insert(req.tool, run);
+        Ok(Launched::Started(id))
+    }
+
+    /// The latest sign-in terminal of `tool`, running or ended, and how it
+    /// ended.
+    pub fn sign_in_status(&self, tool: &str) -> Option<(RunId, Option<RunOutcome>)> {
+        let sign_ins = self.inner.sign_ins();
+        let run = sign_ins.get(tool)?;
+        let outcome = run.lock().outcome.clone();
+        Some((run.id, outcome))
+    }
+
+    /// Stops the sign-in terminal of `tool`, if one is running.
+    pub fn stop_sign_in(&self, tool: &str) -> Result<Option<RunOutcome>, RuntimeError> {
+        let run = self.inner.sign_ins().get(tool).cloned();
+        match run {
+            Some(run) => self.stop_live(&run).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Attaches a new client: returns the current screen and, while the run
     /// is live, a stream of everything that happens after it.
     pub fn attach(&self, run: RunId) -> Result<Attachment, RuntimeError> {
-        let run = self.inner.live_run(run)?;
+        let run = self.inner.viewable_run(run)?;
         let client = ClientId(self.inner.next_client.fetch_add(1, Ordering::SeqCst));
         let mut live = run.lock();
         let snapshot = live.snapshot();
@@ -406,6 +550,10 @@ impl Supervisor {
     /// grace period. Returns how it ended. Blocks until then.
     pub fn stop(&self, run: RunId) -> Result<RunOutcome, RuntimeError> {
         let run = self.inner.live_run(run)?;
+        self.stop_live(&run)
+    }
+
+    fn stop_live(&self, run: &Run) -> Result<RunOutcome, RuntimeError> {
         let cfg = &self.inner.config;
         let mut live = run.lock();
         if let Some(outcome) = &live.outcome {
@@ -434,12 +582,12 @@ impl Supervisor {
 
     /// Plain-text contents of a live run's current screen.
     pub fn screen_text(&self, run: RunId) -> Result<String, RuntimeError> {
-        Ok(self.inner.live_run(run)?.lock().screen_text())
+        Ok(self.inner.viewable_run(run)?.lock().screen_text())
     }
 
     /// How a live run ended, or `None` while it is running.
     pub fn outcome(&self, run: RunId) -> Result<Option<RunOutcome>, RuntimeError> {
-        Ok(self.inner.live_run(run)?.lock().outcome.clone())
+        Ok(self.inner.viewable_run(run)?.lock().outcome.clone())
     }
 
     /// Runs started by this server process.
@@ -507,7 +655,7 @@ fn wait_loop(inner: &Inner, run: &Run, mut child: Child, reader_done: &std_mpsc:
         }
     };
     let state = RunState::Running.apply(event).unwrap_or(RunState::Failed);
-    if !inner.shutting_down.load(Ordering::SeqCst) {
+    if run.record && !inner.shutting_down.load(Ordering::SeqCst) {
         let end = RunEnd {
             exit_code,
             exit_signal,

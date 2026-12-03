@@ -126,7 +126,19 @@ Limitations, shown here rather than guessed:
 - **Resume** targets only that exact ID, with the same anchor and scope. If unavailable, the UI offers a fresh session or a handoff.
 - **Errors** are reported clearly (missing binary, not logged in, mode unsupported, session not found). Never auto-approve prompts, retry an ambiguous launch, switch tools or widen access.
 
-Native credentials and history live in the service user's home, so production and development never share them. Logging a tool in for a service user is a one-time operator step, for example `sudo -iu ai-manager-dev claude`.
+Native credentials and history live in the service user's home, so production and development never share them.
+
+## Signing in
+
+The **Sign in** button on each agent card runs that agent's own login command as the service user, in its home, in a terminal of its own:
+
+| Agent | Command | Flow |
+| --- | --- | --- |
+| Claude Code | `claude auth login` | Shows a URL; the operator opens it and pastes the code back. Verified with 2.1.335. |
+| Codex | `codex login --device-auth` | Shows a code to enter in the browser. Plain `codex login` waits for a redirect to `localhost` on the server, which a browser on the client cannot reach through the SSH tunnel. Not yet verified with 0.172. |
+| OpenCode | `opencode auth login` | Asks for a provider, then signs in to it. Not yet verified with 1.19. |
+
+The sign-in terminal belongs to no task: it is not recorded in the database and has no output log, because its screen can show sign-in codes. Each agent has at most one; asking again attaches to it, and closing the dialog stops it. It ends when the server stops. The agent writes its credentials itself; the hub never reads, copies or stores them. Signing in from a shell (`sudo -iu ai-manager-dev claude auth login`) still works.
 
 ## Future hardening
 

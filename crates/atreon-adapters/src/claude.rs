@@ -99,7 +99,10 @@ impl ClaudeCode {
 
     pub fn status(&self) -> ToolStatus {
         let problem = if !self.credentials_found() {
-            Some("no Claude credentials found for the service user; log in once with `claude` → /login".into())
+            Some(
+                "no Claude credentials found for the service user; sign in from the Agents page"
+                    .into(),
+            )
         } else if !self.is_tested() {
             Some(format!(
                 "version {} has not been verified with this manager (tested: {})",
@@ -121,6 +124,21 @@ impl ClaudeCode {
             supports_initial_prompt: true,
             supports_system_prompt: true,
             problem,
+        }
+    }
+
+    /// The native sign-in: `claude auth login` (verified with Claude Code
+    /// 2.1.335). It prints a URL to open in the browser and asks for the
+    /// code shown there, so it works through the SSH tunnel. Claude Code
+    /// writes the credentials itself; the manager never reads them.
+    pub fn sign_in_command(&self) -> LaunchCommand {
+        let mut env = base_env();
+        env.push(("DISABLE_AUTOUPDATER".into(), "1".into()));
+        LaunchCommand {
+            program: self.program.clone(),
+            args: vec!["auth".into(), "login".into()],
+            env,
+            version: Some(self.version.clone()),
         }
     }
 

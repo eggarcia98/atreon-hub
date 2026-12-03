@@ -5,6 +5,7 @@
   import { AGENT_LABELS, AGENTS, api, errorMessage, type Skills, type Tool } from '../lib/api';
   import AddSkillModal from '../lib/AddSkillModal.svelte';
   import DeleteSkillModal from '../lib/DeleteSkillModal.svelte';
+  import SignInModal from '../lib/SignInModal.svelte';
   import AgentIcon from '../lib/AgentIcon.svelte';
 
   let tools = $state<Tool[]>([]);
@@ -17,6 +18,7 @@
   let adding = $state(false);
   let editing = $state<string | null>(null);
   let deleting = $state<string | null>(null);
+  let signingIn = $state<string | null>(null);
 
   const agents = $derived(
     AGENTS.map((name) => tools.find((t) => t.name === name)).filter((t): t is Tool => !!t),
@@ -78,9 +80,19 @@
         <p><span class="badge">not installed</span></p>
       {/if}
       {#if t.problem}<p class="muted small">{t.problem}</p>{/if}
-      <button class="link small" onclick={() => (details[t.name] = !details[t.name])}>
-        {details[t.name] ? 'Hide details' : 'Show details'}
-      </button>
+      <div class="card-actions">
+        {#if t.available}
+          <button
+            class={t.credentials_found === false ? 'primary small-button' : 'small-button'}
+            onclick={() => (signingIn = t.name)}
+          >
+            {t.credentials_found === true ? 'Sign in again' : 'Sign in'}
+          </button>
+        {/if}
+        <button class="link small" onclick={() => (details[t.name] = !details[t.name])}>
+          {details[t.name] ? 'Hide details' : 'Show details'}
+        </button>
+      </div>
       {#if details[t.name]}
         <dl class="small">
           {#if t.program}
@@ -192,6 +204,16 @@
   />
 {/if}
 
+{#if signingIn}
+  <SignInModal
+    tool={signingIn}
+    onclose={() => {
+      signingIn = null;
+      void load();
+    }}
+  />
+{/if}
+
 {#if deleting}
   <DeleteSkillModal
     name={deleting}
@@ -273,8 +295,19 @@
     border: none;
     background: none;
     padding: 0;
-    margin-top: 10px;
     color: var(--accent);
+  }
+
+  .card-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+  }
+
+  .small-button {
+    padding: 4px 10px;
+    font-size: 13px;
   }
 
   dl {

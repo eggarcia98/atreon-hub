@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
+use crate::dto::{SignInDto, StartSignIn};
 use atreon_adapters::{ClaudeCode, Prompts, SessionMode};
 use atreon_core::{RepoId, RunId, SessionId, SessionScope, TaskId, TaskKind};
-use atreon_runtime::{LaunchRequest, Launched, TermSize};
+use atreon_runtime::{LaunchRequest, Launched, SignInRequest, TermSize};
 use atreon_workspace::{MemberRequest, TaskRequest};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -60,6 +61,11 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             post(findings::preview_handoff),
         )
         .route("/tools", get(list_tools))
+        .route(
+            "/tools/{name}/sign-in",
+            get(get_sign_in).post(start_sign_in),
+        )
+        .route("/tools/{name}/sign-in/stop", post(stop_sign_in))
         .route("/skills", get(list_skills).post(create_skill))
         .route(
             "/skills/{name}",
@@ -889,6 +895,90 @@ fn skill_error(e: atreon_adapters::SkillError) -> ApiError {
         SkillError::NotFound(_) => ApiError::new(StatusCode::NOT_FOUND, "not_found", e.to_string()),
         SkillError::Io { .. } => ApiError::internal(e.to_string()),
     }
+}
+
+/// The native sign-in command of an installed agent.
+fn sign_in_command(
+    inner: &StateInner,
+    name: &str,
+) -> Result<atreon_adapters::LaunchCommand, ApiError> {
+    let unavailable =
+        |why: &String| ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone());
+    match name {
+        atreon_adapters::CLAUDE_CODE => match &inner.tools.claude {
+            Ok(c) => Ok(c.sign_in_command()),
+            Err(why) => Err(unavailable(why)),
+        },
+        atreon_adapters::CODEX => match &inner.tools.codex {
+            Ok(c) => Ok(c.sign_in_command()),
+            Err(why) => Err(unavailable(why)),
+        },
+        atreon_adapters::OPENCODE => match &inner.tools.opencode {
+            Ok(o) => Ok(o.sign_in_command()),
+            Err(why) => Err(unavailable(why)),
+        },
+        _ => Err(ApiError::not_found(format!("no agent named {name:?}"))),
+    }
+}
+
+fn sign_in_dto(inner: &StateInner, name: &str) -> Result<SignInDto, ApiError> {
+    let (run, outcome) = inner
+        .supervisor
+        .sign_in_status(name)
+        .ok_or_else(|| ApiError::not_found(format!("no sign-in for {name}")))?;
+    Ok(SignInDto {
+        tool: name.to_owned(),
+        run: run.to_string(),
+        running: outcome.is_none(),
+        exit_code: outcome.and_then(|o| o.exit_code),
+    })
+}
+
+/// Starts an agent's native sign-in in a terminal of its own, in the
+/// service user's home and outside any task. The agent writes its
+/// credentials itself; the hub never reads them. Returns the running one
+/// if there is one.
+async fn start_sign_in(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<StartSignIn>,
+) -> Result<(StatusCode, Json<SignInDto>), ApiError> {
+    blocking(&state, move |inner| {
+        let size = TermSize::new(body.rows, body.cols)?;
+        let command = sign_in_command(inner, &name)?;
+        let launched = inner.supervisor.sign_in(SignInRequest {
+            tool: name.clone(),
+            program: command.program,
+            args: command.args,
+            cwd: inner.tools.home.clone(),
+            env: command.env,
+            size,
+        })?;
+        let status = match launched {
+            Launched::Started(_) => StatusCode::CREATED,
+            Launched::Existing(_) => StatusCode::OK,
+        };
+        Ok((status, Json(sign_in_dto(inner, &name)?)))
+    })
+    .await
+}
+
+async fn get_sign_in(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<SignInDto>, ApiError> {
+    blocking(&state, move |inner| Ok(Json(sign_in_dto(inner, &name)?))).await
+}
+
+async fn stop_sign_in(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<SignInDto>, ApiError> {
+    blocking(&state, move |inner| {
+        inner.supervisor.stop_sign_in(&name)?;
+        Ok(Json(sign_in_dto(inner, &name)?))
+    })
+    .await
 }
 
 async fn list_tools(State(state): State<AppState>) -> Result<Json<Vec<ToolDto>>, ApiError> {

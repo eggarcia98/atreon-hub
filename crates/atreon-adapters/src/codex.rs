@@ -110,7 +110,7 @@ impl Codex {
 
     pub fn status(&self) -> ToolStatus {
         let problem = if !self.logged_in {
-            Some("Codex is not logged in for the service user; run `codex login` once".into())
+            Some("Codex is not signed in for the service user; sign in from the Agents page".into())
         } else if !self.is_tested() {
             Some(format!(
                 "version {} has not been verified with this manager (tested: {})",
@@ -136,6 +136,21 @@ impl Codex {
             supports_initial_prompt: true,
             supports_system_prompt: true,
             problem,
+        }
+    }
+
+    /// The native sign-in: `codex login --device-auth`, which shows a code
+    /// to enter in the browser. Plain `codex login` waits for a browser
+    /// redirect to `localhost` on the server, which a browser on the client
+    /// cannot reach through the SSH tunnel. Codex writes the credentials
+    /// itself; the manager never reads them. Not yet verified against the
+    /// installed version.
+    pub fn sign_in_command(&self) -> LaunchCommand {
+        LaunchCommand {
+            program: self.program.clone(),
+            args: vec!["login".into(), "--device-auth".into()],
+            env: base_env(),
+            version: Some(self.version.clone()),
         }
     }
 
@@ -380,7 +395,7 @@ mod tests {
         assert_eq!(codex.version(), "0.172.0");
         let status = codex.status();
         assert_eq!(status.credentials_found, Some(false));
-        assert!(status.problem.unwrap().contains("codex login"));
+        assert!(status.problem.unwrap().contains("sign in"));
         assert!(status.supports_resume);
 
         fs::write(tmp.path().join("logged-in"), "").unwrap();

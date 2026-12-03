@@ -114,6 +114,16 @@ export type SkillDetail = {
   version: string;
 };
 
+/** An agent's sign-in terminal; attach to `run` like any run. */
+export type SignIn = { tool: string; run: string; running: boolean; exit_code: number | null };
+
+/** The native command each agent's sign-in runs, as shown to the operator. */
+export const SIGN_IN_COMMANDS: Record<string, string> = {
+  'claude-code': 'claude auth login',
+  codex: 'codex login --device-auth',
+  opencode: 'opencode auth login',
+};
+
 /** Skill directories written and removed by a save or delete. */
 export type SkillChange = { written: string[]; removed: string[] };
 
@@ -398,6 +408,12 @@ export const api = {
     },
   ) => request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
+  /** Starts the agent's native sign-in, or returns the running one. */
+  startSignIn: (tool: string, rows: number, cols: number) =>
+    request<SignIn>('POST', `/tools/${encodeURIComponent(tool)}/sign-in`, { rows, cols }),
+  signIn: (tool: string) => request<SignIn>('GET', `/tools/${encodeURIComponent(tool)}/sign-in`),
+  stopSignIn: (tool: string) =>
+    request<SignIn>('POST', `/tools/${encodeURIComponent(tool)}/sign-in/stop`),
   skills: () => request<Skills>('GET', '/skills'),
   /** Writes a new skill for the chosen agents; never replaces one. */
   createSkill: (skill: { name: string; description: string; body: string; tools: string[] }) =>

@@ -14,5 +14,7 @@ mod supervisor;
 mod terminal;
 
 pub use error::RuntimeError;
-pub use supervisor::{Attachment, LaunchRequest, Launched, RuntimeConfig, Supervisor};
+pub use supervisor::{
+    Attachment, LaunchRequest, Launched, RuntimeConfig, SignInRequest, Supervisor,
+};
 pub use terminal::{ClientId, Event, RunOutcome, Snapshot, TermSize};

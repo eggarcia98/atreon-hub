@@ -13,7 +13,7 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
 - **A console beside the agent.** The agent's terminal shares the screen with a shell in the same task, for running tests, Git or anything by hand while the agent works. A side panel lists every task and what is running in it.
 - **Native tools, launched precisely.** Claude Code, Codex and OpenCode run as themselves, with their own approval prompts. Atreon decides only where they start, which worktrees they may use, and how a session is resumed.
 - **Multi-repository work.** Grant an agent every worktree of a task, or describe the related repositories in its first message when the tool cannot be granted them.
-- **Agents and skills.** See which agents are installed and signed in, and every global skill with the agents that can and cannot see it.
+- **Agents and skills.** See which agents are installed and signed in, sign them in from the browser, and manage the global skills each agent can see.
 - **Findings.** Record bugs, security notes and improvements per task, from the UI or by asking an agent, as plain Markdown files next to the work.
 - **Handoff.** Write the context for a fresh session (goal, progress, decisions, next steps) and review the exact first message before any agent receives it.
 - **Safe cleanup.** Removing worktrees, or deleting a whole task, is checked first: uncommitted changes, unfinished merges and locked worktrees block it, and branches are always kept.
@@ -39,7 +39,7 @@ The server listens on loopback only. Clients connect through an SSH tunnel and a
 | | |
 |---|---|
 | Server | Linux with systemd (tested on Ubuntu 24.04), Git 2.36 or newer |
-| Agents | Any of [Claude Code](https://code.claude.com), [Codex CLI](https://developers.openai.com/codex), [OpenCode](https://opencode.ai), installed and logged in for the user that runs the instance |
+| Agents | Any of [Claude Code](https://code.claude.com), [Codex CLI](https://developers.openai.com/codex), [OpenCode](https://opencode.ai), installed for the user that runs the instance (sign in from the Agents page) |
 | Client | A modern browser and an SSH client (built into Windows 10 and later, macOS and Linux) |
 
 ## Install
@@ -82,7 +82,6 @@ The `atreon` command line covers the same operations (`atreon repo`, `atreon tas
 ## Roadmap
 
 - Desktop app (Tauri) with connection profiles for each instance.
-- Sign in to agents from the hub.
 - Lightweight file explorer, viewer and editor.
 
 ## Development
