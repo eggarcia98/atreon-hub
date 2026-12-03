@@ -62,7 +62,7 @@
     saveLayout();
   }
 
-  // The console starts in the agent's worktree: the run's directory is
+  // The console opens in the agent's worktree: the run's directory is
   // `<task>/<repository>`.
   const anchor = $derived.by(() => {
     const dir = run?.cwd.split('/').filter(Boolean).pop() ?? '';
@@ -136,7 +136,7 @@
   <div
     class="split"
     bind:this={split}
-    style:grid-template-rows={withConsole ? `${layout.top}fr 8px ${1 - layout.top}fr` : '1fr'}
+    style:grid-template-rows={withConsole ? `${layout.top}fr 7px ${1 - layout.top}fr` : '1fr'}
   >
     <div class="pane">
       {#if run.state === 'interrupted'}
@@ -145,7 +145,7 @@
           the task.
         </p>
       {:else}
-        <TerminalView runId={id} onexit={load} />
+        <TerminalView runId={id} onexit={load} edge={withConsole ? 'top' : 'all'} />
       {/if}
     </div>
     {#if withConsole && task}
@@ -189,24 +189,26 @@
     overflow: hidden;
   }
 
+  /* A thin line across one dark surface; the strip around it is the grip. */
   .divider {
     cursor: row-resize;
     position: relative;
     touch-action: none;
+    background: var(--term-bg);
   }
 
   .divider::after {
     content: '';
     position: absolute;
-    left: 0;
-    right: 0;
+    left: 6px;
+    right: 6px;
     top: 3px;
-    height: 2px;
-    background: var(--border);
-    border-radius: 1px;
+    height: 1px;
+    background: #2d333b;
+    transition: background 0.15s;
   }
 
   .divider:hover::after {
-    background: var(--accent);
+    background: #5b8ff0;
   }
 </style>

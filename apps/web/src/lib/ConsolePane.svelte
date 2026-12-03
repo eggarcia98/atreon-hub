@@ -1,84 +1,156 @@
 <script lang="ts">
-  // The task's console: a manual shell in one task worktree, shown beside
-  // the agent. A task has at most one; any client that opens the pane
+  // The task's console: a manual shell beside the agent, in the agent's
+  // worktree. It opens by itself when the pane is shown; any client
   // attaches to the running one. Type `exit` to end it.
-  import { api, errorMessage, newIdempotencyKey, type Task } from './api';
+  import { onMount } from 'svelte';
+  import { api, ApiError, errorMessage, newIdempotencyKey, type Task } from './api';
   import TerminalView from './TerminalView.svelte';
 
   let {
     task,
-    anchor: initialAnchor,
+    anchor,
     onchange,
   }: { task: Task; anchor: string; onchange: () => Promise<void> } = $props();
 
   // svelte-ignore state_referenced_locally
   let runId = $state<string | null>(task.active_console);
-  // svelte-ignore state_referenced_locally
-  let anchor = $state(initialAnchor);
+  // The worktree the running console is in (the last part of its cwd).
+  let runAnchor = $state('');
   let busy = $state(false);
   let error = $state('');
   let ended = $state(false);
 
-  // Follow a console opened or ended elsewhere (another client).
+  // Follow a console opened elsewhere (another client or run view).
   $effect(() => {
     if (task.active_console && task.active_console !== runId) {
       runId = task.active_console;
       ended = false;
     }
   });
+  $effect(() => {
+    const id = runId;
+    if (!id) return;
+    api
+      .run(id)
+      .then((r) => {
+        if (runId === id) runAnchor = r.cwd.split('/').filter(Boolean).pop() ?? '';
+      })
+      .catch(() => {});
+  });
 
-  async function openConsole() {
+  async function open() {
+    if (busy || task.state !== 'ready' || !anchor) return;
     busy = true;
     error = '';
     try {
       const run = await api.openConsole(task.id, anchor, newIdempotencyKey());
       runId = run.id;
+      runAnchor = anchor;
       ended = false;
     } catch (e) {
-      error = errorMessage(e);
+      // Another client opened one at the same moment: attach to it.
+      if (!(e instanceof ApiError && e.status === 409)) error = errorMessage(e);
     } finally {
       busy = false;
       await onchange();
     }
   }
 
+  /** Ends the console in another worktree and opens one in the agent's. */
+  async function move() {
+    if (!runId) return;
+    busy = true;
+    try {
+      await api.stopRun(runId);
+      runId = null;
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+    }
+    await open();
+  }
+
   async function exited() {
     ended = true;
     await onchange();
   }
+
+  onMount(() => {
+    if (!runId) void open();
+  });
 </script>
 
-{#if runId && !ended}
-  {#key runId}
-    <TerminalView runId={runId} onexit={exited} autofocus={false} label="Console" />
-  {/key}
-{:else}
-  <div class="idle">
-    <strong>Console</strong>
-    {#if task.state !== 'ready'}
-      <span class="muted">Available while the task is ready.</span>
-    {:else}
-      <span class="muted">{ended ? 'The console ended.' : 'A shell beside the agent.'}</span>
-      <select bind:value={anchor} aria-label="Console worktree">
-        {#each task.members as m (m.repo_id)}<option value={m.repo_id}>{m.repo_id}</option>{/each}
-      </select>
-      <button disabled={busy || !anchor} onclick={openConsole}>
-        {busy ? 'Opening…' : ended ? 'Open a new console' : 'Open console'}
-      </button>
+<div class="pane">
+  {#if runId && !ended}
+    {#key runId}
+      <TerminalView runId={runId} onexit={exited} autofocus={false} bare edge="bottom" />
+    {/key}
+    {#if runAnchor && runAnchor !== anchor}
+      <div class="note">
+        Console in {runAnchor}
+        <button class="link" disabled={busy} onclick={move}>Move to {anchor}</button>
+      </div>
     {/if}
-    {#if error}<span class="error">{error}</span>{/if}
-  </div>
-{/if}
+  {:else}
+    <div class="idle">
+      {#if error}
+        <span class="error">{error}</span>
+      {:else if task.state !== 'ready'}
+        Console available while the task is ready.
+      {:else if busy}
+        Opening console…
+      {:else}
+        Console ended.
+      {/if}
+      {#if task.state === 'ready' && !busy}
+        <button class="link" onclick={open}>Open again</button>
+      {/if}
+    </div>
+  {/if}
+</div>
 
 <style>
+  .pane {
+    height: 100%;
+    position: relative;
+  }
+
   .idle {
     height: 100%;
     display: flex;
     align-items: center;
     gap: 10px;
-    flex-wrap: wrap;
-    padding: 8px 12px;
-    border: 1px dashed var(--border);
-    border-radius: 6px;
+    padding: 0 12px;
+    background: var(--term-bg);
+    border-radius: 0 0 6px 6px;
+    color: #9aa3ae;
+    font-size: 12.5px;
+  }
+
+  .note {
+    position: absolute;
+    bottom: 6px;
+    right: 10px;
+    font-size: 12px;
+    color: #9aa3ae;
+    background: rgba(21, 24, 29, 0.9);
+    border: 1px solid #2d333b;
+    border-radius: 999px;
+    padding: 2px 10px;
+    display: flex;
+    gap: 8px;
+  }
+
+  .link {
+    border: none;
+    background: none;
+    padding: 0;
+    color: #5b8ff0;
+    font-size: 12px;
+  }
+
+  .error {
+    color: #e26a6a;
   }
 </style>

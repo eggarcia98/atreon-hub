@@ -12,12 +12,22 @@
   import '@xterm/xterm/css/xterm.css';
   import { terminalAuthMessage, terminalUrl } from './api';
 
+  // `bare` drops the status bar: a small notice appears over the terminal
+  // only when this client is not in control. `edge` rounds only the corners
+  // on that side, to join two terminals into one surface.
   let {
     runId,
     onexit,
     autofocus = true,
-    label = '',
-  }: { runId: string; onexit?: () => void; autofocus?: boolean; label?: string } = $props();
+    bare = false,
+    edge = 'all',
+  }: {
+    runId: string;
+    onexit?: () => void;
+    autofocus?: boolean;
+    bare?: boolean;
+    edge?: 'all' | 'top' | 'bottom';
+  } = $props();
 
   type Controller = 'me' | 'other' | null;
   type Outcome = { state: string; exit_code: number | null; exit_signal: number | null };
@@ -167,21 +177,36 @@
 </script>
 
 <div class="view">
-<div class="toolbar">
-  {#if label}<strong class="label">{label}</strong>{/if}
-  {#if outcome}
-    <span class="badge">ended: {outcome.state}{outcome.exit_code !== null ? ` (${outcome.exit_code})` : ''}</span>
-  {:else if !connected}
-    <span class="badge warn">reconnecting…</span>
-  {:else if controller === 'me'}
-    <span class="badge ok">you are in control</span>
-  {:else}
-    <span class="badge">{controller === 'other' ? 'another client is in control' : 'watching'}</span>
-    <button class="primary" onclick={takeControl}>Take control</button>
+  {#if !bare}
+    <div class="toolbar">
+      {#if outcome}
+        <span class="badge"
+          >ended: {outcome.state}{outcome.exit_code !== null ? ` (${outcome.exit_code})` : ''}</span
+        >
+      {:else if !connected}
+        <span class="badge warn">reconnecting…</span>
+      {:else if controller === 'me'}
+        <span class="badge ok">you are in control</span>
+      {:else}
+        <span class="badge">{controller === 'other' ? 'another client is in control' : 'watching'}</span>
+        <button class="primary" onclick={takeControl}>Take control</button>
+      {/if}
+      {#if notice}<span class="error">{notice}</span>{/if}
+    </div>
   {/if}
-  {#if notice}<span class="error">{notice}</span>{/if}
-</div>
-<div class="terminal" bind:this={container}></div>
+  <div class="terminal edge-{edge}" bind:this={container}></div>
+  {#if bare && !outcome && (!connected || controller !== 'me' || notice)}
+    <div class="float">
+      {#if notice}
+        <span class="error">{notice}</span>
+      {:else if !connected}
+        reconnecting…
+      {:else}
+        {controller === 'other' ? 'Another client is typing here' : 'Watching'}
+        <button class="link" onclick={takeControl}>Take control</button>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -189,6 +214,7 @@
     height: 100%;
     display: flex;
     flex-direction: column;
+    position: relative;
   }
 
   .toolbar {
@@ -199,10 +225,6 @@
     min-height: 30px;
   }
 
-  .label {
-    font-size: 13px;
-  }
-
   .terminal {
     flex: 1;
     min-height: 0;
@@ -210,5 +232,36 @@
     border-radius: 6px;
     padding: 6px;
     overflow: hidden;
+  }
+
+  .terminal.edge-top {
+    border-radius: 6px 6px 0 0;
+  }
+
+  .terminal.edge-bottom {
+    border-radius: 0 0 6px 6px;
+  }
+
+  .float {
+    position: absolute;
+    top: 6px;
+    right: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #9aa3ae;
+    background: rgba(21, 24, 29, 0.9);
+    border: 1px solid #2d333b;
+    border-radius: 999px;
+    padding: 2px 10px;
+  }
+
+  .link {
+    border: none;
+    background: none;
+    padding: 0;
+    color: #5b8ff0;
+    font-size: 12px;
   }
 </style>

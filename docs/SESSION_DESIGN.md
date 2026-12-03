@@ -6,7 +6,7 @@ All task, session and run identities belong to one instance.
 - A **session** is one logical conversation with one tool, with a fixed anchor and scope.
 - A **run** is one process execution within a session.
 
-A task has at most one active agent run at a time, to avoid overlapping edits. Beside it, the task may have one **console**: a manual login shell in one of its worktrees, shown under the agent's terminal. A console is recorded like any run (its own session with the `shell` tool, flagged as a console), follows the same launch rules (ready task, verified worktree, idempotency key), and counts as an active run for closing, releasing and deleting the task. Type `exit` or use Stop to end it.
+A task has at most one active agent run at a time, to avoid overlapping edits. Beside it, the task may have one **console**: a manual login shell in one of its worktrees, shown under the agent's terminal. The run view opens it by itself in the agent's anchor worktree; a console left running in another worktree is shown with an offer to move it, which ends it and opens a new one. A console is recorded like any run (its own session with the `shell` tool, flagged as a console), follows the same launch rules (ready task, verified worktree, idempotency key), and counts as an active run for closing, releasing and deleting the task. Type `exit` or use Stop to end it.
 
 A Codex or OpenCode conversation started by hand inside the console runs in the same worktree as the agent, so the server may link it to an agent session that is still waiting for its native ID (see [Agent adapters](AGENT_ADAPTERS.md)). Start agents from the task's Agent card instead.
 
