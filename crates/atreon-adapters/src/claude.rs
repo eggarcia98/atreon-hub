@@ -25,7 +25,9 @@ use crate::{
 
 /// Versions whose launch, attach, stop and exact-ID resume were verified
 /// end to end. Other versions still launch, with a visible warning.
-pub const TESTED_CLAUDE_VERSIONS: &[&str] = &["2.1.332"];
+/// Patterns as in [`crate::version_matches`]: every patch release of the
+/// verified minor version (verified: 2.1.332).
+pub const TESTED_CLAUDE_VERSIONS: &[&str] = &["2.1.*"];
 
 /// A detected Claude Code installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +88,7 @@ impl ClaudeCode {
     }
 
     pub fn is_tested(&self) -> bool {
-        TESTED_CLAUDE_VERSIONS.contains(&self.version.as_str())
+        crate::version_matches(&self.version, TESTED_CLAUDE_VERSIONS)
     }
 
     /// Whether subscription credentials exist (`~/.claude/.credentials.json`).

@@ -41,7 +41,9 @@ use crate::{
 /// Versions whose launch, attach, stop, extra directories, instructions and
 /// handoff were verified end to end. Other versions still launch, with a
 /// visible warning.
-pub const TESTED_CODEX_VERSIONS: &[&str] = &["0.172.0"];
+/// Patterns as in [`crate::version_matches`]: every patch release of the
+/// verified minor version (verified: 0.172.0).
+pub const TESTED_CODEX_VERSIONS: &[&str] = &["0.172.*"];
 
 /// A detected Codex CLI installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +105,7 @@ impl Codex {
     }
 
     pub fn is_tested(&self) -> bool {
-        TESTED_CODEX_VERSIONS.contains(&self.version.as_str())
+        crate::version_matches(&self.version, TESTED_CODEX_VERSIONS)
     }
 
     pub fn status(&self) -> ToolStatus {

@@ -21,6 +21,24 @@ pub use opencode::{OpenCode, OpenCodeSession, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
 pub use skills::{Skill, SkillRoot, scan as scan_skills, skill_roots};
 
+/// Whether `version` matches one of the tested version patterns.
+///
+/// A pattern is a dotted version whose last part may be `*`: `2.1.*`
+/// accepts every patch release of 2.1 (`2.1.0`, `2.1.335`), and `2.1.332`
+/// accepts only itself. A pattern never matches a different major or
+/// minor version, where command-line options and session files are most
+/// likely to change.
+pub fn version_matches(version: &str, patterns: &[&str]) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    patterns.iter().any(|pattern| {
+        let want: Vec<&str> = pattern.split('.').collect();
+        match want.split_last() {
+            Some((&"*", fixed)) => parts.len() > fixed.len() && parts[..fixed.len()] == *fixed,
+            _ => parts == want,
+        }
+    })
+}
+
 /// Tool name of the built-in shell.
 pub const SHELL: &str = "shell";
 /// Tool name of Claude Code.
@@ -203,5 +221,25 @@ pub(crate) fn read_version(
             program: program.to_owned(),
             output: text,
         }),
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::version_matches;
+
+    #[test]
+    fn patterns_accept_patch_releases_only() {
+        let p = &["2.1.*"];
+        assert!(version_matches("2.1.0", p));
+        assert!(version_matches("2.1.335", p));
+        assert!(!version_matches("2.2.0", p));
+        assert!(!version_matches("3.1.0", p));
+        assert!(!version_matches("2.1", p));
+        assert!(!version_matches("2.10.1", p));
+        assert!(version_matches("0.172.4", &["0.172.*"]));
+        assert!(!version_matches("0.173.0", &["0.172.*"]));
+        assert!(version_matches("1.19.6", &["1.19.6"]));
+        assert!(!version_matches("1.19.7", &["1.19.6"]));
     }
 }

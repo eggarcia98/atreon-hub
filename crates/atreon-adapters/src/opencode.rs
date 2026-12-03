@@ -38,7 +38,9 @@ use crate::{
 
 /// Versions whose launch, attach, stop and handoff were verified end to
 /// end. Other versions still launch, with a visible warning.
-pub const TESTED_OPENCODE_VERSIONS: &[&str] = &["1.19.6"];
+/// Patterns as in [`crate::version_matches`]: every patch release of the
+/// verified minor version (verified: 1.19.6).
+pub const TESTED_OPENCODE_VERSIONS: &[&str] = &["1.19.*"];
 
 /// A detected OpenCode installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +105,7 @@ impl OpenCode {
     }
 
     pub fn is_tested(&self) -> bool {
-        TESTED_OPENCODE_VERSIONS.contains(&self.version.as_str())
+        crate::version_matches(&self.version, TESTED_OPENCODE_VERSIONS)
     }
 
     pub fn status(&self) -> ToolStatus {
