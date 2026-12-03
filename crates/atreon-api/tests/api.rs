@@ -1323,3 +1323,61 @@ async fn tasks_can_be_deleted_after_checks_and_confirmation() {
     let (_, tasks) = server.get("/tasks").await;
     assert!(tasks.as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_console_runs_beside_the_agent() {
+    let server = start().await;
+    let task = server.ready_task().await;
+    let console =
+        |key: &str| json!({"anchor": "frontend", "idempotency_key": key, "rows": 24, "cols": 80});
+    let console_url = format!("/tasks/{task}/console");
+
+    let (s, agent) = server.launch(task, "a1").await;
+    assert_eq!(s, 201, "{agent}");
+    assert_eq!(agent["console"], false);
+    let (s, shell) = server.post(&console_url, console("c1")).await;
+    assert_eq!(s, 201, "{shell}");
+    assert_eq!(shell["console"], true);
+    assert_eq!(shell["tool"], "shell");
+    assert!(shell["cwd"].as_str().unwrap().ends_with("/frontend"));
+    let shell_id = shell["id"].as_str().unwrap().to_owned();
+
+    // The same key returns the same console; a second one is refused.
+    let (s, again) = server.post(&console_url, console("c1")).await;
+    assert_eq!((s, again["id"].as_str()), (200, Some(shell_id.as_str())));
+    let (s, b) = server.post(&console_url, console("c2")).await;
+    assert_eq!(s, 409, "{b}");
+
+    let (_, dto) = server.get(&format!("/tasks/{task}")).await;
+    assert_eq!(dto["active_run"], agent["id"]);
+    assert_eq!(dto["active_console"].as_str(), Some(shell_id.as_str()));
+
+    // The console counts as a run: the task cannot close while it runs.
+    let (s, _) = server
+        .post(
+            &format!("/runs/{}/stop", agent["id"].as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (s, b) = server
+        .post(&format!("/tasks/{task}/close"), json!({}))
+        .await;
+    assert_eq!(s, 409, "{b}");
+    server
+        .post(&format!("/runs/{shell_id}/stop"), json!({}))
+        .await;
+    let (s, b) = server
+        .post(&format!("/tasks/{task}/close"), json!({}))
+        .await;
+    assert_eq!(s, 200, "{b}");
+
+    // Only task worktrees are accepted.
+    let (s, _) = server
+        .post(
+            &console_url,
+            json!({"anchor": "elsewhere", "idempotency_key": "c3", "rows": 24, "cols": 80}),
+        )
+        .await;
+    assert!(s >= 400);
+}

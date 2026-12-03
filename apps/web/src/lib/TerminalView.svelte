@@ -4,13 +4,20 @@
   // Only the controlling client may type and resize; others watch. When no
   // client is in control, this one takes control and focus by itself, so the
   // operator can type at once; taking it from another client stays explicit.
+  // The view fills its parent, which sets the height. With `autofocus` off
+  // (the console beside an agent) it takes the keyboard only when clicked.
   import { onDestroy, onMount } from 'svelte';
   import { FitAddon } from '@xterm/addon-fit';
   import { Terminal } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { terminalAuthMessage, terminalUrl } from './api';
 
-  let { runId, onexit }: { runId: string; onexit?: () => void } = $props();
+  let {
+    runId,
+    onexit,
+    autofocus = true,
+    label = '',
+  }: { runId: string; onexit?: () => void; autofocus?: boolean; label?: string } = $props();
 
   type Controller = 'me' | 'other' | null;
   type Outcome = { state: string; exit_code: number | null; exit_signal: number | null };
@@ -76,7 +83,7 @@
           controller = m.controller;
           outcome = m.outcome;
           claimIfFree();
-          if (controller === 'me') term.focus();
+          if (controller === 'me' && autofocus) term.focus();
           break;
         case 'output':
           term.write(fromBase64(m.data));
@@ -88,7 +95,7 @@
           controller = m.controller;
           if (controller === 'me') {
             sendFit();
-            term.focus();
+            if (autofocus) term.focus();
           }
           claimIfFree();
           break;
@@ -159,7 +166,9 @@
   });
 </script>
 
+<div class="view">
 <div class="toolbar">
+  {#if label}<strong class="label">{label}</strong>{/if}
   {#if outcome}
     <span class="badge">ended: {outcome.state}{outcome.exit_code !== null ? ` (${outcome.exit_code})` : ''}</span>
   {:else if !connected}
@@ -173,19 +182,30 @@
   {#if notice}<span class="error">{notice}</span>{/if}
 </div>
 <div class="terminal" bind:this={container}></div>
+</div>
 
 <style>
+  .view {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
   .toolbar {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-bottom: 8px;
-    min-height: 32px;
+    margin-bottom: 6px;
+    min-height: 30px;
+  }
+
+  .label {
+    font-size: 13px;
   }
 
   .terminal {
-    height: calc(100vh - 190px);
-    min-height: 300px;
+    flex: 1;
+    min-height: 0;
     background: var(--term-bg);
     border-radius: 6px;
     padding: 6px;

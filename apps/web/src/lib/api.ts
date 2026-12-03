@@ -46,7 +46,10 @@ export type Task = {
   created_at: string;
   updated_at: string;
   members: Member[];
+  /** The unfinished agent run, if any. */
   active_run: string | null;
+  /** The unfinished console (manual shell beside the agent), if any. */
+  active_console: string | null;
 };
 
 export type RunState = 'starting' | 'running' | 'succeeded' | 'failed' | 'stopped' | 'interrupted';
@@ -69,6 +72,8 @@ export type Run = {
   tool?: string | null;
   /** 1 when the run started its session, 2+ when it continued it. */
   session_run?: number | null;
+  /** A console: the manual shell beside the agent. */
+  console: boolean;
 };
 
 export type Tool = {
@@ -358,6 +363,14 @@ export const api = {
   ) => request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
+  /** Opens the task's console: a shell in one worktree, beside the agent. */
+  openConsole: (taskId: number, anchor: string, idempotencyKey: string) =>
+    request<Run>('POST', `/tasks/${taskId}/console`, {
+      anchor,
+      idempotency_key: idempotencyKey,
+      rows: 10,
+      cols: 120,
+    }),
 };
 
 export function terminalUrl(runId: string): string {

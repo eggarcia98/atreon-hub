@@ -636,7 +636,7 @@ impl Workspace {
                 action: "close",
             });
         }
-        if let Some(run) = self.store.active_run(task)? {
+        if let Some(run) = self.store.any_active_run(task)? {
             return Err(WorkspaceError::ActiveRun { task, run });
         }
         self.store.apply_task_event(task, TaskEvent::Close, None)?;
@@ -719,7 +719,7 @@ impl Workspace {
         Ok(DeletePlan {
             task,
             release: ReleasePlan { task, worktrees },
-            active_run: self.store.active_run(task)?,
+            active_run: self.store.any_active_run(task)?,
             unexpected,
             provisioning: record.state == TaskState::Provisioning,
         })

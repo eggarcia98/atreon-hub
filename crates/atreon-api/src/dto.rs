@@ -86,11 +86,16 @@ pub(crate) struct TaskDto {
     pub created_at: String,
     pub updated_at: String,
     pub members: Vec<MemberDto>,
+    /// The unfinished agent run, if any.
     pub active_run: Option<String>,
+    /// The unfinished console (manual shell beside the agent), if any.
+    pub active_console: Option<String>,
 }
 
 impl TaskDto {
-    pub fn new(ws: &Workspace, t: TaskRecord, active_run: Option<String>) -> Self {
+    pub fn new(ws: &Workspace, t: TaskRecord) -> Result<Self, atreon_store::StoreError> {
+        let active_run = ws.store().active_run(t.id)?.map(|r| r.to_string());
+        let active_console = ws.store().active_console(t.id)?.map(|r| r.to_string());
         let members = t
             .members
             .into_iter()
@@ -103,7 +108,7 @@ impl TaskDto {
                 state: m.state.to_string(),
             })
             .collect();
-        Self {
+        Ok(Self {
             id: t.id.get(),
             title: t.title,
             kind: t.kind.to_string(),
@@ -113,7 +118,8 @@ impl TaskDto {
             updated_at: t.updated_at,
             members,
             active_run,
-        }
+            active_console,
+        })
     }
 }
 
@@ -136,6 +142,8 @@ pub(crate) struct RunDto {
     pub tool: Option<String>,
     /// 1 when this run started its session, 2 or more when it continued it.
     pub session_run: Option<u32>,
+    /// A console: the manual shell beside the agent.
+    pub console: bool,
 }
 
 impl RunDto {
@@ -169,6 +177,7 @@ impl From<RunRecord> for RunDto {
             tool_version: r.tool_version,
             tool: None,
             session_run: None,
+            console: r.console,
         }
     }
 }
@@ -308,6 +317,17 @@ pub(crate) struct Launch {
     /// The `describe_repositories` choice the handoff preview was made with.
     #[serde(default)]
     pub handoff_describe_repositories: bool,
+}
+
+/// Opens the task's console: a shell in one of its worktrees, beside the
+/// agent.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OpenConsole {
+    pub anchor: String,
+    pub idempotency_key: String,
+    pub rows: u16,
+    pub cols: u16,
 }
 
 fn default_true() -> bool {

@@ -15,7 +15,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dto::{
     BranchDto, CreateRepository, CreateTask, DeletePlanDto, DeleteTask, InstanceDto, Launch,
-    ReleasePlanDto, RepositoryDto, RetryClone, RunDto, SessionDto, TaskDto, ToolDto,
+    OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone, RunDto, SessionDto, TaskDto, ToolDto,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, findings, terminal};
@@ -40,6 +40,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/tasks/{id}/release", post(release_task))
         .route("/tasks/{id}/runs", get(list_runs).post(launch))
         .route("/tasks/{id}/sessions", get(list_sessions))
+        .route("/tasks/{id}/console", post(open_console))
         .route(
             "/tasks/{id}/findings",
             get(findings::list_findings).post(findings::create_finding),
@@ -128,8 +129,7 @@ fn run_id(id: &str) -> Result<RunId, ApiError> {
 fn task_dto(inner: &StateInner, task: TaskId) -> Result<TaskDto, ApiError> {
     let ws = inner.workspace();
     let record = ws.task(task)?;
-    let active = ws.store().active_run(task)?.map(|r| r.to_string());
-    Ok(TaskDto::new(&ws, record, active))
+    Ok(TaskDto::new(&ws, record)?)
 }
 
 // ----- instance --------------------------------------------------------------
@@ -220,8 +220,7 @@ async fn list_tasks(State(state): State<AppState>) -> Result<Json<Vec<TaskDto>>,
         let ws = inner.workspace();
         let mut out = Vec::new();
         for task in ws.tasks()? {
-            let active = ws.store().active_run(task.id)?.map(|r| r.to_string());
-            out.push(TaskDto::new(&ws, task, active));
+            out.push(TaskDto::new(&ws, task)?);
         }
         Ok(Json(out))
     })
@@ -673,6 +672,68 @@ fn launch_blocking(
         cwd,
         env: command.env,
         size,
+        console: false,
+    })?;
+    let run = ws
+        .store()
+        .run(launched.run_id())?
+        .ok_or_else(|| ApiError::internal("launched run is not recorded"))?;
+    let status = match launched {
+        Launched::Started(_) => StatusCode::CREATED,
+        Launched::Existing(_) => StatusCode::OK,
+    };
+    Ok((status, Json(RunDto::detailed(run, ws.store()))))
+}
+
+async fn open_console(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    Json(body): Json<OpenConsole>,
+) -> Result<(StatusCode, Json<RunDto>), ApiError> {
+    blocking(&state, move |inner| open_console_blocking(inner, id, body)).await
+}
+
+/// Starts the task's console: the login shell in one verified task
+/// worktree, recorded as its own session. It runs beside the agent run; a
+/// task has at most one of each.
+fn open_console_blocking(
+    inner: &StateInner,
+    id: u64,
+    body: OpenConsole,
+) -> Result<(StatusCode, Json<RunDto>), ApiError> {
+    let task = task_id(id)?;
+    let size = TermSize::new(body.rows, body.cols)?;
+    let anchor = repo_id(&body.anchor)?;
+    let ws = inner.workspace();
+    let cwd = ws.launch_dir(task, &anchor)?;
+    let mode = SessionMode::New {
+        native_id: String::new(),
+    };
+    let mut command = inner
+        .tools
+        .shell
+        .command(&mode, &Prompts::default())
+        .map_err(adapter_error)?;
+    if let Some(cli) = &inner.tools.agent_cli {
+        command
+            .env
+            .push(("ATREON_CONFIG".into(), cli.config.clone().into_os_string()));
+    }
+    let launched = inner.supervisor.launch(LaunchRequest {
+        task,
+        tool: atreon_adapters::SHELL.into(),
+        anchor,
+        scope: SessionScope::Anchor,
+        session: None,
+        native_session_id: None,
+        tool_version: command.version.clone(),
+        idempotency_key: body.idempotency_key,
+        program: command.program,
+        args: command.args,
+        cwd,
+        env: command.env,
+        size,
+        console: true,
     })?;
     let run = ws
         .store()

@@ -25,6 +25,9 @@ pub struct NewRun {
     pub idempotency_key: String,
     pub program: String,
     pub cwd: String,
+    /// A console: the manual shell beside the agent. A task may have one
+    /// unfinished agent run and one unfinished console at the same time.
+    pub console: bool,
 }
 
 /// A recorded session: one logical conversation with one tool.
@@ -66,10 +69,11 @@ pub struct RunRecord {
     pub started_at: String,
     pub ended_at: Option<String>,
     pub tool_version: Option<String>,
+    pub console: bool,
 }
 
 const RUN_COLUMNS: &str = "id, session_id, task_id, idempotency_key, state, program, cwd, pid, \
-     exit_code, exit_signal, error, log_truncated, started_at, ended_at, tool_version";
+     exit_code, exit_signal, error, log_truncated, started_at, ended_at, tool_version, console";
 
 type RawRun = (
     String,
@@ -87,6 +91,7 @@ type RawRun = (
     String,
     Option<String>,
     Option<String>,
+    bool,
 );
 
 fn raw_run(r: &Row<'_>) -> rusqlite::Result<RawRun> {
@@ -106,6 +111,7 @@ fn raw_run(r: &Row<'_>) -> rusqlite::Result<RawRun> {
         r.get(12)?,
         r.get(13)?,
         r.get(14)?,
+        r.get(15)?,
     ))
 }
 
@@ -126,6 +132,7 @@ fn run_record(raw: RawRun) -> Result<RunRecord, StoreError> {
         started_at,
         ended_at,
         tool_version,
+        console,
     ) = raw;
     Ok(RunRecord {
         id: parse(id)?,
@@ -143,6 +150,7 @@ fn run_record(raw: RawRun) -> Result<RunRecord, StoreError> {
         started_at,
         ended_at,
         tool_version,
+        console,
     })
 }
 
@@ -190,7 +198,7 @@ impl Store {
     /// existing run for the same task and idempotency key.
     ///
     /// In the same transaction it requires the task to be `ready` and to
-    /// have no other unfinished run.
+    /// have no other unfinished run of the same kind (agent or console).
     pub fn begin_run(&mut self, new: &NewRun) -> Result<BeginRun, StoreError> {
         let tx = self.conn.transaction()?;
         let existing = tx
@@ -222,8 +230,9 @@ impl Store {
         }
         let active: Option<String> = tx
             .query_row(
-                "SELECT id FROM runs WHERE task_id = ?1 AND state IN ('starting', 'running')",
-                [task_param(new.task)],
+                "SELECT id FROM runs WHERE task_id = ?1 AND console = ?2 \
+                 AND state IN ('starting', 'running')",
+                params![task_param(new.task), new.console],
                 |r| r.get(0),
             )
             .optional()?;
@@ -276,7 +285,8 @@ impl Store {
         tx.execute(
             &format!(
                 "INSERT INTO runs (id, session_id, task_id, idempotency_key, state, program, cwd, \
-                 tool_version, started_at) VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, ?7, {NOW})"
+                 tool_version, console, started_at) \
+                 VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, ?7, ?8, {NOW})"
             ),
             params![
                 run.to_string(),
@@ -286,6 +296,7 @@ impl Store {
                 new.program,
                 new.cwd,
                 new.tool_version,
+                new.console,
             ],
         )?;
         tx.commit()?;
@@ -396,11 +407,29 @@ impl Store {
         rows.map(|r| run_record(r?)).collect()
     }
 
-    /// The task's unfinished run, if any.
+    /// The task's unfinished agent run, if any.
     pub fn active_run(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
+        self.active(task, "AND console = 0")
+    }
+
+    /// The task's unfinished console, if any.
+    pub fn active_console(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
+        self.active(task, "AND console = 1")
+    }
+
+    /// Any unfinished run of the task, agent or console. Closing or
+    /// deleting a task waits for every one of them.
+    pub fn any_active_run(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
+        self.active(task, "")
+    }
+
+    fn active(&self, task: TaskId, filter: &str) -> Result<Option<RunId>, StoreError> {
         self.conn
             .query_row(
-                "SELECT id FROM runs WHERE task_id = ?1 AND state IN ('starting', 'running')",
+                &format!(
+                    "SELECT id FROM runs WHERE task_id = ?1 {filter} \
+                     AND state IN ('starting', 'running') ORDER BY console LIMIT 1"
+                ),
                 [task_param(task)],
                 |r| r.get::<_, String>(0),
             )
@@ -516,6 +545,7 @@ mod tests {
             idempotency_key: key.into(),
             program: "/bin/sh".into(),
             cwd: "/tmp".into(),
+            console: false,
         }
     }
 
@@ -540,6 +570,33 @@ mod tests {
             Err(StoreError::ActiveRun { .. })
         ));
         assert_eq!(store.active_run(task).unwrap(), Some(run));
+
+        // One console may run beside the agent, but only one.
+        let console = |key: &str| NewRun {
+            tool: "shell".into(),
+            console: true,
+            ..new_run(task, key)
+        };
+        let shell = created(store.begin_run(&console("c1")).unwrap());
+        assert!(matches!(
+            store.begin_run(&console("c2")),
+            Err(StoreError::ActiveRun { .. })
+        ));
+        assert_eq!(store.active_console(task).unwrap(), Some(shell));
+        assert_eq!(store.active_run(task).unwrap(), Some(run));
+        assert!(store.run(shell).unwrap().unwrap().console);
+        store
+            .apply_run_event(shell, RunEvent::Spawned, Some(43), &RunEnd::default())
+            .unwrap();
+        store
+            .apply_run_event(
+                shell,
+                RunEvent::Exited { success: true },
+                None,
+                &RunEnd::default(),
+            )
+            .unwrap();
+        assert_eq!(store.active_console(task).unwrap(), None);
 
         store
             .apply_run_event(run, RunEvent::Spawned, Some(42), &RunEnd::default())

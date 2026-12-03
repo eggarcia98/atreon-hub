@@ -6,7 +6,9 @@ All task, session and run identities belong to one instance.
 - A **session** is one logical conversation with one tool, with a fixed anchor and scope.
 - A **run** is one process execution within a session.
 
-A task has at most one active run at a time, to avoid overlapping edits.
+A task has at most one active agent run at a time, to avoid overlapping edits. Beside it, the task may have one **console**: a manual login shell in one of its worktrees, shown under the agent's terminal. A console is recorded like any run (its own session with the `shell` tool, flagged as a console), follows the same launch rules (ready task, verified worktree, idempotency key), and counts as an active run for closing, releasing and deleting the task. Type `exit` or use Stop to end it.
+
+A Codex or OpenCode conversation started by hand inside the console runs in the same worktree as the agent, so the server may link it to an agent session that is still waiting for its native ID (see [Agent adapters](AGENT_ADAPTERS.md)). Start agents from the task's Agent card instead.
 
 ## Provision
 
@@ -22,7 +24,7 @@ If any step fails, keep what was created, record it, and mark the task `provisio
 
 1. On an explicit launch or resume, validate the task state, the adapter, the scope and the [anchor worktree](AGENT_ADAPTERS.md).
 2. Record the run (ID, session, tool, version, anchor, extra directories) before starting the process. Each launch request carries an *idempotency key*, a client-generated unique value. A repeated request with the same key returns the existing run instead of starting a second process, which protects against double clicks and network retries.
-3. The supervisor starts the tool in a new PTY and process group. It refuses any working directory other than the anchor's task worktree (`tasks/task-<id>/<anchor>`), and records the run in the same database transaction that confirms the task is `ready` and has no other unfinished run.
+3. The supervisor starts the tool in a new PTY and process group. It refuses any working directory other than the anchor's task worktree (`tasks/task-<id>/<anchor>`), and records the run in the same database transaction that confirms the task is `ready` and has no other unfinished run of the same kind (agent or console).
 4. Raw terminal output is appended to `.atreon/sessions/<session-id>/<run-id>/output.log` (size-capped) and the exit status is recorded when the process ends.
 5. **Stop** is explicit: send `SIGTERM` to the run's process group, wait a fixed grace period, then send `SIGKILL`. Closing a client or tunnel is never Stop.
 
@@ -68,7 +70,7 @@ Handoff delivery, step by step:
 | `provisioning` | All worktrees and private files verified | `ready` |
 | `provisioning` | A step fails, or startup reconciliation cannot confirm completion | `provision_failed` |
 | `provision_failed` | Retry; only missing worktrees are created | `provisioning` |
-| `ready` | Close; no active run | `closed` |
+| `ready` | Close; no active run or console | `closed` |
 | `closed` | Reopen; every worktree is still present (none removed by a partial release) | `ready` |
 | `closed` or `provision_failed` | Release; every remaining worktree passes the checks below and is removed | `released` |
 | `closed` or `provision_failed` | Release fails or is blocked | unchanged; the UI shows the reason |
@@ -82,7 +84,7 @@ Close stops new launches and keeps everything. Release is a separate, confirmed 
 
 For each remaining worktree, release is blocked when any of these is true:
 
-- the task has an active run;
+- the task has an active run or console;
 - the worktree is locked (`git worktree lock`) or is not the registered path;
 - `git status --porcelain` reports tracked changes or untracked files;
 - a merge, rebase, cherry-pick or similar operation is in progress;

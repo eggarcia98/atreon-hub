@@ -120,6 +120,7 @@ fn request(env: &Env, key: &str, script: &str) -> LaunchRequest {
             ("HOME".into(), env.home.clone().into_os_string()),
         ],
         size: TermSize::new(24, 80).unwrap(),
+        console: false,
     }
 }
 

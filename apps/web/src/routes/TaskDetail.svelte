@@ -75,12 +75,15 @@
 
   async function load() {
     try {
-      [task, runs, sessions, tools] = await Promise.all([
+      let all: Session[];
+      [task, runs, all, tools] = await Promise.all([
         api.task(id),
         api.runs(id),
         api.sessions(id),
         api.tools(),
       ]);
+      // Consoles are recorded as sessions too, but are not conversations.
+      sessions = all.filter((s) => !s.last_run?.console);
       if (!anchor && task) anchor = defaultAnchor(task);
       if (!toolName) toolName = tools.find((t) => t.available)?.name ?? '';
     } catch (e) {
@@ -267,7 +270,11 @@
     <h2>Lifecycle</h2>
     <div class="row">
       {#if task.state === 'ready'}
-        <button disabled={busy || !!task.active_run} onclick={() => act(() => api.closeTask(id))}>
+        <button
+          disabled={busy || !!task.active_run || !!task.active_console}
+          title={task.active_console ? 'End the console first' : ''}
+          onclick={() => act(() => api.closeTask(id))}
+        >
           Close task
         </button>
       {/if}
@@ -381,7 +388,10 @@
         <tbody>
           {#each runs as run (run.id)}
             <tr>
-              <td>{new Date(run.started_at).toLocaleString()}</td>
+              <td>
+                {new Date(run.started_at).toLocaleString()}
+                {#if run.console}<span class="badge">console</span>{/if}
+              </td>
               <td><StateBadge state={run.state} /></td>
               <td class="mono">{run.tool_version ?? ''}</td>
               <td class="mono">

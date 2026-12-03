@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_sessions_runs.sql"),
     include_str!("../migrations/0004_session_scope_tool_version.sql"),
     include_str!("../migrations/0005_task_kind.sql"),
+    include_str!("../migrations/0006_run_console.sql"),
 ];
 
 /// Errors raised by the store.

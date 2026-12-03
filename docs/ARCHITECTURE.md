@@ -55,6 +55,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET /tools` | Available tools with version, tested status, credentials presence and supported modes |
 | `GET, POST /tasks/{id}/runs` | List runs; launch a tool (`tool`, `anchor`, `scope`, `agent_instructions`, optional confirmed `handoff_prompt`) or resume a session (`resume_session`), with an idempotency key |
 | `GET /tasks/{id}/sessions` | Sessions with tool, anchor, scope, native ID and last run |
+| `POST /tasks/{id}/console` | Open the task's console (a shell in the worktree `anchor`, beside the agent run), with an idempotency key; one per task |
 | `GET, POST /tasks/{id}/findings` | Valid findings plus invalid files with reasons; create a finding (`origin: operator`) |
 | `POST /tasks/{id}/findings/{finding}/status` | Change a finding's status |
 | `GET, PUT /tasks/{id}/handoff` | Read (or report as invalid) and replace `handoff.json` |

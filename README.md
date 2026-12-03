@@ -10,6 +10,7 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
 
 - **Tasks over real worktrees.** A task groups one or more repositories. Each gets its own linked Git worktree and branch, created from an explicit base, so agents never work in your main checkout.
 - **Agents that keep running.** Every agent runs on the server in its own terminal. Close the browser or lose the connection; reattach later to the same screen and keep typing.
+- **A console beside the agent.** The agent's terminal shares the screen with a shell in the same task, for running tests, Git or anything by hand while the agent works. A side panel lists every task and what is running in it.
 - **Native tools, launched precisely.** Claude Code, Codex and OpenCode run as themselves, with their own approval prompts. Atreon decides only where they start, which worktrees they may use, and how a session is resumed.
 - **Multi-repository work.** Grant an agent every worktree of a task, or describe the related repositories in its first message when the tool cannot be granted them.
 - **Findings.** Record bugs, security notes and improvements per task, from the UI or by asking an agent, as plain Markdown files next to the work.
@@ -80,9 +81,7 @@ The `atreon` command line covers the same operations (`atreon repo`, `atreon tas
 ## Roadmap
 
 - Desktop app (Tauri) with connection profiles for each instance.
-- Task list sidebar and split agent and console view.
 - Agent dashboard: connections, logins and the skills each agent can see.
-- Native session tracking for Codex and OpenCode.
 - Lightweight file explorer, viewer and editor.
 
 ## Development

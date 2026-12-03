@@ -5,6 +5,7 @@
   import Login from './routes/Login.svelte';
   import Repositories from './routes/Repositories.svelte';
   import RunView from './routes/RunView.svelte';
+  import TaskSidebar from './lib/TaskSidebar.svelte';
   import TaskDetail from './routes/TaskDetail.svelte';
   import Tasks from './routes/Tasks.svelte';
 
@@ -28,6 +29,28 @@
     }
   }
 
+  // The task list beside every page; hidden by default on narrow screens.
+  // Remembered in this browser only.
+  const SIDEBAR_KEY = 'atreon.sidebar';
+  function readSidebar(): boolean {
+    try {
+      const saved = localStorage.getItem(SIDEBAR_KEY);
+      if (saved) return saved === 'shown';
+    } catch {
+      // Storage unavailable.
+    }
+    return window.innerWidth >= 900;
+  }
+  let sidebar = $state(readSidebar());
+  function toggleSidebar() {
+    sidebar = !sidebar;
+    try {
+      localStorage.setItem(SIDEBAR_KEY, sidebar ? 'shown' : 'hidden');
+    } catch {
+      // The choice lasts until reload.
+    }
+  }
+
   function signOut() {
     clearToken();
     instance = null;
@@ -45,6 +68,12 @@
   <Login onconnected={(i) => (instance = i)} initialError={error} />
 {:else}
   <header>
+    <button
+      class="toggle"
+      onclick={toggleSidebar}
+      aria-pressed={sidebar}
+      title={sidebar ? 'Hide the task list' : 'Show the task list'}>☰</button
+    >
     <div class="brand">
       Atreon Hub
       <span class="instance" title="Instance {instance.id}">{instance.name}</span>
@@ -55,7 +84,9 @@
     </nav>
     <button onclick={signOut}>Disconnect</button>
   </header>
-  <main>
+  <div class="layout">
+  {#if sidebar}<TaskSidebar />{/if}
+  <main class:wide={parts[0] === 'runs'}>
     {#if parts[0] === 'repositories'}
       <Repositories />
     {:else if parts[0] === 'tasks' && parts[1]}
@@ -70,6 +101,7 @@
       <Tasks />
     {/if}
   </main>
+  </div>
 {/if}
 
 <style>
@@ -115,10 +147,32 @@
     font-weight: 600;
   }
 
+  header {
+    height: 49px;
+  }
+
+  .toggle {
+    padding: 2px 8px;
+    font-size: 16px;
+    line-height: 1.2;
+  }
+
+  .layout {
+    display: flex;
+    align-items: flex-start;
+  }
+
   main {
+    flex: 1;
+    min-width: 0;
     max-width: 1200px;
     margin: 0 auto;
     padding: 20px;
+  }
+
+  main.wide {
+    max-width: none;
+    padding: 12px 16px;
   }
 
   .center {

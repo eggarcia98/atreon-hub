@@ -84,6 +84,9 @@ pub struct LaunchRequest {
     /// `xterm-256color` when absent.
     pub env: Vec<(OsString, OsString)>,
     pub size: TermSize,
+    /// A console (the manual shell beside the agent) rather than an agent
+    /// run; each task may have one of each running.
+    pub console: bool,
 }
 
 /// Result of [`Supervisor::launch`].
@@ -263,6 +266,7 @@ impl Supervisor {
             idempotency_key: req.idempotency_key.clone(),
             program: req.program.to_string_lossy().into_owned(),
             cwd: req.cwd.to_string_lossy().into_owned(),
+            console: req.console,
         })?;
         let (run_id, session_id) = match begin {
             BeginRun::Existing(rec) => return Ok(Launched::Existing(rec.id)),
