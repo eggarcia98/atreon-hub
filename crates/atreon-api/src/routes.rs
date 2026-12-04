@@ -43,6 +43,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/tasks/{id}/release", post(release_task))
         .route("/tasks/{id}/runs", get(list_runs).post(launch))
         .route("/tasks/{id}/sessions", get(list_sessions))
+        .route("/tasks/{id}/sessions/titles", get(session_titles))
         .route("/tasks/{id}/console", post(open_console))
         .route(
             "/tasks/{id}/findings",
@@ -1058,6 +1059,71 @@ async fn list_sessions(
                 }
             })
             .collect();
+        Ok(Json(out))
+    })
+    .await
+}
+
+/// The title each agent gave its conversations in this task, by session
+/// ID, read from the agents' own records (see each adapter). Separate from
+/// the session list because OpenCode is asked with a command. Sessions
+/// without a title are left out.
+async fn session_titles(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+) -> Result<Json<std::collections::BTreeMap<String, String>>, ApiError> {
+    blocking(&state, move |inner| {
+        let task = task_id(id)?;
+        // Read the catalog under the lock, the agents' records without it.
+        let linked: Vec<_> = {
+            let ws = inner.workspace();
+            ws.task(task)?;
+            ws.store()
+                .sessions_for_task(task)?
+                .into_iter()
+                .filter_map(|s| {
+                    let native = s.native_session_id?;
+                    let cwd = ws.worktree_path(task, &s.anchor_repo);
+                    Some((s.id.to_string(), s.tool, native, cwd, s.created_at))
+                })
+                .collect()
+        };
+        let tools = &inner.tools;
+        let mut opencode_dirs: std::collections::BTreeMap<
+            std::path::PathBuf,
+            Vec<(String, String)>,
+        > = Default::default();
+        let mut out = std::collections::BTreeMap::new();
+        for (session, tool, native, cwd, created_at) in linked {
+            let title = match tool.as_str() {
+                atreon_adapters::CLAUDE_CODE => tools
+                    .claude
+                    .as_ref()
+                    .ok()
+                    .and_then(|c| c.conversation_title(&native)),
+                atreon_adapters::CODEX => tools.codex.as_ref().ok().and_then(|c| {
+                    let started = time::OffsetDateTime::parse(
+                        &created_at,
+                        &time::format_description::well_known::Rfc3339,
+                    )
+                    .ok()?;
+                    c.conversation_title(&native, started)
+                }),
+                atreon_adapters::OPENCODE => tools.opencode.as_ref().ok().and_then(|oc| {
+                    let titles = opencode_dirs
+                        .entry(cwd.clone())
+                        .or_insert_with(|| oc.conversation_titles(&cwd));
+                    titles
+                        .iter()
+                        .find(|(id, _)| *id == native)
+                        .map(|(_, t)| t.clone())
+                }),
+                _ => None,
+            };
+            if let Some(title) = title {
+                out.insert(session, title);
+            }
+        }
         Ok(Json(out))
     })
     .await

@@ -35,7 +35,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::{
     AdapterError, CODEX, LaunchCommand, Prompts, SessionMode, ToolStatus, base_env, check_prompt,
-    find_in_path, is_executable, read_version,
+    clean_title, find_in_path, is_executable, read_slice, read_version,
 };
 
 /// Versions whose launch, attach, stop, extra directories, instructions and
@@ -269,6 +269,62 @@ impl Codex {
         found.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.id.cmp(&b.id)));
         found
     }
+}
+
+/// How much of a session file is read for its title.
+const TITLE_WINDOW: u64 = 1024 * 1024;
+
+impl Codex {
+    /// A title for conversation `native_id`, which started around
+    /// `started`: the first message the operator typed, from the first
+    /// `{"type":"event_msg","payload":{"type":"user_message","message":...}}`
+    /// record in its `rollout-*-<id>.jsonl` file (only the first 1 MiB is
+    /// read). Not yet verified against a Codex release; a file that does
+    /// not match yields `None`.
+    pub fn conversation_title(&self, native_id: &str, started: OffsetDateTime) -> Option<String> {
+        uuid::Uuid::parse_str(native_id).ok()?;
+        let root = self.home.join(".codex/sessions");
+        let suffix = format!("-{native_id}.jsonl");
+        let first_day = started.date().previous_day()?;
+        for year in list_dirs(&root) {
+            for month in list_dirs(&year) {
+                for day in list_dirs(&month) {
+                    if folder_date(&root, &day).is_none_or(|d| d < first_day) {
+                        continue;
+                    }
+                    let Ok(entries) = std::fs::read_dir(&day) else {
+                        continue;
+                    };
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        if name.starts_with("rollout-") && name.ends_with(&suffix) {
+                            let text = read_slice(&entry.path(), 0, TITLE_WINDOW)?;
+                            return first_user_message(&text);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+fn first_user_message(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        if !line.contains("\"user_message\"") {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        if value.get("type")?.as_str()? != "event_msg" {
+            return None;
+        }
+        let payload = value.get("payload")?;
+        if payload.get("type")?.as_str()? != "user_message" {
+            return None;
+        }
+        clean_title(payload.get("message")?.as_str()?)
+    })
 }
 
 fn list_dirs(dir: &Path) -> Vec<PathBuf> {
@@ -541,5 +597,30 @@ mod tests {
                 .sessions_started_in(Path::new("/nowhere"), since)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn titles_a_conversation_by_its_first_message() {
+        let tmp = tempfile::tempdir().unwrap();
+        let codex = Codex::at(fake_codex(tmp.path()), &tmp.path().join("home")).unwrap();
+        let id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+        let day = tmp.path().join("home/.codex/sessions/2026/12/01");
+        fs::create_dir_all(&day).unwrap();
+        fs::write(
+            day.join(format!("rollout-2026-12-01T10-00-00-{id}.jsonl")),
+            concat!(
+                "{\"type\":\"session_meta\",\"payload\":{}}\n",
+                "{\"type\":\"response_item\",\"payload\":{\"type\":\"user_message\"}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Add the export button\"}}\n",
+            ),
+        )
+        .unwrap();
+        let started = OffsetDateTime::parse("2026-12-01T10:00:00Z", &Rfc3339).unwrap();
+        assert_eq!(
+            codex.conversation_title(id, started).as_deref(),
+            Some("Add the export button")
+        );
+        let later = OffsetDateTime::parse("2026-12-05T10:00:00Z", &Rfc3339).unwrap();
+        assert_eq!(codex.conversation_title(id, later), None);
     }
 }

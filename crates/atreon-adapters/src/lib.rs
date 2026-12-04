@@ -151,6 +151,56 @@ fn find_in_path(name: &str, path_var: Option<OsString>) -> Option<PathBuf> {
         .find(|candidate| is_executable(candidate))
 }
 
+/// The longest conversation title returned, in characters.
+const MAX_TITLE_CHARS: usize = 80;
+
+/// A conversation title from a tool's own records, made safe to display:
+/// the first line, control characters removed, spaces collapsed, at most
+/// [`MAX_TITLE_CHARS`] characters. `None` when nothing is left. The text is
+/// shown to the operator only, never acted on.
+pub(crate) fn clean_title(raw: &str) -> Option<String> {
+    let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let mut out = String::new();
+    for word in line.split_whitespace() {
+        let word: String = word.chars().filter(|c| !c.is_control()).collect();
+        if word.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&word);
+    }
+    if out.is_empty() {
+        return None;
+    }
+    if out.chars().count() > MAX_TITLE_CHARS {
+        out = out
+            .chars()
+            .take(MAX_TITLE_CHARS - 1)
+            .collect::<String>()
+            .trim_end()
+            .to_owned();
+        out.push('…');
+    }
+    Some(out)
+}
+
+/// Reads at most `max` bytes of `path` starting at `from` (0 = start;
+/// negative = that many bytes before the end), as lossy UTF-8.
+pub(crate) fn read_slice(path: &Path, from: i64, max: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    if from < 0 {
+        let len = file.metadata().ok()?.len();
+        let start = len.saturating_sub(from.unsigned_abs());
+        file.seek(SeekFrom::Start(start)).ok()?;
+    }
+    let mut buf = Vec::new();
+    file.take(max).read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
@@ -225,6 +275,23 @@ pub(crate) fn read_version(
             program: program.to_owned(),
             output: text,
         }),
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::clean_title;
+
+    #[test]
+    fn cleans_titles_for_display() {
+        assert_eq!(
+            clean_title("  \n Fix  the\tlogin \x1b[31mbug\nmore"),
+            Some("Fix the login [31mbug".into())
+        );
+        assert_eq!(clean_title(" \n\t "), None);
+        let long = "word ".repeat(40);
+        let t = clean_title(&long).unwrap();
+        assert!(t.chars().count() <= 80 && t.ends_with('…'));
     }
 }
 

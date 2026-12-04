@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     AdapterError, CLAUDE_CODE, LaunchCommand, Prompts, SessionMode, ToolStatus, base_env,
-    check_prompt, find_in_path, is_executable, read_version,
+    check_prompt, clean_title, find_in_path, is_executable, read_slice, read_version,
 };
 
 /// Versions whose launch, attach, stop and exact-ID resume were verified
@@ -201,6 +201,48 @@ impl ClaudeCode {
     pub fn new_session_id() -> String {
         uuid::Uuid::new_v4().hyphenated().to_string()
     }
+}
+
+/// How much of a conversation file is read from each end for its title.
+const TITLE_WINDOW: u64 = 2 * 1024 * 1024;
+
+impl ClaudeCode {
+    /// The title Claude Code generated for conversation `native_id`: the
+    /// last `{"type":"ai-title","aiTitle":...}` record in
+    /// `~/.claude/projects/*/<id>.jsonl` (verified with 2.1.332, which
+    /// writes it again as the conversation goes on). Only the last and
+    /// first 2 MiB of the file are read. `None` when there is none yet.
+    pub fn conversation_title(&self, native_id: &str) -> Option<String> {
+        uuid::Uuid::parse_str(native_id).ok()?;
+        let projects = self.home.join(".claude/projects");
+        let file = std::fs::read_dir(&projects)
+            .ok()?
+            .flatten()
+            .map(|dir| dir.path().join(format!("{native_id}.jsonl")))
+            .find(|p| p.is_file())?;
+        let len = std::fs::metadata(&file).ok()?.len();
+        let tail = read_slice(&file, -(TITLE_WINDOW as i64), TITLE_WINDOW)?;
+        last_ai_title(&tail).or_else(|| {
+            (len > TITLE_WINDOW)
+                .then(|| read_slice(&file, 0, TITLE_WINDOW))
+                .flatten()
+                .and_then(|head| last_ai_title(&head))
+        })
+    }
+}
+
+/// The last `ai-title` record among complete JSON lines of `text`.
+fn last_ai_title(text: &str) -> Option<String> {
+    text.lines().rev().find_map(|line| {
+        if !line.contains("\"ai-title\"") {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        if value.get("type")?.as_str()? != "ai-title" {
+            return None;
+        }
+        clean_title(value.get("aiTitle")?.as_str()?)
+    })
 }
 
 #[cfg(test)]
@@ -421,5 +463,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(claude.refresh().unwrap().version(), "2.2.0");
+    }
+
+    #[test]
+    fn reads_the_last_generated_title() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let claude =
+            ClaudeCode::at(fake_claude(tmp.path(), "2.1.332 (Claude Code)"), &home).unwrap();
+        let id = "599d098a-cc49-4c8a-9e5b-2e80eb242511";
+        assert_eq!(claude.conversation_title(id), None);
+        let dir = home.join(".claude/projects/-tmp-x");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(format!("{id}.jsonl")),
+            concat!(
+                "{\"type\":\"user\",\"message\":\"ai-title\"}\n",
+                "{\"type\":\"ai-title\",\"aiTitle\":\"First\"}\n",
+                "{\"type\":\"ai-title\",\"aiTitle\":\"Fix the login\\nbug\"}\n",
+                "{\"type\":\"assistant\"}\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            claude.conversation_title(id).as_deref(),
+            Some("Fix the login")
+        );
+        assert_eq!(claude.conversation_title("../etc"), None);
     }
 }

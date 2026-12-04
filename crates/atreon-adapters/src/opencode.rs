@@ -33,7 +33,7 @@ use time::OffsetDateTime;
 
 use crate::{
     AdapterError, LaunchCommand, OPENCODE, Prompts, SessionMode, ToolStatus, base_env,
-    check_prompt, find_in_path, is_executable, read_version,
+    check_prompt, clean_title, find_in_path, is_executable, read_version,
 };
 
 /// Versions whose launch, attach, stop and handoff were verified end to
@@ -263,6 +263,30 @@ fn valid_session_id(id: &str) -> bool {
 }
 
 impl OpenCode {
+    /// Titles of the conversations OpenCode reports for directory `cwd`
+    /// (the `title` field of `opencode session list --format json`, which
+    /// OpenCode generates from the first message), by session ID. Runs the
+    /// same bounded command as [`Self::sessions_started_in`]; any failure
+    /// yields none.
+    pub fn conversation_titles(&self, cwd: &Path) -> Vec<(String, String)> {
+        let Some(output) = self.list_sessions(cwd) else {
+            return Vec::new();
+        };
+        let Ok(serde_json::Value::Array(items)) = serde_json::from_slice(&output) else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter_map(|item| {
+                let id = item.get("id")?.as_str()?;
+                if !valid_session_id(id) || Path::new(item.get("directory")?.as_str()?) != cwd {
+                    return None;
+                }
+                Some((id.to_owned(), clean_title(item.get("title")?.as_str()?)?))
+            })
+            .collect()
+    }
+
     /// Conversations OpenCode reports for directory `cwd` that were created
     /// at or after `since`, oldest first. Runs `opencode session list
     /// --format json -n 20` in `cwd` with a minimal environment and a
@@ -476,6 +500,13 @@ mod tests {
         let found = oc.sessions_started_in(&wt, since);
         let ids: Vec<_> = found.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["ses_new1", "ses_new2"]);
+        let titles = oc.conversation_titles(&wt);
+        assert!(titles.contains(&("ses_new1".into(), "a".into())));
+        assert!(
+            !titles
+                .iter()
+                .any(|(id, _)| id == "ses_other" || id == "not-a-session")
+        );
         // A directory without sessions, or a failing command, yields none.
         assert!(oc.sessions_started_in(tmp.path(), since).is_empty());
     }

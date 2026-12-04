@@ -89,6 +89,16 @@ Verified end to end on the development instance with OpenCode 1.19.6 (launch, ha
 | Approvals | No `--auto` or other approval option is passed; OpenCode applies the service user's permission configuration. |
 | Resume | A new session's ID cannot be assigned at launch, so the server links it afterwards with OpenCode's own command: every 12 seconds, for sessions up to two hours old that have no native ID, it runs `opencode session list --format json -n 20` in the session's anchor worktree (OpenCode lists sessions per directory; the command has a 10-second timeout) and records the earliest conversation created there after the session, not linked to another session. Resume runs `opencode --session <id>`. The TUI ignores `--prompt` when it resumes (verified with 1.19.6), so a handoff into a resumed session runs two steps in the same terminal: `opencode run --session <id> <text>` sends it (the reply streams in the terminal; tools that need approval cannot be approved in this step), then `opencode --session <id>` opens the TUI on that conversation. The steps run through `/bin/sh -c` with the executable, ID and text as positional parameters, never as shell text. |
 
+## Conversation titles
+
+The task window lists conversations by the title the agent gave them. Titles are read on request from each agent's own records, never from terminal output, and are shown only: control characters are removed and they are cut to one line of at most 80 characters. A conversation without a title shows its agent and start time.
+
+| Agent | Source | Verified |
+|---|---|---|
+| Claude Code | The last `{"type":"ai-title","aiTitle":…}` line of `~/.claude/projects/*/<session-id>.jsonl`, from the last and first 2 MiB of the file | 2.1.332 |
+| Codex | The first message the operator typed: the first `event_msg` record whose payload is a `user_message`, in the first 1 MiB of its `rollout-*-<session-id>.jsonl` | Not yet; no title is shown if the format differs |
+| OpenCode | The `title` field of `opencode session list --format json` in the anchor worktree | Not yet confirmed on a live listing |
+
 ## Global skills
 
 The Agents page lists the skills in the service user's global skill folders and which agents can see each one. A skill is a directory with a `SKILL.md` whose YAML front matter gives `name` and `description`; only direct children of a folder count, and hidden entries and folders without a `SKILL.md` (for example Claude Code's own `synced/`) are skipped. Skills with the same `name` in several folders are shown as one row with every location. Skill files are read as data and never executed.
