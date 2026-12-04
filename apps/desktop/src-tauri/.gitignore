@@ -1,0 +1,4 @@
+/target/
+/gen/
+# Generated from ../app-icon.png by `pnpm --filter atreon-desktop icons`.
+/icons/

@@ -4,7 +4,7 @@
 
 Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in its own Git worktree, and gathers what they touch in one place: live terminals, repositories, findings and the context to pick work back up. Connect from any computer with a browser, leave whenever you like, and come back to find every agent exactly where it was.
 
-> **Status:** MVP in active development. Rooms, worktrees, live terminals, the three agent adapters, findings, handoff and the production installer work end to end. A desktop app and agent management are next; see the [roadmap](#roadmap).
+> **Status:** MVP in active development. Rooms, worktrees, live terminals, the three agent adapters, findings, handoff and the production installer work end to end. A first desktop app (macOS) is in testing; see [desktop app](docs/DESKTOP_APP.md) and the [roadmap](#roadmap).
 
 ## Features
 
@@ -27,8 +27,8 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
  Any client                        Your server (Linux, systemd)
 ┌──────────────────┐  SSH tunnel  ┌──────────────────────────────────────────────┐
 │ Browser          │ ───────────▶ │ atreon serve   HTTP API + terminal WebSocket │
-│ (desktop app     │  127.0.0.1   │  ├─ rooms and worktrees (Git)                │
-│  coming next)    │              │  ├─ run supervisor: terminals, reconnect     │
+│ or desktop app   │  127.0.0.1   │  ├─ rooms and worktrees (Git)                │
+│ (opens tunnel)   │              │  ├─ run supervisor: terminals, reconnect     │
 └──────────────────┘              │  ├─ agents: Claude Code · Codex · OpenCode   │
                                   │  └─ SQLite catalog + per-room files          │
                                   └──────────────────────────────────────────────┘
@@ -83,7 +83,7 @@ The `atreon` command line covers the same operations (`atreon repo`, `atreon roo
 
 ## Roadmap
 
-- Desktop app (Tauri) with connection profiles for each instance.
+- Desktop app: signing, notarization, updates and a Windows build.
 - Lightweight file explorer, viewer and editor.
 
 ## Development

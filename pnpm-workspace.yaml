@@ -1,8 +1,9 @@
-# pnpm workspace for the JavaScript parts of the monorepo (the web UI now,
-# the Tauri desktop shell later). pnpm is the only JavaScript package
+# pnpm workspace for the JavaScript parts of the monorepo: the web UI and the
+# Tauri desktop app. pnpm is the only JavaScript package
 # manager used in this repository; npm and npx are not used.
 packages:
   - apps/web
+  - apps/desktop
 
 # ----- Supply-chain protection (see docs/INSTALLATION_AND_DEPLOYMENT.md) -----
 

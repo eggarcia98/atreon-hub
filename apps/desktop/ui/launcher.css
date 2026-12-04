@@ -1,0 +1,254 @@
+/* The launcher follows the web UI's tokens (apps/web/src/app.css). */
+:root {
+  --canvas: oklch(0.993 0.002 95);
+  --chrome: oklch(0.967 0.004 95);
+  --surface: oklch(1 0 0);
+  --line: oklch(0.915 0.004 95);
+  --line-strong: oklch(0.86 0.005 95);
+  --ink: oklch(0.24 0.012 255);
+  --ink-2: oklch(0.44 0.012 255);
+  --ink-3: oklch(0.54 0.01 255);
+  --accent: oklch(0.5 0.085 195);
+  --accent-hover: oklch(0.45 0.085 195);
+  --danger: oklch(0.53 0.16 28);
+  --danger-soft: oklch(0.965 0.02 28);
+  --ok: oklch(0.55 0.12 155);
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', system-ui, Ubuntu,
+    Cantarell, 'Noto Sans', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, monospace;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--chrome);
+  color: var(--ink);
+  font: 13px/1.45 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 28px 18px;
+}
+
+.mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--accent);
+  position: relative;
+}
+
+.mark::after {
+  content: '';
+  position: absolute;
+  inset: 8px 8px 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--chrome);
+}
+
+h1 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.sub {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+main {
+  padding: 0 28px 28px;
+}
+
+.profiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.profiles li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.profiles li + li {
+  border-top: 1px solid var(--line);
+}
+
+.profiles .empty {
+  color: var(--ink-3);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  flex-shrink: 0;
+}
+
+.dot.live {
+  background: var(--ok);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.where {
+  color: var(--ink-3);
+  font: 11px var(--font-mono);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+button {
+  font: inherit;
+  font-weight: 500;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+  min-width: 88px;
+}
+
+.primary:not(:disabled):hover {
+  background: var(--accent-hover);
+}
+
+.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.ghost:not(:disabled):hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.danger {
+  color: var(--danger);
+}
+
+.add {
+  margin-top: 10px;
+  padding: 0 8px;
+}
+
+.error {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  user-select: text;
+}
+
+.editor {
+  margin-top: 14px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+input {
+  font: 13px var(--font-ui);
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+  user-select: text;
+}
+
+input[name='sshHost'],
+input[type='number'] {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.hint {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+}
+
+.grow {
+  flex: 1;
+}
+
+[hidden] {
+  display: none !important;
+}
