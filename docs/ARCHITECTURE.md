@@ -1,6 +1,6 @@
 # The server owns execution; clients can disconnect
 
-The backend is Rust: Axum for HTTP/WebSocket and Tokio for asynchronous I/O and process supervision. The client is a Svelte 5 / Vite web UI. It runs in any modern browser on Windows, macOS or Linux, reached through an SSH tunnel; a Tauri 2 desktop app wraps the same UI. Desktop-only helpers are optional and never required for core workflows.
+The backend is Rust: Axum for HTTP/WebSocket and Tokio for asynchronous I/O and process supervision. The client is a Svelte 5 / Vite web UI. It runs in any modern browser on Windows, macOS or Linux, reached through an SSH tunnel; a Tauri 2 desktop app opens the tunnel itself and shows the UI each instance serves (see [desktop app](DESKTOP_APP.md)). Desktop-only helpers are optional and never required for core workflows.
 
 ## One server process per instance
 

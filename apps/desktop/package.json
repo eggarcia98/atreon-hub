@@ -1,0 +1,14 @@
+{
+  "name": "atreon-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "icons": "tauri icon app-icon.png",
+    "dev": "tauri icon app-icon.png && tauri dev",
+    "build": "tauri icon app-icon.png && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6"
+  }
+}

@@ -12,6 +12,8 @@
   "scripts": {
     "web:dev": "pnpm --filter atreon-web dev",
     "web:build": "pnpm --filter atreon-web build",
-    "web:check": "pnpm --filter atreon-web check"
+    "web:check": "pnpm --filter atreon-web check",
+    "desktop:dev": "pnpm --filter atreon-desktop dev",
+    "desktop:build": "pnpm --filter atreon-desktop build"
   }
 }

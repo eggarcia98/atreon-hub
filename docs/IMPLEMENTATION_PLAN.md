@@ -20,7 +20,7 @@ ai-session-manager/
   apps/
     atreon/           # the single binary: serve, instance, repo, task, finding, backup, install/upgrade/uninstall
     web/                  # Svelte 5 + Vite UI (xterm.js)
-    desktop/              # Tauri 2 shell around the web UI (phase P7)
+    desktop/              # Tauri 2 shell around the web UI (phase P7; see DESKTOP_APP.md)
   fixtures/               # deterministic fixture-repo script, fake agent program
   tests/                  # cross-crate integration and end-to-end tests
   docs/
