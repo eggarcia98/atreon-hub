@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { ApiError, api, clearToken, errorMessage, getToken, type Instance } from './lib/api';
-  import { startPolling } from './lib/data.svelte';
+  import { data, startPolling } from './lib/data.svelte';
   import NewTaskModal from './lib/NewTaskModal.svelte';
   import { ui } from './lib/router.svelte';
   import SessionTabs from './lib/SessionTabs.svelte';
@@ -31,6 +31,10 @@
     }
   }
 
+  // Sessions waiting for review are counted in the browser tab's title,
+  // so they show from other windows too.
+  const reviews = $derived(Object.values(data.activity).filter((a) => a === 'waiting').length);
+
   function disconnect() {
     clearToken();
     instance = null;
@@ -50,7 +54,7 @@
 </script>
 
 <svelte:head>
-  <title>{instance ? `Atreon · ${instance.name}` : 'Atreon Hub'}</title>
+  <title>{instance ? `${reviews ? `(${reviews}) ` : ''}Atreon · ${instance.name}` : 'Atreon Hub'}</title>
 </svelte:head>
 
 {#if checking}

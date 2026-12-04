@@ -50,7 +50,10 @@
             <Icon name="terminal" size={14} />
           {/if}
           <span class="name">{label(id)}</span>
-          {#if live(id)}<span class="dot" aria-label="Running"></span>{/if}
+          {#if live(id)}
+            {@const review = data.activity[id] === 'waiting'}
+            <span class="dot" class:review aria-label={review ? 'Needs review' : 'Running'} title={review ? 'Needs review' : undefined}></span>
+          {/if}
         </button>
         <button class="close" title="Close tab (the session keeps running)" aria-label="Close tab" onclick={() => closeTab(id)}>
           <Icon name="x" size={13} />
@@ -131,6 +134,12 @@
     border-radius: 50%;
     background: var(--accent);
     flex-shrink: 0;
+  }
+
+  .dot.review {
+    width: 7px;
+    height: 7px;
+    background: var(--warn-dot);
   }
 
   .close {
