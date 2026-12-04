@@ -1,6 +1,7 @@
-// Terminal colour themes. Light is the default, with ANSI colours dark
-// enough to read on it; dark suits tools whose own theme assumes a dark
-// background. The choice is remembered in this browser only.
+// Terminal colour themes. Dark is the default, since agent TUIs pick their
+// colours for a dark background; light has ANSI colours dark enough to read
+// on it. OpenCode is always dark: its full-screen theme does not work on a
+// light terminal. The choice is remembered in this browser only.
 import type { ITheme } from '@xterm/xterm';
 
 export type TerminalTheme = 'light' | 'dark';
@@ -54,14 +55,20 @@ export const TERMINAL_THEMES: Record<TerminalTheme, ITheme> = {
   },
 };
 
-const KEY = 'atreon.terminalTheme';
+// A new key, so a light choice saved while light was the default is not kept.
+const KEY = 'atreon.terminalColours';
 
 export function readTerminalTheme(): TerminalTheme {
   try {
-    return localStorage.getItem(KEY) === 'dark' ? 'dark' : 'light';
+    return localStorage.getItem(KEY) === 'light' ? 'light' : 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
+}
+
+/** Whether the operator may switch this tool's terminal to light. */
+export function canBeLight(tool: string | null | undefined): boolean {
+  return tool !== 'opencode';
 }
 
 export function saveTerminalTheme(theme: TerminalTheme): void {

@@ -11,6 +11,7 @@
   import { openTask } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
   import {
+    canBeLight,
     readTerminalTheme,
     saveTerminalTheme,
     type TerminalTheme,
@@ -87,17 +88,20 @@
     }
   }
 
-  let theme = $state<TerminalTheme>(readTerminalTheme());
+  let chosen = $state<TerminalTheme>(readTerminalTheme());
+  // OpenCode is always dark; the switch is hidden for it.
+  const switchable = $derived(canBeLight(run?.tool));
+  const theme = $derived<TerminalTheme>(switchable ? chosen : 'dark');
   function toggleTheme() {
-    theme = theme === 'light' ? 'dark' : 'light';
-    saveTerminalTheme(theme);
+    chosen = chosen === 'light' ? 'dark' : 'light';
+    saveTerminalTheme(chosen);
     dismissHint();
   }
 
   // A temporary pointer to the colour switch, shown on opening a session
   // until the operator uses the switch or dismisses it. It hides itself
   // after a few seconds each time.
-  const HINT_KEY = 'atreon.themeHint';
+  const HINT_KEY = 'atreon.terminalColoursHint';
   function hintSeen(): boolean {
     try {
       return localStorage.getItem(HINT_KEY) === 'seen';
@@ -115,7 +119,7 @@
     }
   }
   $effect(() => {
-    if (!hint) return;
+    if (!hint || !switchable) return;
     const timer = setTimeout(() => (hint = false), 12000);
     return () => clearTimeout(timer);
   });
@@ -188,27 +192,28 @@
             <Icon name="panel-bottom" />
           </button>
         {/if}
-        <span class="anchor">
-          <button
-            class="icon"
-            class:pointed={hint}
-            title={theme === 'light' ? 'Dark terminal' : 'Light terminal'}
-            aria-label="Switch terminal colours"
-            aria-describedby={hint ? 'theme-hint' : undefined}
-            onclick={toggleTheme}
-          >
-            <Icon name={theme === 'light' ? 'moon' : 'sun'} />
-          </button>
-          {#if hint}
-            <div class="hint" id="theme-hint" role="note">
-              <p>
-                Switch the terminal between light and dark here. Some agents read better on a dark
-                background.
-              </p>
-              <button class="link small" onclick={dismissHint}>Got it</button>
-            </div>
-          {/if}
-        </span>
+        {#if switchable}
+          <span class="anchor">
+            <button
+              class="icon"
+              class:pointed={hint}
+              title={theme === 'light' ? 'Dark terminal' : 'Light terminal'}
+              aria-label="Switch terminal colours"
+              aria-describedby={hint ? 'theme-hint' : undefined}
+              onclick={toggleTheme}
+            >
+              <Icon name={theme === 'light' ? 'moon' : 'sun'} />
+            </button>
+            {#if hint}
+              <div class="hint" id="theme-hint" role="note">
+                <p>
+                  Switch the terminal between dark and light here. OpenCode always stays dark.
+                </p>
+                <button class="link small" onclick={dismissHint}>Got it</button>
+              </div>
+            {/if}
+          </span>
+        {/if}
         {#if run.state === 'running' || run.state === 'starting'}
           <span class="divider-v" aria-hidden="true"></span>
           <button class="danger small" disabled={stopping} onclick={stop}>

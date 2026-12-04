@@ -10,7 +10,7 @@
   let {
     task,
     anchor,
-    theme = 'light',
+    theme = 'dark',
     onchange,
   }: {
     task: Task;

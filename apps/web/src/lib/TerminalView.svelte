@@ -23,7 +23,7 @@
     onexit,
     autofocus = true,
     edge = 'all',
-    theme = 'light',
+    theme = 'dark',
   }: {
     runId: string;
     onexit?: () => void;
