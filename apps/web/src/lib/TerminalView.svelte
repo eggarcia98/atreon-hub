@@ -12,7 +12,7 @@
   import '@xterm/xterm/css/xterm.css';
   import { terminalAuthMessage, terminalUrl } from './api';
   import Icon from './Icon.svelte';
-  import { TERMINAL_THEMES, type TerminalTheme } from './terminalTheme';
+  import { TERMINAL_THEME } from './terminalTheme';
 
   // Being in control is the normal case and shows nothing; a small notice
   // appears over the terminal only when watching, reconnecting or ended.
@@ -23,13 +23,11 @@
     onexit,
     autofocus = true,
     edge = 'all',
-    theme = 'light',
   }: {
     runId: string;
     onexit?: () => void;
     autofocus?: boolean;
     edge?: 'all' | 'top' | 'bottom';
-    theme?: TerminalTheme;
   } = $props();
 
   type Controller = 'me' | 'other' | null;
@@ -149,7 +147,7 @@
       fontFamily: "ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', Menlo, monospace",
       fontSize: 13,
       lineHeight: 1.15,
-      theme: TERMINAL_THEMES[theme],
+      theme: TERMINAL_THEME,
     });
     fit = new FitAddon();
     term.loadAddon(fit);
@@ -170,10 +168,6 @@
     connect();
   });
 
-  $effect(() => {
-    if (term) term.options.theme = TERMINAL_THEMES[theme];
-  });
-
   onDestroy(() => {
     disposed = true;
     clearTimeout(reconnectTimer);
@@ -185,9 +179,9 @@
 </script>
 
 <div class="view">
-  <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
+  <div class="terminal edge-{edge}" bind:this={container}></div>
   {#if outcome || !connected || controller !== 'me' || notice}
-    <div class="float {theme}" role="status">
+    <div class="float" role="status">
       {#if notice}
         <span class="bad"><Icon name="alert-circle" size={13} />{notice}</span>
       {:else if outcome}
@@ -218,11 +212,7 @@
     border-radius: var(--r-lg);
   }
 
-  .terminal.light {
-    background: #fdfdfb;
-  }
-
-  .terminal.dark {
+  .terminal {
     background: #1f2227;
     border-color: #1f2227;
   }
@@ -251,14 +241,7 @@
     z-index: 2;
   }
 
-  .float.light {
-    color: var(--ink-2);
-    background: oklch(1 0 0 / 92%);
-    border: 1px solid var(--line);
-    box-shadow: var(--shadow-pop);
-  }
-
-  .float.dark {
+  .float {
     color: #b9bfc8;
     background: rgb(31 34 39 / 92%);
     border: 1px solid #353a42;
