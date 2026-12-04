@@ -175,19 +175,19 @@
 
 <style>
   .page {
-    max-width: 1080px;
+    max-width: 1040px;
     margin: 0 auto;
-    padding: 36px 40px 48px;
+    padding: 24px 32px 36px;
   }
 
   header {
-    margin-bottom: 24px;
+    margin-bottom: 18px;
   }
 
   .summary {
-    margin-top: 4px;
-    color: var(--ink-2);
-    font-size: var(--fs-md);
+    margin-top: 2px;
+    color: var(--ink-3);
+    font-size: var(--fs-base);
   }
 
   .summary strong {
@@ -198,7 +198,7 @@
   .grid {
     display: grid;
     grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
-    gap: 20px;
+    gap: 16px;
     align-items: start;
   }
 
@@ -211,7 +211,7 @@
   .col {
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 16px;
   }
 
   .panel {
@@ -244,7 +244,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 9px 12px;
+    padding: 7px 12px;
     text-align: left;
   }
 
@@ -264,7 +264,7 @@
   }
 
   .compact .static {
-    padding: 8px 12px;
+    padding: 6px 12px;
   }
 
   .glyph {

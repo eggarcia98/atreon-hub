@@ -348,6 +348,9 @@ export const api = {
   tools: () => request<Tool[]>('GET', '/tools'),
   runs: (task: number) => request<Run[]>('GET', `/tasks/${task}/runs`),
   sessions: (task: number) => request<Session[]>('GET', `/tasks/${task}/sessions`),
+  /** Titles the agents gave their conversations, by session ID. */
+  sessionTitles: (task: number) =>
+    request<Record<string, string>>('GET', `/tasks/${task}/sessions/titles`),
   /** `handoffPrompt`: the exact previewed text the operator confirmed. */
   launch: (
     task: number,

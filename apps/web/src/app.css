@@ -112,8 +112,8 @@ h3 {
 }
 
 h1 {
-  font-size: var(--fs-xl);
-  letter-spacing: -0.015em;
+  font-size: var(--fs-lg);
+  letter-spacing: -0.01em;
 }
 
 h2 {
@@ -498,9 +498,9 @@ tr:last-child td {
 /* ----- pages in the workspace ------------------------------------------------ */
 
 .page {
-  max-width: 1080px;
+  max-width: 1040px;
   margin: 0 auto;
-  padding: 36px 40px 48px;
+  padding: 24px 32px 36px;
 }
 
 .page-head {
@@ -508,13 +508,13 @@ tr:last-child td {
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 
 .page-head p {
-  margin-top: 4px;
-  color: var(--ink-2);
-  font-size: var(--fs-md);
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: var(--fs-base);
   max-width: 68ch;
 }
 
@@ -527,7 +527,7 @@ tr:last-child td {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .panel-head {
@@ -535,21 +535,21 @@ tr:last-child td {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 18px 10px;
+  padding: 12px 16px 8px;
 }
 
 .panel-body {
-  padding: 0 18px 18px;
+  padding: 0 16px 16px;
 }
 
 .panel table th:first-child,
 .panel table td:first-child {
-  padding-left: 18px;
+  padding-left: 16px;
 }
 
 .panel table th:last-child,
 .panel table td:last-child {
-  padding-right: 18px;
+  padding-right: 16px;
 }
 
 .notice {

@@ -28,7 +28,7 @@
 
   let { id, onclose }: { id: number; onclose: () => void } = $props();
 
-  type Tab = 'overview' | 'findings' | 'handoff' | 'history';
+  type Tab = 'overview' | 'conversations' | 'findings' | 'handoff';
   let tab = $state<Tab>('overview');
 
   let task = $state<Task | null>(null);
@@ -46,6 +46,10 @@
   let findings = $state<Findings>({ findings: [], invalid: [] });
   let handoff = $state<HandoffState | null>(null);
   let filesError = $state('');
+  let titles = $state<Record<string, string>>({});
+  let showAll = $state(false);
+  let showRuns = $state(false);
+  const LIST = 3;
 
   // Whether agents are told how to record findings (`--append-system-prompt`).
   // Remembered in this browser only.
@@ -104,8 +108,29 @@
     } catch (e) {
       error = errorMessage(e);
     }
+    void loadTitles();
     await loadFiles();
   }
+
+  // Titles come from the agents' own records and may take a moment
+  // (OpenCode is asked with a command); the list shows without them.
+  async function loadTitles() {
+    try {
+      titles = await api.sessionTitles(id);
+    } catch {
+      // Conversations fall back to the agent's name.
+    }
+  }
+
+  // Newest conversation first.
+  const ordered = $derived(
+    [...sessions].sort((a, b) =>
+      (b.last_run?.started_at ?? b.created_at).localeCompare(a.last_run?.started_at ?? a.created_at),
+    ),
+  );
+  const visible = $derived(showAll ? ordered : ordered.slice(0, LIST));
+  const titleOf = (s: Session) => titles[s.id] ?? `${label(s.tool)} conversation`;
+  const branches = $derived([...new Set(task?.members.map((m) => m.branch) ?? [])]);
 
   // Findings and the handoff are files; a problem reading them must not
   // hide the rest of the task.
@@ -191,32 +216,28 @@
 <div class="modal inspector" role="dialog" aria-modal="true" aria-labelledby="task-title">
   <header>
     <div class="heading">
-      <span class="number">#{id}</span>
+      {#if task}<StateBadge state={task.state} dot />{/if}
       <h2 id="task-title">{task?.title ?? 'Task'}</h2>
+      <span class="number">#{id}</span>
     </div>
-    <div class="facts">
-      {#if task}
-        <StateBadge state={task.state} />
-        <span class="sep" aria-hidden="true"></span>
-        <span class="fact">{task.kind.charAt(0).toUpperCase() + task.kind.slice(1)}</span>
-        <span class="sep" aria-hidden="true"></span>
-        <span class="fact">Created {ago(task.created_at)}</span>
-      {/if}
-    </div>
+    {#if task}
+      <div class="facts">
+        <span>{task.kind.charAt(0).toUpperCase() + task.kind.slice(1)}</span>
+        {#each branches as b (b)}
+          <span class="fact mono" title="Branch"><Icon name="branch" size={13} />{b}</span>
+        {/each}
+        <span title={new Date(task.created_at).toLocaleString()}>Created {ago(task.created_at)}</span>
+      </div>
+    {/if}
     <button class="icon close" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
   </header>
 
   <div class="tabs" role="tablist">
-    {#each [['overview', 'Overview'], ['findings', 'Findings'], ['handoff', 'Handoff'], ['history', 'History']] as [key, name] (key)}
-      <button
-        role="tab"
-        class:on={tab === key}
-        aria-selected={tab === key}
-        onclick={() => (tab = key as Tab)}
-      >
+    {#each [['overview', 'Overview'], ['conversations', 'Conversations'], ['findings', 'Findings'], ['handoff', 'Handoff']] as [key, name] (key)}
+      <button role="tab" class:on={tab === key} aria-selected={tab === key} onclick={() => (tab = key as Tab)}>
         {name}
         {#if key === 'findings' && openFindings > 0}<span class="count">{openFindings}</span>{/if}
-        {#if key === 'history' && sessions.length > 0}<span class="count">{sessions.length}</span>{/if}
+        {#if key === 'conversations' && sessions.length > 0}<span class="count">{sessions.length}</span>{/if}
       </button>
     {/each}
   </div>
@@ -229,147 +250,126 @@
       {#if error}<p class="error">{error}</p>{/if}
 
       <section>
-        <h3>Agent</h3>
         {#if task.active_run}
           <div class="running">
-            {#if activeTool}<AgentIcon tool={activeTool} size={20} />{/if}
-            <div class="grow">
-              <strong>{activeTool ? label(activeTool) : 'An agent'} is running</strong>
-              <span class="muted small">Closing its tab or this window never stops it.</span>
-            </div>
-            <button class="primary" onclick={() => openSession(task!.active_run!)}>
+            {#if activeTool}<AgentIcon tool={activeTool} size={18} />{/if}
+            <span class="grow"><strong>{activeTool ? label(activeTool) : 'An agent'}</strong> is running</span>
+            <button class="primary small" onclick={() => openSession(task!.active_run!)}>
               Open session<Icon name="chevron-right" size={14} />
             </button>
           </div>
         {:else if task.state === 'ready'}
-          <div class="choices" role="radiogroup" aria-label="Agent">
-            {#each tools as t (t.name)}
-              <label class="choice" class:on={toolName === t.name} class:off={!t.available} title={t.available ? '' : (t.problem ?? 'Not available')}>
-                <input type="radio" name="tool" value={t.name} bind:group={toolName} disabled={!t.available} />
-                {#if t.name === 'shell'}<Icon name="terminal" size={18} />{:else}<AgentIcon tool={t.name} size={18} dim={!t.available} />{/if}
-                <span>{label(t.name)}</span>
-              </label>
-            {/each}
-          </div>
-          <div class="launch-row">
-            {#if task.members.length > 1}
-              <label>
-                Starts in
-                <select bind:value={anchor}>
-                  {#each task.members as m (m.repo_id)}<option value={m.repo_id}>{m.repo_id}</option>{/each}
-                </select>
-              </label>
-            {/if}
-            {#if tool?.supports_extra_dirs && task.members.length > 1}
-              <label>
-                Access
-                <select bind:value={scope}>
-                  <option value="task">Every task worktree</option>
-                  <option value="anchor">This worktree only</option>
-                </select>
-              </label>
-            {/if}
-            <button class="primary start" disabled={busy || !anchor || !tool?.available} onclick={launch}>
-              <Icon name="play" size={14} />Start {tool ? label(tool.name) : ''}
+          <div class="start-row">
+            <div class="segmented" role="radiogroup" aria-label="Agent">
+              {#each tools as t (t.name)}
+                <label class:on={toolName === t.name} class:off={!t.available} title={t.available ? label(t.name) : (t.problem ?? 'Not available')}>
+                  <input type="radio" name="tool" value={t.name} bind:group={toolName} disabled={!t.available} />
+                  {#if t.name === 'shell'}<Icon name="terminal" size={15} />{:else}<AgentIcon tool={t.name} size={15} dim={!t.available} />{/if}
+                  <span>{label(t.name)}</span>
+                </label>
+              {/each}
+            </div>
+            <button class="primary" disabled={busy || !anchor || !tool?.available} onclick={launch}>
+              <Icon name="play" size={13} />Start
             </button>
           </div>
-          {#if tool?.supports_system_prompt}
-            <label class="check">
-              <input type="checkbox" bind:checked={agentInstructions} />
-              Tell the agent how to record findings
-            </label>
+          {#if task.members.length > 1 || tool?.supports_system_prompt}
+            <div class="options">
+              {#if task.members.length > 1}
+                <label class="inline">
+                  Starts in
+                  <select bind:value={anchor}>
+                    {#each task.members as m (m.repo_id)}<option value={m.repo_id}>{m.repo_id}</option>{/each}
+                  </select>
+                </label>
+                {#if tool?.supports_extra_dirs}
+                  <label class="inline">
+                    Access
+                    <select bind:value={scope}>
+                      <option value="task">Every worktree</option>
+                      <option value="anchor">This worktree only</option>
+                    </select>
+                  </label>
+                {/if}
+              {/if}
+              {#if tool?.supports_system_prompt}
+                <label class="check" title="Adds instructions on recording findings to the agent's system prompt">
+                  <input type="checkbox" bind:checked={agentInstructions} />
+                  Findings instructions
+                </label>
+              {/if}
+            </div>
           {/if}
           {#if tool?.problem}
             <p class="callout warn"><Icon name="alert" size={15} />{tool.problem}</p>
           {/if}
-          <p class="hint">
-            A new conversation in <span class="mono">{anchor}</span>{#if tool?.supports_extra_dirs && scope === 'task' && task.members.length > 1}, with access to every worktree{/if}.
-            The agent's own approval prompts stay in charge. Continue an earlier conversation from History.
-          </p>
         {:else}
           <p class="muted">Agents start while the task is ready.</p>
         {/if}
       </section>
 
+      {#if sessions.length > 0}
+        <section>
+          <div class="section-head">
+            <h3>Recent conversations</h3>
+            {#if sessions.length > LIST}
+              <button class="link small" onclick={() => (tab = 'conversations')}>All {sessions.length}</button>
+            {/if}
+          </div>
+          {@render conversations(ordered.slice(0, LIST))}
+        </section>
+      {/if}
+
       <section>
         <h3>Worktrees</h3>
-        <ul class="worktrees">
+        <ul class="rows">
           {#each task.members as m (m.repo_id)}
-            <li>
-              <Icon name="branch" size={15} />
-              <div class="grow">
-                <div class="line">
-                  <strong>{m.repo_id}</strong>
-                  <span class="mono branch">{m.branch}</span>
-                  {#if m.state !== 'created'}<StateBadge state={m.state} />{/if}
-                </div>
-                <div class="sub mono" title={m.path}>
-                  from {m.base_ref} · {m.base_commit.slice(0, 8)} · {m.path}
-                </div>
-              </div>
+            <li title={m.path}>
+              <Icon name="folder" size={15} />
+              <strong>{m.repo_id}</strong>
+              <span class="mono branch">{m.branch}</span>
+              <span class="muted small mono grow-text">from {m.base_ref} · {m.base_commit.slice(0, 7)}</span>
+              {#if m.state !== 'created'}<StateBadge state={m.state} />{/if}
             </li>
           {/each}
         </ul>
       </section>
 
-      <section>
-        <h3>Lifecycle</h3>
-        <div class="lifecycle">
-          {#if task.state === 'ready'}
-            <button
-              disabled={busy || !!task.active_run || !!task.active_console}
-              title={task.active_run || task.active_console ? 'Stop its agent and console first' : 'Nothing is deleted'}
-              onclick={() => act(() => api.closeTask(id))}>Close task</button
-            >
+      {#if plan}
+        <section class="plan">
+          <h3>Remove worktrees</h3>
+          {#if plan.worktrees.length === 0}
+            <p class="muted">No worktrees remain to remove.</p>
           {/if}
-          {#if task.state === 'closed'}
-            <button disabled={busy} onclick={() => act(() => api.reopenTask(id))}>Reopen</button>
-          {/if}
-          {#if task.state === 'provision_failed'}
-            <button disabled={busy} onclick={() => act(() => api.retryTask(id))}>Retry setup</button>
-          {/if}
-          {#if task.state === 'closed' || task.state === 'provision_failed'}
-            <button disabled={busy} onclick={checkRelease}>Remove worktrees…</button>
-          {/if}
-          {#if task.state !== 'provisioning'}
-            <button class="danger push" disabled={busy} onclick={() => (deleting = true)}>
-              <Icon name="trash" size={14} />Delete task…
-            </button>
-          {/if}
-        </div>
-
-        {#if plan}
-          <div class="plan">
-            {#if plan.worktrees.length === 0}
-              <p class="muted">No worktrees remain to remove.</p>
-            {/if}
-            {#each plan.worktrees as w (w.repo_id)}
-              <div class="check-item">
-                <div class="line">
-                  {#if w.blockers.length}<span class="bad-icon"><Icon name="alert-circle" size={15} /></span>{:else}<span class="ok-icon"><Icon name="check-circle" size={15} /></span>{/if}
-                  <strong>{w.repo_id}</strong>
-                  <span class="mono muted">{w.path}</span>
-                </div>
-                {#if w.blockers.length > 0}
-                  <ul class="error">
-                    {#each w.blockers as b, i (i)}<li>{b}</li>{/each}
-                  </ul>
-                {:else if w.ignored.length > 0}
-                  <p class="small">These ignored paths will be deleted:</p>
-                  <ul class="mono">
-                    {#each w.ignored as p (p)}<li>{p}</li>{/each}
-                  </ul>
-                {:else}
-                  <p class="muted small">Clean, no ignored files.</p>
-                {/if}
+          {#each plan.worktrees as w (w.repo_id)}
+            <div class="check-item">
+              <div class="line">
+                {#if w.blockers.length}<span class="bad-icon"><Icon name="alert-circle" size={15} /></span>{:else}<span class="ok-icon"><Icon name="check-circle" size={15} /></span>{/if}
+                <strong>{w.repo_id}</strong>
+                <span class="mono muted small">{w.path}</span>
               </div>
-            {/each}
-            {#if plan.blocked}
-              <p class="error">Resolve the items above, then check again.</p>
-            {:else}
-              <p class="muted small">Branches, base checkouts and the task's own files are kept.</p>
+              {#if w.blockers.length > 0}
+                <ul class="error">
+                  {#each w.blockers as b, i (i)}<li>{b}</li>{/each}
+                </ul>
+              {:else if w.ignored.length > 0}
+                <p class="small">These ignored paths will be deleted:</p>
+                <ul class="mono small">
+                  {#each w.ignored as p (p)}<li>{p}</li>{/each}
+                </ul>
+              {:else}
+                <p class="muted small">Clean, no ignored files.</p>
+              {/if}
+            </div>
+          {/each}
+          {#if plan.blocked}
+            <p class="error">Resolve the items above, then check again.</p>
+          {:else}
+            <p class="muted small">Branches, base checkouts and the task's own files are kept.</p>
+            <div class="plan-actions">
+              <button class="ghost small" onclick={() => (plan = null)}>Cancel</button>
               <button
-                class="danger"
+                class="danger small"
                 disabled={busy}
                 onclick={() =>
                   act(async () => {
@@ -377,14 +377,53 @@
                     plan = null;
                   })}>Remove worktrees</button
               >
-            {/if}
-          </div>
+            </div>
+          {/if}
+        </section>
+      {/if}
+    {:else if tab === 'conversations'}
+      {#if error}<p class="error">{error}</p>{/if}
+      {#if sessions.length === 0}
+        <p class="muted">No conversations yet. Start an agent from Overview.</p>
+      {:else}
+        {@render conversations(visible)}
+        {#if ordered.length > LIST}
+          <button class="link small more" onclick={() => (showAll = !showAll)}>
+            {showAll ? 'Show fewer' : `Show all ${ordered.length}`}
+          </button>
         {/if}
-      </section>
+      {/if}
+
+      {#if runs.length > 0}
+        <section>
+          <button class="disclosure" aria-expanded={showRuns} onclick={() => (showRuns = !showRuns)}>
+            <Icon name={showRuns ? 'chevron-down' : 'chevron-right'} size={14} />Run log
+            <span class="count">{runs.length}</span>
+          </button>
+          {#if showRuns}
+            <ul class="rows runs">
+              {#each runs as run (run.id)}
+                <li>
+                  <StateBadge state={run.state} dot />
+                  <span class="grow-text">
+                    {#if run.console}Console{:else}{toolOf(run) ? label(toolOf(run)!) : 'Agent'}{/if}
+                    {#if run.tool_version}<span class="muted mono small">{run.tool_version}</span>{/if}
+                  </span>
+                  {#if run.exit_code !== null || run.exit_signal}
+                    <span class="muted mono small">{run.exit_signal ? `signal ${run.exit_signal}` : `exit ${run.exit_code}`}</span>
+                  {/if}
+                  <span class="muted small when" title={new Date(run.started_at).toLocaleString()}>{ago(run.started_at)}</span>
+                  <button class="ghost small" onclick={() => openSession(run.id)}>View</button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      {/if}
     {:else if tab === 'findings'}
       {#if filesError}<p class="error">Could not read findings: {filesError}</p>{/if}
       <FindingsCard {task} {findings} onchange={loadFiles} />
-    {:else if tab === 'handoff'}
+    {:else}
       {#if filesError}<p class="error">Could not read the handoff: {filesError}</p>{/if}
       {#if handoff}
         <HandoffCard
@@ -399,77 +438,67 @@
           onchange={loadFiles}
         />
       {/if}
-    {:else}
-      {#if error}<p class="error">{error}</p>{/if}
-      <section>
-        <h3>Conversations</h3>
-        {#if sessions.length === 0}
-          <p class="muted">No conversations yet.</p>
-        {:else}
-          <ul class="history">
-            {#each sessions as s (s.id)}
-              <li>
-                {#if s.tool === 'shell'}<Icon name="terminal" size={16} />{:else}<AgentIcon tool={s.tool} size={16} />{/if}
-                <div class="grow">
-                  <div class="line">
-                    <strong>{label(s.tool)}</strong>
-                    <span class="muted small">in {s.anchor_repo}{s.scope === 'task' ? ', all worktrees' : ''}</span>
-                  </div>
-                  <div class="sub">
-                    {s.runs} {s.runs === 1 ? 'run' : 'runs'}
-                    {#if s.last_run}· last {ago(s.last_run.started_at)}{/if}
-                  </div>
-                </div>
-                {#if s.last_run}<StateBadge state={s.last_run.state} dot />{/if}
-                {#if canResume(s)}
-                  <button class="small" disabled={busy} onclick={() => resume(s)}>
-                    <Icon name="resume" size={14} />Resume
-                  </button>
-                {:else if tools.find((t) => t.name === s.tool)?.supports_resume && !s.native_session_id}
-                  <span class="muted small" title="Linked once the tool records the conversation, usually after its first message">Not linked yet</span>
-                {/if}
-                {#if s.last_run}
-                  <button class="icon" title="Open the last run" aria-label="Open the last run" onclick={() => openSession(s.last_run!.id)}>
-                    <Icon name="external" size={14} />
-                  </button>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </section>
-
-      <section>
-        <h3>Runs</h3>
-        {#if runs.length === 0}
-          <p class="muted">No runs yet.</p>
-        {:else}
-          <table>
-            <thead><tr><th>Started</th><th>Program</th><th>State</th><th>Exit</th><th></th></tr></thead>
-            <tbody>
-              {#each runs as run (run.id)}
-                <tr>
-                  <td title={new Date(run.started_at).toLocaleString()}>{ago(run.started_at)}</td>
-                  <td>
-                    {#if run.console}Console{:else}{toolOf(run) ? label(toolOf(run)!) : 'Agent'}{/if}
-                    {#if run.tool_version}<span class="muted mono">{run.tool_version}</span>{/if}
-                  </td>
-                  <td><StateBadge state={run.state} /></td>
-                  <td class="mono">{run.exit_code ?? ''}{run.exit_signal ? `signal ${run.exit_signal}` : ''}</td>
-                  <td class="right">
-                    <button class="icon" title="Open" aria-label="Open run" onclick={() => openSession(run.id)}>
-                      <Icon name="external" size={14} />
-                    </button>
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        {/if}
-      </section>
     {/if}
   </div>
+
+  {#if task}
+    <footer>
+      {#if task.state === 'ready'}
+        <button
+          class="small"
+          disabled={busy || !!task.active_run || !!task.active_console}
+          title={task.active_run || task.active_console ? 'Stop its agent and console first' : 'Nothing is deleted'}
+          onclick={() => act(() => api.closeTask(id))}>Close task</button
+        >
+      {/if}
+      {#if task.state === 'closed'}
+        <button class="small" disabled={busy} onclick={() => act(() => api.reopenTask(id))}>Reopen</button>
+      {/if}
+      {#if task.state === 'provision_failed'}
+        <button class="small" disabled={busy} onclick={() => act(() => api.retryTask(id))}>Retry setup</button>
+      {/if}
+      {#if task.state === 'closed' || task.state === 'provision_failed'}
+        <button class="small" disabled={busy} onclick={() => { tab = 'overview'; void checkRelease(); }}>Remove worktrees…</button>
+      {/if}
+      {#if task.state !== 'provisioning'}
+        <button class="ghost small danger-text push" disabled={busy} onclick={() => (deleting = true)}>
+          <Icon name="trash" size={14} />Delete task
+        </button>
+      {/if}
+    </footer>
+  {/if}
 </div>
+
+{#snippet conversations(list: Session[])}
+  <ul class="rows convos">
+    {#each list as s (s.id)}
+      <li>
+        {#if s.tool === 'shell'}<Icon name="terminal" size={16} />{:else}<AgentIcon tool={s.tool} size={16} />{/if}
+        <span class="grow-text">
+          <span class="convo-title" class:fallback={!titles[s.id]} title={titleOf(s)}>{titleOf(s)}</span>
+        </span>
+        {#if s.last_run && (s.last_run.state === 'running' || s.last_run.state === 'starting')}
+          <StateBadge state={s.last_run.state} dot />
+        {/if}
+        <span
+          class="muted small when"
+          title="{s.runs} {s.runs === 1 ? 'run' : 'runs'} · in {s.anchor_repo}{s.scope === 'task' ? ', every worktree' : ''}"
+        >
+          {ago(s.last_run?.started_at ?? s.created_at)}
+        </span>
+        {#if canResume(s)}
+          <button class="small" disabled={busy} onclick={() => resume(s)} title="Continue this conversation">
+            <Icon name="play" size={12} />Resume
+          </button>
+        {:else if s.last_run && (s.last_run.state === 'running' || s.last_run.state === 'starting')}
+          <button class="small" onclick={() => openSession(s.last_run!.id)}>Open</button>
+        {:else if tools.find((t) => t.name === s.tool)?.supports_resume && !s.native_session_id}
+          <span class="muted small" title="Linked once the agent records the conversation, usually after its first message">Not linked</span>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
 
 {#if deleting && task}
   <DeleteTaskModal
@@ -484,8 +513,8 @@
 
 <style>
   .inspector {
-    width: min(880px, calc(100vw - 48px));
-    height: min(760px, calc(100vh - 48px));
+    width: min(720px, calc(100vw - 48px));
+    height: min(640px, calc(100vh - 48px));
     max-height: none;
     padding: 0;
     display: flex;
@@ -495,57 +524,63 @@
 
   header {
     position: relative;
-    padding: 20px 56px 12px 24px;
+    padding: 16px 52px 10px 20px;
   }
 
   .heading {
     display: flex;
-    align-items: baseline;
-    gap: 10px;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .heading h2 {
+    font-size: var(--fs-lg);
+    letter-spacing: -0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .number {
     color: var(--ink-3);
-    font-size: var(--fs-lg);
-    font-weight: 500;
-  }
-
-  .heading h2 {
-    font-size: var(--fs-xl);
-    letter-spacing: -0.015em;
+    font-size: var(--fs-md);
+    font-variant-numeric: tabular-nums;
   }
 
   .facts {
     display: flex;
     align-items: center;
-    gap: 10px;
-    margin-top: 6px;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin-top: 4px;
+    padding-left: 16px;
     color: var(--ink-3);
     font-size: var(--fs-sm);
   }
 
-  .sep {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--line-strong);
+  .fact {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--fs-xs);
   }
 
   .close {
     position: absolute;
-    top: 14px;
-    right: 14px;
+    top: 12px;
+    right: 12px;
   }
 
   .tabs {
     display: flex;
-    gap: 4px;
-    padding: 0 18px;
+    gap: 2px;
+    padding: 0 14px;
     border-bottom: 1px solid var(--line);
   }
 
   .tabs button {
-    height: 36px;
+    height: 32px;
     padding: 0 8px;
     border: none;
     border-radius: 0;
@@ -578,116 +613,161 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 20px 24px 28px;
+    padding: 16px 20px 20px;
     display: flex;
     flex-direction: column;
-    gap: 26px;
+    gap: 18px;
   }
 
   section h3 {
-    margin-bottom: 10px;
-    font-size: var(--fs-sm);
-    color: var(--ink-2);
+    margin-bottom: 6px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--line);
+    background: var(--chrome);
+  }
+
+  .push {
+    margin-left: auto;
+  }
+
+  .danger-text {
+    color: var(--danger);
+  }
+
+  .danger-text:hover:not(:disabled) {
+    background: var(--danger-soft);
   }
 
   .grow {
     flex: 1;
     min-width: 0;
-    display: flex;
-    flex-direction: column;
+  }
+
+  .grow-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .running {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 12px 14px;
+    gap: 10px;
+    padding: 8px 8px 8px 12px;
     border-radius: var(--r-md);
     background: var(--accent-soft);
     border: 1px solid var(--accent-line);
   }
 
-  .choices {
+  .start-row {
     display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
   }
 
-  .choice {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    height: 36px;
-    padding: 0 14px 0 10px;
-    border: 1px solid var(--line-strong);
+  .segmented {
+    flex: 1;
+    display: flex;
+    padding: 2px;
+    gap: 2px;
     border-radius: var(--r-md);
-    background: var(--surface);
-    color: var(--ink);
+    background: var(--sunken);
+    border: 1px solid var(--line);
+  }
+
+  .segmented label {
+    flex: 1;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: calc(var(--r-md) - 2px);
+    color: var(--ink-2);
     font-size: var(--fs-base);
     cursor: pointer;
+    white-space: nowrap;
   }
 
-  .choice:hover {
-    border-color: oklch(0.78 0.01 95);
+  .segmented label:hover:not(.off) {
+    color: var(--ink);
   }
 
-  .choice.on {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    box-shadow: 0 0 0 1px var(--accent);
+  .segmented label.on {
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-raise);
   }
 
-  .choice.off {
+  .segmented label.off {
     color: var(--ink-3);
     cursor: default;
   }
 
-  .choice:has(input:focus-visible) {
+  .segmented label:has(input:focus-visible) {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: 1px;
   }
 
-  .choice input {
+  .segmented input {
     position: absolute;
     opacity: 0;
     pointer-events: none;
   }
 
-  .launch-row {
+  .options {
     display: flex;
-    gap: 10px;
-    align-items: flex-end;
+    align-items: center;
     flex-wrap: wrap;
-    margin-top: 14px;
-  }
-
-  .start {
-    margin-left: auto;
-  }
-
-  label.check {
-    margin-top: 12px;
-  }
-
-  .hint {
+    gap: 8px 18px;
     margin-top: 10px;
+  }
+
+  label.inline {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
     color: var(--ink-3);
     font-size: var(--fs-sm);
-    max-width: 72ch;
+  }
+
+  label.inline select {
+    height: 26px;
+    font-size: var(--fs-sm);
+  }
+
+  .options label.check {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
   }
 
   .callout {
     display: flex;
     gap: 8px;
     align-items: flex-start;
-    margin: 12px 0 0;
-    padding: 10px 12px;
+    margin: 10px 0 0;
+    padding: 8px 10px;
     border-radius: var(--r-md);
     font-size: var(--fs-sm);
-  }
-
-  .callout :global(.icon) {
-    margin-top: 1px;
   }
 
   .callout.warn {
@@ -704,8 +784,7 @@
     margin: 0;
   }
 
-  .worktrees,
-  .history {
+  .rows {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -713,68 +792,83 @@
     border-radius: var(--r-md);
   }
 
-  .worktrees li,
-  .history li {
+  .rows li {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
+    gap: 10px;
+    min-height: 38px;
+    padding: 4px 8px 4px 12px;
     color: var(--ink-3);
   }
 
-  .worktrees li {
-    align-items: flex-start;
-  }
-
-  .worktrees li :global(.icon) {
-    margin-top: 2px;
-  }
-
-  .worktrees li + li,
-  .history li + li {
+  .rows li + li {
     border-top: 1px solid var(--line);
+  }
+
+  .rows strong {
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .branch {
+    color: var(--accent);
+    font-size: var(--fs-sm);
+  }
+
+  .convo-title {
+    color: var(--ink);
+  }
+
+  .convo-title.fallback {
+    color: var(--ink-2);
+  }
+
+  .when {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .more {
+    align-self: flex-start;
+    margin-top: -8px;
+  }
+
+  .disclosure {
+    height: 26px;
+    padding: 0 6px 0 2px;
+    border: none;
+    background: none;
+    box-shadow: none;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+    gap: 6px;
+  }
+
+  .runs {
+    margin-top: 6px;
+  }
+
+  .plan {
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .plan-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
   }
 
   .line {
     display: flex;
     align-items: baseline;
-    gap: 10px;
-    flex-wrap: wrap;
-    color: var(--ink);
-  }
-
-  .branch {
-    color: var(--accent);
-  }
-
-  .sub {
-    margin-top: 2px;
-    font-size: var(--fs-xs);
-    color: var(--ink-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .lifecycle {
-    display: flex;
     gap: 8px;
     flex-wrap: wrap;
-  }
-
-  .push {
-    margin-left: auto;
-  }
-
-  .plan {
-    margin-top: 14px;
-    padding: 14px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    align-items: flex-start;
+    color: var(--ink);
   }
 
   .check-item ul {
@@ -790,15 +884,6 @@
   .bad-icon {
     color: var(--danger);
     align-self: center;
-  }
-
-  td.right {
-    text-align: right;
-    padding: 4px 6px;
-  }
-
-  td {
-    vertical-align: middle;
   }
 
   /* The findings and handoff panels sit flat inside the window. */
