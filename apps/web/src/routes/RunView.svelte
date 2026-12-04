@@ -91,7 +91,34 @@
   function toggleTheme() {
     theme = theme === 'light' ? 'dark' : 'light';
     saveTerminalTheme(theme);
+    dismissHint();
   }
+
+  // A temporary pointer to the colour switch, shown on opening a session
+  // until the operator uses the switch or dismisses it. It hides itself
+  // after a few seconds each time.
+  const HINT_KEY = 'atreon.themeHint';
+  function hintSeen(): boolean {
+    try {
+      return localStorage.getItem(HINT_KEY) === 'seen';
+    } catch {
+      return true;
+    }
+  }
+  let hint = $state(!hintSeen());
+  function dismissHint() {
+    hint = false;
+    try {
+      localStorage.setItem(HINT_KEY, 'seen');
+    } catch {
+      // Shown again next time.
+    }
+  }
+  $effect(() => {
+    if (!hint) return;
+    const timer = setTimeout(() => (hint = false), 12000);
+    return () => clearTimeout(timer);
+  });
 
   async function load() {
     try {
@@ -161,14 +188,27 @@
             <Icon name="panel-bottom" />
           </button>
         {/if}
-        <button
-          class="icon"
-          title={theme === 'light' ? 'Dark terminal' : 'Light terminal'}
-          aria-label="Switch terminal colours"
-          onclick={toggleTheme}
-        >
-          <Icon name={theme === 'light' ? 'moon' : 'sun'} />
-        </button>
+        <span class="anchor">
+          <button
+            class="icon"
+            class:pointed={hint}
+            title={theme === 'light' ? 'Dark terminal' : 'Light terminal'}
+            aria-label="Switch terminal colours"
+            aria-describedby={hint ? 'theme-hint' : undefined}
+            onclick={toggleTheme}
+          >
+            <Icon name={theme === 'light' ? 'moon' : 'sun'} />
+          </button>
+          {#if hint}
+            <div class="hint" id="theme-hint" role="note">
+              <p>
+                Switch the terminal between light and dark here. Some agents read better on a dark
+                background.
+              </p>
+              <button class="link small" onclick={dismissHint}>Got it</button>
+            </div>
+          {/if}
+        </span>
         {#if run.state === 'running' || run.state === 'starting'}
           <span class="divider-v" aria-hidden="true"></span>
           <button class="danger small" disabled={stopping} onclick={stop}>
@@ -221,7 +261,10 @@
     padding: 0 14px 14px;
   }
 
+  /* Above the terminal, so the hint is never covered by it. */
   .bar {
+    position: relative;
+    z-index: 10;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -279,6 +322,63 @@
 
   .actions .icon.on {
     color: var(--accent);
+  }
+
+  .anchor {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .icon.pointed {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  /* The hint hangs under the switch, its arrow pointing at it. */
+  .hint {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: -8px;
+    z-index: 5;
+    width: 260px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    background: var(--ink);
+    color: oklch(0.96 0.004 95);
+    font-size: var(--fs-sm);
+    box-shadow: var(--shadow-pop);
+    animation: hint-in 220ms var(--ease-out);
+  }
+
+  .hint::before {
+    content: '';
+    position: absolute;
+    top: -5px;
+    right: 17px;
+    width: 10px;
+    height: 10px;
+    background: var(--ink);
+    transform: rotate(45deg);
+    border-radius: 2px;
+  }
+
+  .hint p {
+    align-self: stretch;
+  }
+
+  .hint .link {
+    color: oklch(0.82 0.06 195);
+  }
+
+  @keyframes hint-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
   }
 
   .divider-v {
