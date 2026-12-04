@@ -108,17 +108,46 @@ impl OpenCode {
         crate::version_matches(&self.version, TESTED_OPENCODE_VERSIONS)
     }
 
+    /// Where OpenCode keeps provider credentials:
+    /// `$XDG_DATA_HOME/opencode/auth.json`, by default
+    /// `~/.local/share/opencode/auth.json`.
+    fn auth_file(&self) -> PathBuf {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| self.home.join(".local/share"))
+            .join("opencode/auth.json")
+    }
+
+    /// Whether OpenCode has credentials for at least one provider: its
+    /// credentials file exists and is not an empty JSON object. Checks the
+    /// file's size only; never reads it.
+    pub fn credentials_found(&self) -> bool {
+        std::fs::metadata(self.auth_file()).is_ok_and(|m| m.is_file() && m.len() > 2)
+    }
+
     pub fn status(&self) -> ToolStatus {
-        let problem = (!self.is_tested()).then(|| {
-            format!(
-                "version {} has not been verified with this manager (tested: {})",
-                self.version,
-                if TESTED_OPENCODE_VERSIONS.is_empty() {
-                    "none yet".to_owned()
-                } else {
-                    TESTED_OPENCODE_VERSIONS.join(", ")
-                }
+        let credentials = self.credentials_found();
+        let problem = if !credentials {
+            Some(
+                "no OpenCode provider credentials found for the service user; sign in from the Agents page"
+                    .to_owned(),
             )
+        } else {
+            None
+        };
+        let problem = problem.or_else(|| {
+            (!self.is_tested()).then(|| {
+                format!(
+                    "version {} has not been verified with this manager (tested: {})",
+                    self.version,
+                    if TESTED_OPENCODE_VERSIONS.is_empty() {
+                        "none yet".to_owned()
+                    } else {
+                        TESTED_OPENCODE_VERSIONS.join(", ")
+                    }
+                )
+            })
         });
         ToolStatus {
             name: OPENCODE,
@@ -126,9 +155,7 @@ impl OpenCode {
             program: Some(self.program.clone()),
             version: Some(self.version.clone()),
             tested: self.is_tested(),
-            // OpenCode stores credentials per provider; there is no
-            // documented check the manager can run without reading them.
-            credentials_found: None,
+            credentials_found: Some(credentials),
             supports_resume: true,
             supports_extra_dirs: false,
             supports_initial_prompt: true,
@@ -331,8 +358,19 @@ mod tests {
         let oc = OpenCode::detect(tmp.path()).unwrap();
         assert_eq!(oc.version(), "1.19.6");
         let status = oc.status();
-        assert_eq!(status.credentials_found, None);
         assert!(!status.supports_extra_dirs && status.supports_resume);
+
+        // Credentials: the file must exist and not be an empty object.
+        let auth = oc.auth_file();
+        if auth.starts_with(tmp.path()) {
+            assert_eq!(status.credentials_found, Some(false));
+            assert!(status.problem.unwrap().contains("sign in"));
+            fs::create_dir_all(auth.parent().unwrap()).unwrap();
+            fs::write(&auth, "{}").unwrap();
+            assert!(!oc.credentials_found());
+            fs::write(&auth, r#"{"opencode":{"type":"api"}}"#).unwrap();
+            assert_eq!(oc.status().credentials_found, Some(true));
+        }
         assert!(status.supports_initial_prompt && !status.supports_system_prompt);
     }
 
