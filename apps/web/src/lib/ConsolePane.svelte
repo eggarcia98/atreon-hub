@@ -4,15 +4,18 @@
   // attaches to the running one. Type `exit` to end it.
   import { onMount } from 'svelte';
   import { api, ApiError, errorMessage, newIdempotencyKey, type Task } from './api';
+  import type { TerminalTheme } from './terminalTheme';
   import TerminalView from './TerminalView.svelte';
 
   let {
     task,
     anchor,
+    theme = 'light',
     onchange,
   }: {
     task: Task;
     anchor: string;
+    theme?: TerminalTheme;
     onchange: () => Promise<void>;
   } = $props();
 
@@ -88,16 +91,16 @@
 <div class="pane">
   {#if runId && !ended}
     {#key runId}
-      <TerminalView {runId} onexit={exited} autofocus={false} edge="bottom" />
+      <TerminalView {runId} onexit={exited} autofocus={false} edge="bottom" {theme} />
     {/key}
     {#if runAnchor && runAnchor !== anchor}
-      <div class="note">
+      <div class="note {theme}">
         Console in {runAnchor}
         <button class="link" disabled={busy} onclick={move}>Move to {anchor}</button>
       </div>
     {/if}
   {:else}
-    <div class="idle">
+    <div class="idle {theme}">
       {#if error}
         <span class="error">{error}</span>
       {:else if task.state !== 'ready'}
@@ -132,7 +135,12 @@
     font-size: var(--fs-sm);
   }
 
-  .idle {
+  .idle.light {
+    background: #fdfdfb;
+    color: var(--ink-3);
+  }
+
+  .idle.dark {
     background: #1f2227;
     border-color: #1f2227;
     color: #9aa1ab;
@@ -151,7 +159,13 @@
     border-radius: 999px;
   }
 
-  .note {
+  .note.light {
+    color: var(--ink-2);
+    background: oklch(1 0 0 / 92%);
+    border: 1px solid var(--line);
+  }
+
+  .note.dark {
     color: #b9bfc8;
     background: rgb(31 34 39 / 92%);
     border: 1px solid #353a42;

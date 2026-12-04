@@ -10,6 +10,11 @@
   import Icon from '../lib/Icon.svelte';
   import { openTask } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
+  import {
+    readTerminalTheme,
+    saveTerminalTheme,
+    type TerminalTheme,
+  } from '../lib/terminalTheme';
   import TerminalView from '../lib/TerminalView.svelte';
 
   let { id }: { id: string } = $props();
@@ -82,6 +87,12 @@
     }
   }
 
+  let theme = $state<TerminalTheme>(readTerminalTheme());
+  function toggleTheme() {
+    theme = theme === 'light' ? 'dark' : 'light';
+    saveTerminalTheme(theme);
+  }
+
   async function load() {
     try {
       run = await api.run(id);
@@ -150,6 +161,14 @@
             <Icon name="panel-bottom" />
           </button>
         {/if}
+        <button
+          class="icon"
+          title={theme === 'light' ? 'Dark terminal' : 'Light terminal'}
+          aria-label="Switch terminal colours"
+          onclick={toggleTheme}
+        >
+          <Icon name={theme === 'light' ? 'moon' : 'sun'} />
+        </button>
         {#if run.state === 'running' || run.state === 'starting'}
           <span class="divider-v" aria-hidden="true"></span>
           <button class="danger small" disabled={stopping} onclick={stop}>
@@ -161,7 +180,7 @@
     {#if error}<p class="error">{error}</p>{/if}
 
     <div
-      class="split"
+      class="split {theme}"
       bind:this={split}
       style:grid-template-rows={withConsole ? `${layout.top}fr 9px ${1 - layout.top}fr` : '1fr'}
     >
@@ -176,14 +195,14 @@
             <button onclick={() => openTask(run!.task_id)}>Open task</button>
           </div>
         {:else}
-          <TerminalView runId={id} onexit={load} edge={withConsole ? 'top' : 'all'} />
+          <TerminalView runId={id} onexit={load} edge={withConsole ? 'top' : 'all'} {theme} />
         {/if}
       </div>
       {#if withConsole && task}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="divider" title="Drag to resize" onpointerdown={drag}></div>
         <div class="pane">
-          <ConsolePane {task} {anchor} onchange={loadTask} />
+          <ConsolePane {task} {anchor} {theme} onchange={loadTask} />
         </div>
       {/if}
     </div>
@@ -285,7 +304,17 @@
     cursor: row-resize;
     position: relative;
     touch-action: none;
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+  }
+
+  .split.light .divider {
+    background: #fdfdfb;
+  }
+
+  .split.dark .divider {
     background: #1f2227;
+    border-color: #1f2227;
   }
 
   .divider::after {
@@ -295,8 +324,12 @@
     right: 12px;
     top: 4px;
     height: 1px;
-    background: #3a4049;
+    background: var(--line-strong);
     transition: background 120ms;
+  }
+
+  .split.dark .divider::after {
+    background: #3a4049;
   }
 
   .divider:hover::after {

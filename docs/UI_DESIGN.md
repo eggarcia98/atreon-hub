@@ -4,7 +4,7 @@ The client is a desktop workspace, not a website: one window with a left panel, 
 
 ## Scene
 
-One developer at a desk in daylight, often for hours, switching between a few tasks and their agent terminals. The interface has to be calm to look at for a long time and readable at a glance between keystrokes. The client is light for that reason; only the terminals are dark.
+One developer at a desk in daylight, often for hours, switching between a few tasks and their agent terminals. The interface has to be calm to look at for a long time and readable at a glance between keystrokes. The client is light by default for that reason.
 
 ## Layout
 
@@ -50,8 +50,8 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 
 - **State.** A dot and a short sentence-case label (`StateBadge`), or the dot alone with the label as its tooltip. Live states (running, setting up, cloning) use the accent dot and breathe slowly; that motion is the only one that repeats. Failed is red, attention amber, and ready, succeeded or signed in green.
 - **Symbols over tags.** A signed-in agent shows a check, an untested version a small warning sign with its explanation as the tooltip, and a continued conversation the resume symbol. Words appear only where action is needed ("Not signed in"). Icons come from `Icon.svelte`: one authored set on a 16 px grid with 1.5 px round strokes. Emoji and text glyphs are never used as icons.
-- **Session bar.** It shows the agent's logo, the task title (which opens the task window), the state and, when it applies, the continued-conversation symbol. On the right are icon buttons for task details and the console, then Stop.
-- **Terminal.** Agent, console and sign-in terminals always open dark for now, because agent TUIs pick their colours for a dark background. They sit as dark panels inside the light window. Being in control shows nothing. Watching, reconnecting and ended show a small notice in the corner, with *Take control* when it applies.
+- **Session bar.** It shows the agent's logo, the task title (which opens the task window), the state and, when it applies, the continued-conversation symbol. On the right are icon buttons for task details, the console and the terminal colours, then Stop.
+- **Terminal.** The terminal is light by default, with an ANSI palette dark enough to read on it; it can be switched to dark per browser. Being in control shows nothing. Watching, reconnecting and ended show a small notice in the corner, with *Take control* when it applies.
 - **Windows.** Windows are centred, 14 px radius, with a soft deep shadow and a 200 ms ease-out entrance. Escape closes them while nothing is running.
 
 ## Rules
@@ -63,5 +63,6 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 
 ## Limitations
 
-- There is no dark theme for the interface, and no light terminal yet.
+- There is no dark theme for the interface yet; only the terminal can be dark.
+- Some agent TUIs pick colours for a dark background. If one is hard to read on the light terminal, switch the terminal to dark or set the agent's own theme (for example `/theme` in Claude Code).
 - The design has not been verified with automated screenshots: the development host has no browser.
