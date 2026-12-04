@@ -97,17 +97,17 @@
   const production = $derived(instance.name === 'prod');
 </script>
 
-{#snippet session(run: string, kind: 'agent' | 'console')}
-  {@const r = kind === 'agent' ? ensureRun(run) : undefined}
+{#snippet session(run: string)}
+  {@const r = ensureRun(run)}
   {@const act = data.activity[run]}
-  {@const name = kind === 'console' ? 'Console' : (AGENT_LABELS[r?.tool ?? ''] ?? 'Agent')}
+  {@const name = AGENT_LABELS[r?.tool ?? ''] ?? 'Agent'}
   <button
     class="session"
     class:shown={ui.view.kind === 'session' && ui.view.run === run}
     onclick={() => openSession(run)}
     title={act ? `${name}: ${ACTIVITY[act].hint}` : name}
   >
-    {#if kind === 'agent' && r?.tool}<AgentIcon tool={r.tool} size={13} />{:else}<Icon name="terminal" size={13} />{/if}
+    {#if r?.tool}<AgentIcon tool={r.tool} size={13} />{:else}<Icon name="terminal" size={13} />{/if}
     <span class="sname">{name}</span>
     {#if act}
       <span class="act {act}"><span class="adot" aria-hidden="true"></span>{ACTIVITY[act].label}</span>
@@ -118,7 +118,7 @@
 {#snippet taskRow(t: Task)}
   {@const branches = branchesOf(t)}
   {@const pulls = pullsOf(t)}
-  {@const live = isOpen(t) && (t.active_run || t.active_console)}
+  {@const live = isOpen(t) && !!t.active_run}
   <li class:current={t.id === current} class:dim={!isOpen(t)}>
     <button class="task" onclick={() => openTask(t.id)} title="Open task #{t.id}">
       <span class="line1">
@@ -157,8 +157,7 @@
     {/if}
     {#if live && showSessions}
       <div class="sessions">
-        {#if t.active_run}{@render session(t.active_run, 'agent')}{/if}
-        {#if t.active_console}{@render session(t.active_console, 'console')}{/if}
+        {@render session(t.active_run!)}
       </div>
     {/if}
   </li>

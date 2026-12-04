@@ -95,14 +95,19 @@
   async function load() {
     try {
       let all: Session[];
-      [task, runs, all, tools] = await Promise.all([
+      let allRuns: Run[];
+      let allTools: Tool[];
+      [task, allRuns, all, allTools] = await Promise.all([
         api.task(id),
         api.runs(id),
         api.sessions(id),
         api.tools(),
       ]);
-      // Consoles are recorded as sessions too, but are not conversations.
-      sessions = all.filter((s) => !s.last_run?.console);
+      // The shell is always there beside the agent (the console): it is not
+      // an agent to start, a conversation or a run worth listing.
+      tools = allTools.filter((t) => t.name !== 'shell');
+      runs = allRuns.filter((r) => !r.console && r.tool !== 'shell');
+      sessions = all.filter((s) => !s.last_run?.console && s.tool !== 'shell');
       if (!anchor && task) anchor = defaultAnchor(task);
       if (!toolName) toolName = tools.find((t) => t.available)?.name ?? '';
     } catch (e) {
