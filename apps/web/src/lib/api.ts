@@ -76,6 +76,25 @@ export type Run = {
   console: boolean;
 };
 
+/** From terminal timing only: output now, output since your last input, or neither. */
+export type Activity = 'working' | 'waiting' | 'idle';
+
+export type PullRequest = {
+  repo_id: string;
+  branch: string;
+  number: number;
+  state: 'open' | 'draft' | 'merged' | 'closed';
+  url: string;
+  title: string;
+};
+
+export type PullRequests = {
+  available: boolean;
+  problem: string | null;
+  /** By task ID. */
+  tasks: Record<string, PullRequest[]>;
+};
+
 export type Tool = {
   name: string;
   available: boolean;
@@ -348,6 +367,10 @@ export const api = {
   tools: () => request<Tool[]>('GET', '/tools'),
   runs: (task: number) => request<Run[]>('GET', `/tasks/${task}/runs`),
   sessions: (task: number) => request<Session[]>('GET', `/tasks/${task}/sessions`),
+  /** What each live run appears to be doing, by run ID. */
+  activity: () => request<Record<string, Activity>>('GET', '/activity'),
+  /** The newest pull request of each task branch, read with gh. */
+  pullRequests: () => request<PullRequests>('GET', '/pull-requests'),
   /** Titles the agents gave their conversations, by session ID. */
   sessionTitles: (task: number) =>
     request<Record<string, string>>('GET', `/tasks/${task}/sessions/titles`),

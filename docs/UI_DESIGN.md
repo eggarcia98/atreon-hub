@@ -17,17 +17,19 @@ One developer at a desk in daylight, often for hours, switching between a few ta
 │ Repositories  │                                              │
 │ Agents        │                                              │
 │───────────────│                                              │
-│ Tasks       + │                                              │
+│ Tasks     ≡ + │                                              │
 │ [Find  Ctrl K]│                                              │
-│ ● Task title 7│                                              │
-│ ● Task title 6│                                              │
+│ ● Title    #7 │                                              │
+│   ⑂ feat/x  ⇅12│                                              │
+│   ◆ Claude Working                                           │
+│ ● Title    #6 │                                              │
 │ › Closed    3 │                                              │
 │───────────────│                                              │
 │ Disconnect    │                                              │
 └───────────────┴──────────────────────────────────────────────┘
 ```
 
-- **Left panel.** It shows the instance (a mark in the accent for `prod`, amber for any other instance, then name and version) and the three places: Overview, Repositories and Agents. Below them is every task, with the open ones first and the closed ones folded away. A task row opens the task window. A running agent shows as its logo at the end of the row and opens its session.
+- **Left panel.** It shows the instance (a mark in the accent for `prod`, amber for any other instance, then name and version) and the three places: Overview, Repositories and Agents. Below them is every task, with the open ones first and the closed ones folded away. A task row shows the state, the title and `#ID`, then the branch and, when there is one, the newest pull request of that branch with GitHub's symbol and colour for its state (open, draft, merged, closed); the number links to it. Under it are the task's live sessions (agent and console), each with its logo and what it appears to be doing: *Working* (writing to its terminal now), *Your turn* (it answered since your last input and went quiet) or *Open*. The list button in the Tasks header hides the sessions; a hidden task keeps a small activity dot. A task row opens the task window; a session row opens its session.
 - **Tasks have no address.** New tasks and existing ones open in windows (modals) over the current view: *New task*, and the compact task window. Its header carries the state, title, number, kind and branches; its tabs are Overview (start an agent, the three most recent conversations, worktrees), Conversations (newest first, three at a time with *Show all*, then a folded run log), Findings and Handoff. Lifecycle actions sit in the window's footer. Starting or resuming an agent closes the window and opens the session.
 - **Sessions are tabs.** Each opened run is a tab, remembered in this browser. Closing a tab never stops the run. The address of the work area is `#/`, `#/runs/<id>`, `#/repositories` or `#/agents`; an old `#/tasks/<id>` link opens that task's window.
 - **Overview.** It is shown when no session is in view: what is running now, the tasks active most recently, and whether agents and repositories are ready.
@@ -63,6 +65,9 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 - Inside a window, panels sit flat: the findings and handoff editors lose their card border there.
 
 ## Limitations
+
+- Session activity is judged from terminal timing only (see `GET /activity`): output within 0.4 s of a keystroke or resize counts as an echo, output in the last 3 s as working. An agent that redraws a spinner while waiting, or prints nothing while thinking, can be shown wrongly. The server never reads the output for this.
+- Pull requests are read with `gh pr list` as the service user, once a minute. Without `gh`, or for repositories without a GitHub remote, none are shown; a signed-out `gh` shows a note in the left panel.
 
 - There is no dark theme for the interface yet; only the terminals are dark.
 - On a light terminal some agent colours can be hard to read; switch back to dark or set the agent's own theme (for example `/theme` in Claude Code). OpenCode cannot use a light terminal.

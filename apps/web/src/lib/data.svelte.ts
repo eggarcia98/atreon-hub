@@ -1,7 +1,7 @@
 // Data shared by the sidebar, the overview and the session tabs: the task
 // list, refreshed every few seconds while the window is visible, and the
 // runs behind open tabs.
-import { api, errorMessage, type Run, type Task } from './api';
+import { api, errorMessage, type Activity, type PullRequests, type Run, type Task } from './api';
 
 export const data = $state({
   tasks: [] as Task[],
@@ -9,7 +9,28 @@ export const data = $state({
   error: '',
   /** Runs behind session tabs, by ID. */
   runs: {} as Record<string, Run>,
+  /** What each live run appears to be doing, by run ID. */
+  activity: {} as Record<string, Activity>,
+  /** Pull requests of task branches; `null` until first read. */
+  pulls: null as PullRequests | null,
 });
+
+async function refreshActivity(): Promise<void> {
+  try {
+    data.activity = await api.activity();
+  } catch {
+    // Rows show no activity until the next poll.
+  }
+}
+
+/** Pull requests change slowly and cost a `gh` call each: read every minute. */
+export async function refreshPulls(): Promise<void> {
+  try {
+    data.pulls = await api.pullRequests();
+  } catch {
+    // Keep the last answer.
+  }
+}
 
 let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -53,8 +74,11 @@ export function startPolling(tabs: () => string[]): () => void {
   const tick = () => {
     if (document.visibilityState !== 'visible') return;
     void refreshTasks();
+    void refreshActivity();
     for (const id of tabs()) void refreshRun(id);
+    if (++ticks % 12 === 1) void refreshPulls();
   };
+  let ticks = 0;
   tick();
   timer = setInterval(tick, 5000);
   return () => clearInterval(timer);

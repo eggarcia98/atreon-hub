@@ -12,7 +12,7 @@ use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc as std_mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use atreon_core::{RepoId, RunEvent, RunId, RunState, SessionId, SessionScope, TaskId};
 use atreon_instance::ManagedRoot;
@@ -117,6 +117,81 @@ struct Run {
     master: Mutex<File>,
     live: Mutex<LiveTerminal>,
     exited: Condvar,
+    activity: Mutex<ActivityClock>,
+}
+
+/// What an agent appears to be doing, judged only from when its terminal
+/// produced output and when the operator last typed. The output itself is
+/// never read for this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// The program wrote to its terminal in the last few seconds, other than
+    /// echoing a keystroke or redrawing after a resize.
+    Working,
+    /// The program wrote after the operator's last input, then went quiet:
+    /// it has probably finished and is waiting for a reply.
+    Waiting,
+    /// Running, with nothing new since the operator's last input.
+    Idle,
+}
+
+impl Activity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Idle => "idle",
+        }
+    }
+}
+
+/// Output this soon after a keystroke or resize is taken as its echo or
+/// redraw, not as the program working.
+const ECHO_WINDOW: Duration = Duration::from_millis(400);
+/// Output this recent means the program is working.
+const WORKING_WINDOW: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct ActivityClock {
+    last_input: Option<Instant>,
+    last_resize: Option<Instant>,
+    /// The last output that was not an echo or redraw.
+    last_work: Option<Instant>,
+    /// Work happened after the operator's last input.
+    answered: bool,
+}
+
+impl ActivityClock {
+    fn output(&mut self, now: Instant) {
+        let echo = [self.last_input, self.last_resize]
+            .into_iter()
+            .flatten()
+            .any(|t| now.duration_since(t) < ECHO_WINDOW);
+        if !echo {
+            self.last_work = Some(now);
+            if self.last_input.is_some() {
+                self.answered = true;
+            }
+        }
+    }
+
+    fn input(&mut self, now: Instant) {
+        self.last_input = Some(now);
+        self.answered = false;
+    }
+
+    fn activity(&self, now: Instant) -> Activity {
+        if self
+            .last_work
+            .is_some_and(|t| now.duration_since(t) < WORKING_WINDOW)
+        {
+            Activity::Working
+        } else if self.answered {
+            Activity::Waiting
+        } else {
+            Activity::Idle
+        }
+    }
 }
 
 impl Run {
@@ -441,6 +516,7 @@ impl Supervisor {
                 self.inner.config.log_limit_bytes,
             )),
             exited: Condvar::new(),
+            activity: Mutex::new(ActivityClock::default()),
         });
         register(&run)?;
 
@@ -590,6 +666,16 @@ impl Supervisor {
         Ok(self.inner.viewable_run(run)?.lock().outcome.clone())
     }
 
+    /// What a live run appears to be doing; `None` once it has ended.
+    pub fn activity(&self, run: RunId) -> Option<Activity> {
+        let run = self.inner.live_run(run).ok()?;
+        if run.lock().outcome.is_some() {
+            return None;
+        }
+        let clock = run.activity.lock().unwrap_or_else(|p| p.into_inner());
+        Some(clock.activity(Instant::now()))
+    }
+
     /// Runs started by this server process.
     pub fn live_runs(&self) -> Vec<RunId> {
         self.inner
@@ -624,7 +710,13 @@ fn read_loop(run: &Run, mut reader: File, done: &std_mpsc::Sender<()>) {
     loop {
         match reader.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => run.lock().output(&buf[..n]),
+            Ok(n) => {
+                run.activity
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .output(Instant::now());
+                run.lock().output(&buf[..n]);
+            }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             // EIO: every process closed the terminal.
             Err(_) => break,
@@ -721,6 +813,11 @@ impl Attachment {
             self.require_control(&live)?;
         }
         self.run
+            .activity
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .input(Instant::now());
+        self.run
             .master
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -737,6 +834,11 @@ impl Attachment {
             pty::set_size(&*master, size).map_err(|e| RuntimeError::io("resize terminal", e))?;
         }
         live.resize(size);
+        self.run
+            .activity
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .last_resize = Some(Instant::now());
         Ok(())
     }
 }
@@ -744,5 +846,33 @@ impl Attachment {
 impl Drop for Attachment {
     fn drop(&mut self) {
         self.run.lock().detach(self.client);
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn judges_activity_from_timing_only() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut c = ActivityClock::default();
+        assert_eq!(c.activity(t0), Activity::Idle);
+        // The welcome screen: working, then idle (nobody asked anything).
+        c.output(at(0));
+        assert_eq!(c.activity(at(100)), Activity::Working);
+        assert_eq!(c.activity(at(5_000)), Activity::Idle);
+        // A keystroke's echo is not work.
+        c.input(at(10_000));
+        c.output(at(10_050));
+        assert_eq!(c.activity(at(10_100)), Activity::Idle);
+        // The answer: working, then waiting for the operator.
+        c.output(at(11_000));
+        assert_eq!(c.activity(at(11_500)), Activity::Working);
+        assert_eq!(c.activity(at(20_000)), Activity::Waiting);
+        // Typing again clears it.
+        c.input(at(21_000));
+        assert_eq!(c.activity(at(25_000)), Activity::Idle);
     }
 }

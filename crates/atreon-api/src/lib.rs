@@ -12,6 +12,7 @@ mod auth;
 mod dto;
 mod error;
 mod findings;
+mod github;
 mod routes;
 mod sessions;
 mod state;

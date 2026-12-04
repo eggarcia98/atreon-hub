@@ -34,6 +34,8 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/repositories/{id}/fetch", post(fetch_repository))
         .route("/repositories/{id}/retry", post(retry_clone))
         .route("/tasks", get(list_tasks).post(create_task))
+        .route("/activity", get(activity))
+        .route("/pull-requests", get(pull_requests))
         .route("/tasks/{id}", get(get_task).delete(delete_task))
         .route("/tasks/{id}/delete-plan", get(delete_plan))
         .route("/tasks/{id}/close", post(close_task))
@@ -237,6 +239,55 @@ async fn list_tasks(State(state): State<AppState>) -> Result<Json<Vec<TaskDto>>,
             out.push(TaskDto::new(&ws, task)?);
         }
         Ok(Json(out))
+    })
+    .await
+}
+
+/// What each live run appears to be doing (`working`, `waiting`, `idle`),
+/// by run ID, judged from terminal timing only.
+async fn activity(
+    State(state): State<AppState>,
+) -> Result<Json<std::collections::BTreeMap<String, &'static str>>, ApiError> {
+    blocking(&state, |inner| {
+        let sup = &inner.supervisor;
+        Ok(Json(
+            sup.live_runs()
+                .into_iter()
+                .filter_map(|id| Some((id.to_string(), sup.activity(id)?.as_str())))
+                .collect(),
+        ))
+    })
+    .await
+}
+
+/// The newest pull request of every existing task worktree's branch, read
+/// with `gh` (see `github.rs`).
+async fn pull_requests(
+    State(state): State<AppState>,
+) -> Result<Json<crate::github::PullRequests>, ApiError> {
+    blocking(&state, |inner| {
+        let lookups: Vec<_> = {
+            let ws = inner.workspace();
+            ws.tasks()?
+                .into_iter()
+                .flat_map(|t| {
+                    let ws = &ws;
+                    t.members.into_iter().filter_map(move |m| {
+                        let worktree = ws.worktree_path(t.id, &m.repo_id);
+                        worktree.is_dir().then(|| crate::github::Lookup {
+                            task: t.id.get(),
+                            repo_id: m.repo_id.to_string(),
+                            branch: m.branch,
+                            worktree,
+                        })
+                    })
+                })
+                .collect()
+        };
+        Ok(Json(crate::github::pull_requests(
+            &inner.tools.home,
+            lookups,
+        )))
     })
     .await
 }
