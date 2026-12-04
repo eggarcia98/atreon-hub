@@ -163,6 +163,19 @@ api() {
 }
 api_as() { api "${PORT[$1]}" "$TMP/$1.auth" "${@:2}"; }
 
+# Cleanup call: anything gone already is fine; other answers, and servers
+# without the route, are reported so the leftover can be removed by hand.
+undo_api() {
+    api_as "$@"
+    case $STATUS in
+    2??) ;;
+    404) grep -q "no such API endpoint" "$TMP/resp" &&
+        echo "  WARN  cleanup: $1 has no $2 ${3%/*} route (older build); remove ${3##*/} by hand" ;;
+    *) echo "  WARN  cleanup: $2 $3 on $1 answered HTTP $STATUS; remove it by hand" ;;
+    esac
+    true
+}
+
 # json <python expression over d>: reads the last response.
 json() { python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); print($1)" "$TMP/resp"; }
 
@@ -398,7 +411,7 @@ add_fixture_task() { # <instance> <fixture dir>; sets MEMBER_PATH
         return 1
     fi
     ADDED[$i]=1
-    CLEANUPS+=("api_as $i DELETE /repositories/$FIXTURE_REPO")
+    CLEANUPS+=("undo_api $i DELETE /repositories/$FIXTURE_REPO")
     base=$(json 'd.get("default_base") or "main"')
     api_as "$i" POST /tasks "{\"id\":$TASK_ID,\"title\":\"Acceptance evidence\",\"kind\":\"task\",\"branch\":\"chore/acceptance-evidence\",\"repositories\":[{\"repo_id\":\"$FIXTURE_REPO\",\"base_ref\":\"$base\"}]}"
     if [ "$STATUS" != 201 ]; then
@@ -408,7 +421,7 @@ add_fixture_task() { # <instance> <fixture dir>; sets MEMBER_PATH
         return 1
     fi
     CREATED[$i]=1
-    CLEANUPS+=("api_as $i DELETE /tasks/$TASK_ID '{\"confirm\":\"$TASK_ID\"}'")
+    CLEANUPS+=("undo_api $i DELETE /tasks/$TASK_ID '{\"confirm\":\"$TASK_ID\"}'")
     MEMBER_PATH=$(json 'd["members"][0]["path"]')
     pass "$i: task $TASK_ID is $(json 'd["state"]') with worktree $MEMBER_PATH"
     info "$i: git worktree list of the base checkout:"
