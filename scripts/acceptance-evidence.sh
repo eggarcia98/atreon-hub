@@ -397,19 +397,24 @@ add_fixture_task() { # <instance> <fixture dir>; sets MEMBER_PATH
         fail "$i: could not add $FIXTURE_REPO (HTTP $STATUS): $(cat "$TMP/resp")"
         return 1
     fi
+    ADDED[$i]=1
     CLEANUPS+=("api_as $i DELETE /repositories/$FIXTURE_REPO")
     base=$(json 'd.get("default_base") or "main"')
     api_as "$i" POST /tasks "{\"id\":$TASK_ID,\"title\":\"Acceptance evidence\",\"kind\":\"task\",\"branch\":\"chore/acceptance-evidence\",\"repositories\":[{\"repo_id\":\"$FIXTURE_REPO\",\"base_ref\":\"$base\"}]}"
     if [ "$STATUS" != 201 ]; then
         fail "$i: could not create task $TASK_ID (HTTP $STATUS): $(cat "$TMP/resp")"
+        grep -q 'unknown field `id`' "$TMP/resp" &&
+            info "$i runs a build older than explicit task IDs; upgrade it (atreon upgrade) and run again"
         return 1
     fi
+    CREATED[$i]=1
     CLEANUPS+=("api_as $i DELETE /tasks/$TASK_ID '{\"confirm\":\"$TASK_ID\"}'")
     MEMBER_PATH=$(json 'd["members"][0]["path"]')
     pass "$i: task $TASK_ID is $(json 'd["state"]') with worktree $MEMBER_PATH"
     info "$i: git worktree list of the base checkout:"
     as_user "${USER_OF[$i]}" git -C "${ROOT[$i]}/repositories/$FIXTURE_REPO" worktree list | sed 's/^/          /'
 }
+declare -A ADDED CREATED
 if skipped task; then
     skip "task (ATREON_EVIDENCE_SKIP contains task)"
 else
@@ -442,10 +447,12 @@ else
                 fail "task $TASK_ID worktrees are not separate"
         fi
         for i in prod dev; do
-            [ -n "${PATHS[$i]:-}" ] || continue
-            api_as "$i" DELETE "/tasks/$TASK_ID" "{\"confirm\":\"$TASK_ID\"}"
-            [ "$STATUS" = 204 ] && pass "$i: task $TASK_ID deleted after the release checks" ||
-                fail "$i: could not delete task $TASK_ID (HTTP $STATUS): $(cat "$TMP/resp")"
+            if [ -n "${CREATED[$i]:-}" ]; then
+                api_as "$i" DELETE "/tasks/$TASK_ID" "{\"confirm\":\"$TASK_ID\"}"
+                [ "$STATUS" = 204 ] && pass "$i: task $TASK_ID deleted after the release checks" ||
+                    fail "$i: could not delete task $TASK_ID (HTTP $STATUS): $(cat "$TMP/resp")"
+            fi
+            [ -n "${ADDED[$i]:-}" ] || continue
             api_as "$i" DELETE "/repositories/$FIXTURE_REPO"
             [ "$STATUS" = 204 ] && info "$i: fixture repository removed" ||
                 fail "$i: could not remove $FIXTURE_REPO (HTTP $STATUS): $(cat "$TMP/resp")"
