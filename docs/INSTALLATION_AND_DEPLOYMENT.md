@@ -139,6 +139,20 @@ On the Ubuntu host with both service users:
 - Show that a development rebuild, restart or migration leaves production files unchanged (compare checksums or timestamps).
 - Show that installer reruns and an upgrade with backup preserve data.
 
+`scripts/acceptance-evidence.sh` collects this evidence. Run it from the source checkout as your normal user while both instances run; it uses `sudo` for the development user and for the install steps, and saves a report with the file snapshots under `~/.local/state/atreon-evidence/<UTC time>/`. Tokens are kept in private temporary files and are never printed or saved.
+
+| Section | How it shows it | What it changes |
+|---|---|---|
+| Both instances at once | Each answers `/instance` with the ID in its own config; names, IDs and ports differ. | Nothing |
+| Tokens | Each instance answers 401 to the other's token and to no token. | Nothing |
+| Separate state | Managed roots do not overlap and each config excludes the other's root; the databases are different files; native agent state lives in different homes. | Nothing |
+| Startup refusals | A temporary instance of the development user passes `instance check`; the server then refuses to start with a copy of its config whose root lies inside an excluded path, and with one whose instance ID differs from the database's. | A temporary directory under `/tmp`, deleted |
+| Development rebuild | Hashes the production binary, web UI, config and systemd files, lists the managed root and hashes the database; runs `scripts/deploy-dev.sh`; you restart the development server; compares again. | The development install |
+| Same task ID | Creates repository `acceptance-fixture` (a local fixture) and task 101 in both instances, shows the separate worktrees, then deletes both. | Asks first; production gets the fixture briefly |
+| Installer and upgrade | Installs a throwaway instance `evidence` for user `atreon-evidence` on port 7409, creates a task, reruns the installer and upgrades; the config, instance ID and tasks stay the same, a backup is taken and `atreon.prev` kept. It is uninstalled at the end. | Asks first; the user and its data are kept until `sudo userdel -r atreon-evidence` |
+
+Settings such as `ATREON_DEV_USER`, `ATREON_EVIDENCE_TASK_ID` and `ATREON_EVIDENCE_SKIP` (`build`, `task`, `install`) are listed at the top of the script. Production changes in managed-root entries or in the database are reported, not failed, because production may be in use while the script runs. Limitations: native session files are shown as separate homes only, since no agent is launched; migrations are applied when the development server restarts, but the script does not check that the build had any.
+
 ## Future hardening
 
 | Item | What it adds |
