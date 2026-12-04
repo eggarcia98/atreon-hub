@@ -128,10 +128,11 @@ pub enum Activity {
     /// The program wrote to its terminal in the last few seconds, other than
     /// echoing a keystroke or redrawing after a resize.
     Working,
-    /// The program wrote after the operator's last input, then went quiet:
-    /// it has probably finished and is waiting for a reply.
+    /// The program worked after the operator's last input, then went quiet,
+    /// and the operator has not looked at it since: it has probably
+    /// finished and is waiting for review.
     Waiting,
-    /// Running, with nothing new since the operator's last input.
+    /// Running, with nothing the operator has not seen.
     Idle,
 }
 
@@ -157,8 +158,9 @@ struct ActivityClock {
     last_resize: Option<Instant>,
     /// The last output that was not an echo or redraw.
     last_work: Option<Instant>,
-    /// Work happened after the operator's last input.
-    answered: bool,
+    /// Work happened since the operator last typed or looked at the run.
+    /// Work before the first input (the welcome screen) does not count.
+    unseen: bool,
 }
 
 impl ActivityClock {
@@ -170,14 +172,19 @@ impl ActivityClock {
         if !echo {
             self.last_work = Some(now);
             if self.last_input.is_some() {
-                self.answered = true;
+                self.unseen = true;
             }
         }
     }
 
     fn input(&mut self, now: Instant) {
         self.last_input = Some(now);
-        self.answered = false;
+        self.unseen = false;
+    }
+
+    /// The operator opened or interacted with the run's view.
+    fn seen(&mut self) {
+        self.unseen = false;
     }
 
     fn activity(&self, now: Instant) -> Activity {
@@ -186,7 +193,7 @@ impl ActivityClock {
             .is_some_and(|t| now.duration_since(t) < WORKING_WINDOW)
         {
             Activity::Working
-        } else if self.answered {
+        } else if self.unseen {
             Activity::Waiting
         } else {
             Activity::Idle
@@ -676,6 +683,17 @@ impl Supervisor {
         Some(clock.activity(Instant::now()))
     }
 
+    /// Records that the operator opened or interacted with a live run's view,
+    /// so finished work stops waiting for review.
+    pub fn mark_seen(&self, run: RunId) -> Result<(), RuntimeError> {
+        let run = self.inner.live_run(run)?;
+        run.activity
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .seen();
+        Ok(())
+    }
+
     /// Runs started by this server process.
     pub fn live_runs(&self) -> Vec<RunId> {
         self.inner
@@ -871,8 +889,13 @@ mod activity_tests {
         c.output(at(11_000));
         assert_eq!(c.activity(at(11_500)), Activity::Working);
         assert_eq!(c.activity(at(20_000)), Activity::Waiting);
-        // Typing again clears it.
-        c.input(at(21_000));
-        assert_eq!(c.activity(at(25_000)), Activity::Idle);
+        // Looking at it clears it.
+        c.seen();
+        assert_eq!(c.activity(at(21_000)), Activity::Idle);
+        // So does typing.
+        c.output(at(22_000));
+        assert_eq!(c.activity(at(30_000)), Activity::Waiting);
+        c.input(at(31_000));
+        assert_eq!(c.activity(at(35_000)), Activity::Idle);
     }
 }

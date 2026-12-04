@@ -60,6 +60,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET /tasks/{id}/sessions` | Sessions with tool, anchor, scope, native ID and last run |
 | `GET /tasks/{id}/sessions/titles` | The title each agent gave its conversations, by session ID (display only) |
 | `GET /activity` | What each live run appears to be doing (`working`, `waiting`, `idle`), by run ID, from terminal timing only |
+| `POST /runs/{id}/seen` | The operator opened or interacted with the run's view; finished work stops waiting for review |
 | `GET /pull-requests` | The newest pull request of each task branch, read with `gh` (cached for a minute; read-only) |
 | `POST /tasks/{id}/console` | Open the task's console (a shell in the worktree `anchor`, beside the agent run), with an idempotency key; one per task |
 | `GET, POST /tasks/{id}/findings` | Valid findings plus invalid files with reasons; create a finding (`origin: operator`) |

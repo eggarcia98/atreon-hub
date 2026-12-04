@@ -458,6 +458,8 @@ export const api = {
   deleteSkill: (name: string, version: string) =>
     request<SkillChange>('DELETE', `/skills/${encodeURIComponent(name)}`, { version }),
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
+  /** The operator opened or interacted with the run: finished work is reviewed. */
+  runSeen: (id: string) => request<void>('POST', `/runs/${id}/seen`),
   /** Opens the task's console: a shell in one worktree, beside the agent. */
   openConsole: (taskId: number, anchor: string, idempotencyKey: string) =>
     request<Run>('POST', `/tasks/${taskId}/console`, {

@@ -149,13 +149,41 @@
     }
   }
 
-  onMount(load);
+  // Finished work waits for review (amber in the task list) until the
+  // operator opens the session or interacts with it: pointer, wheel or keys.
+  // Only runs shown as waiting are reported, at most once a second.
+  let lastSeen = 0;
+  function seen(force = false) {
+    const now = Date.now();
+    if (!force && now - lastSeen < 1000) return;
+    const shown = [id, task?.active_console].filter((r): r is string => !!r);
+    for (const r of shown) {
+      if (!force && data.activity[r] !== 'waiting') continue;
+      lastSeen = now;
+      if (data.activity[r] === 'waiting') data.activity[r] = 'idle';
+      api.runSeen(r).catch(() => {
+        // The run has ended; nothing waits for review.
+      });
+    }
+  }
+
+  onMount(() => {
+    seen(true);
+    void load();
+  });
 
   const withConsole = $derived(!!run && !run.console && !!task && layout.console);
 </script>
 
 {#if run}
-  <div class="session">
+  <div
+    class="session"
+    role="presentation"
+    onpointermovecapture={() => seen()}
+    onpointerdowncapture={() => seen()}
+    onwheelcapture={() => seen()}
+    onkeydowncapture={() => seen()}
+  >
     <div class="bar">
       <div class="who">
         {#if run.console}

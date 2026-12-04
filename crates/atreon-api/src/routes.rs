@@ -76,6 +76,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         )
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
+        .route("/runs/{id}/seen", post(run_seen))
         // Applies to every route above; the terminal route below
         // authenticates with its first WebSocket message instead.
         .route_layer(middleware::from_fn_with_state(
@@ -1192,6 +1193,19 @@ async fn get_run(
             .run(id)?
             .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "no such run"))?;
         Ok(Json(RunDto::detailed(record, ws.store())))
+    })
+    .await
+}
+
+/// The operator opened or interacted with a run's view: its finished work
+/// no longer waits for review. Only changes the activity shown.
+async fn run_seen(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    blocking(&state, move |inner| {
+        inner.supervisor.mark_seen(run_id(&id)?)?;
+        Ok(StatusCode::NO_CONTENT)
     })
     .await
 }

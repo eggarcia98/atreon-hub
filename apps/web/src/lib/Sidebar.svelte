@@ -50,7 +50,7 @@
 
   const ACTIVITY: Record<Activity, { label: string; hint: string }> = {
     working: { label: 'Working', hint: 'Writing to its terminal now' },
-    waiting: { label: 'Your turn', hint: 'Answered since your last input and went quiet: probably waiting for you' },
+    waiting: { label: 'Review', hint: 'Finished working and you have not looked at it since: open it to review' },
     idle: { label: 'Open', hint: 'Running, with nothing new since your last input' },
   };
 
