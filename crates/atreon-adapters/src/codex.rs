@@ -143,8 +143,8 @@ impl Codex {
     /// to enter in the browser. Plain `codex login` waits for a browser
     /// redirect to `localhost` on the server, which a browser on the client
     /// cannot reach through the SSH tunnel. Codex writes the credentials
-    /// itself; the manager never reads them. Not yet verified against the
-    /// installed version.
+    /// itself; the manager never reads them. `--device-auth` is listed by
+    /// `codex login --help` of Codex 0.172.0.
     pub fn sign_in_command(&self) -> LaunchCommand {
         LaunchCommand {
             program: self.program.clone(),

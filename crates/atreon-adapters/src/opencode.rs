@@ -166,8 +166,7 @@ impl OpenCode {
 
     /// The native sign-in: `opencode auth login`, which asks for a provider
     /// and then signs in to it. OpenCode writes the credentials itself; the
-    /// manager never reads them. Not yet verified against the installed
-    /// version.
+    /// manager never reads them. Verified with OpenCode 1.19.6.
     pub fn sign_in_command(&self) -> LaunchCommand {
         LaunchCommand {
             program: self.program.clone(),

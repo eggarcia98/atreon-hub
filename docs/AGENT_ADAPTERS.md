@@ -95,8 +95,8 @@ The Agents page lists the skills in the service user's global skill folders and 
 
 | Folder | Read by | Source |
 |---|---|---|
-| `~/.claude/skills/<name>/SKILL.md` | Claude Code; OpenCode (compatibility) | Verified on the server with Claude Code 2.1.335; OpenCode documentation |
-| `~/.agents/skills/<name>/SKILL.md` | Codex; OpenCode (compatibility) | Codex and OpenCode documentation |
+| `~/.claude/skills/<name>/SKILL.md` | Claude Code; OpenCode (compatibility) | Verified with Claude Code 2.1.335; OpenCode documentation, and OpenCode 1.19.6 saw a skill written here and in `~/.agents/skills` |
+| `~/.agents/skills/<name>/SKILL.md` | Codex; OpenCode (compatibility) | Verified with Codex 0.172.0; OpenCode documentation |
 | `/etc/codex/skills/<name>/SKILL.md` | Codex (all users) | Codex documentation |
 | `$XDG_CONFIG_HOME/opencode/skills/<name>/SKILL.md` (default `~/.config`) | OpenCode | OpenCode documentation |
 
@@ -108,7 +108,7 @@ The Agents page lists the skills in the service user's global skill folders and 
 
 Limitations, shown here rather than guessed:
 
-- The Codex and OpenCode folders come from their current documentation and still need to be confirmed against the tested versions (Codex 0.172.0, OpenCode 1.19.6). Older Codex releases used `~/.codex/skills`; it is not listed until a tested version is shown to read it.
+- Verified on the development instance with a test skill written to `~/.claude/skills` and `~/.agents/skills`: Claude Code 2.1.335, Codex 0.172.0 and OpenCode 1.19.6 all used it. Which of the two folders OpenCode read is not known, and OpenCode's own folder and `/etc/codex/skills` come from documentation only. Older Codex releases used `~/.codex/skills`; it is not listed until a tested version is shown to read it.
 - Project skills (`.claude/skills`, `.agents/skills`, `.opencode/skills` inside a repository), plugin skills, skills bundled inside a tool, extra paths from a tool's configuration and skills a tool disables in its configuration are not shown.
 - OpenCode also accepts loose `*.md` files in a skills folder; only `<name>/SKILL.md` directories are listed.
 
@@ -135,8 +135,8 @@ The **Sign in** button on each agent card runs that agent's own login command as
 | Agent | Command | Flow |
 | --- | --- | --- |
 | Claude Code | `claude auth login` | Shows a URL; the operator opens it and pastes the code back. Verified with 2.1.335. |
-| Codex | `codex login --device-auth` | Shows a code to enter in the browser. Plain `codex login` waits for a redirect to `localhost` on the server, which a browser on the client cannot reach through the SSH tunnel. Not yet verified with 0.172. |
-| OpenCode | `opencode auth login` | Asks for a provider, then signs in to it. Not yet verified with 1.19. |
+| Codex | `codex login --device-auth` | Shows a code to enter in the browser. Plain `codex login` waits for a redirect to `localhost` on the server, which a browser on the client cannot reach through the SSH tunnel. The option is listed by `codex login --help` of 0.172.0; the full sign-in is not yet verified. |
+| OpenCode | `opencode auth login` | Asks for a provider, then signs in to it. Verified with 1.19.6 (OpenCode provider, API key). |
 
 The sign-in terminal belongs to no task: it is not recorded in the database and has no output log, because its screen can show sign-in codes. Each agent has at most one; asking again attaches to it, and closing the dialog stops it. It ends when the server stops. The agent writes its credentials itself; the hub never reads, copies or stores them. Signing in from a shell (`sudo -iu ai-manager-dev claude auth login`) still works.
 
