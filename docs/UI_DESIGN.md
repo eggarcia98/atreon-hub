@@ -20,8 +20,8 @@ One developer at a desk in daylight, often for hours, switching between a few ta
 │ Tasks     ≡ + │                                              │
 │ [Find  Ctrl K]│                                              │
 │ ● Title    #7 │                                              │
-│   ⑂ feat/x  ⇅12│                                              │
-│   ◆ Claude Working                                           │
+│   feat/x   ⇅12│                                              │
+│   ◆ Working   │                                              │
 │ ● Title    #6 │                                              │
 │ › Closed    3 │                                              │
 │───────────────│                                              │
