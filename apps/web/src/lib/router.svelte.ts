@@ -1,15 +1,87 @@
-// Minimal hash router: #/tasks, #/tasks/12, #/runs/<id>, #/repositories, #/agents.
+// Workspace navigation. The hash holds only the main view: the overview
+// (#/), a session (#/runs/<id>), #/repositories or #/agents. Tasks have no
+// address of their own: they open in the task window over the current view.
 
-function current(): string {
-  return location.hash.replace(/^#/, '') || '/tasks';
+export type View =
+  | { kind: 'home' }
+  | { kind: 'repositories' }
+  | { kind: 'agents' }
+  | { kind: 'session'; run: string };
+
+const TABS_KEY = 'atreon.tabs';
+
+function readTabs(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TABS_KEY) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((t) => typeof t === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
-export const route = $state({ path: current() });
+function saveTabs() {
+  try {
+    localStorage.setItem(TABS_KEY, JSON.stringify(ui.tabs));
+  } catch {
+    // Tabs last until reload.
+  }
+}
 
-window.addEventListener('hashchange', () => {
-  route.path = current();
+export const ui = $state({
+  view: { kind: 'home' } as View,
+  /** Session tabs, as run IDs, in this browser. */
+  tabs: readTabs(),
+  /** The task shown in the task window, if any. */
+  inspect: null as number | null,
+  /** Whether the new-task window is open. */
+  newTask: false,
 });
 
+function parse(hash: string) {
+  const parts = hash.replace(/^#/, '').split('/').filter(Boolean);
+  if (parts[0] === 'runs' && parts[1]) {
+    const run = parts[1];
+    if (!ui.tabs.includes(run)) {
+      ui.tabs.push(run);
+      saveTabs();
+    }
+    ui.view = { kind: 'session', run };
+  } else if (parts[0] === 'repositories') {
+    ui.view = { kind: 'repositories' };
+  } else if (parts[0] === 'agents') {
+    ui.view = { kind: 'agents' };
+  } else {
+    // Older links to a task page open its window over the overview.
+    if (parts[0] === 'tasks' && parts[1] && Number(parts[1]) > 0) ui.inspect = Number(parts[1]);
+    ui.view = { kind: 'home' };
+  }
+}
+
+parse(location.hash);
+window.addEventListener('hashchange', () => parse(location.hash));
+
 export function go(path: string): void {
+  if (path.startsWith('/runs/')) ui.inspect = null;
   location.hash = path;
+}
+
+export function openSession(run: string): void {
+  go(`/runs/${run}`);
+}
+
+export function openTask(id: number): void {
+  ui.newTask = false;
+  ui.inspect = id;
+}
+
+/** Closes a session tab; the run itself keeps going. */
+export function closeTab(run: string): void {
+  const i = ui.tabs.indexOf(run);
+  if (i < 0) return;
+  ui.tabs.splice(i, 1);
+  saveTabs();
+  if (ui.view.kind === 'session' && ui.view.run === run) {
+    const next = ui.tabs[Math.min(i, ui.tabs.length - 1)];
+    go(next ? `/runs/${next}` : '/');
+  }
 }

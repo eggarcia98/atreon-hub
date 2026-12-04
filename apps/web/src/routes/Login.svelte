@@ -34,31 +34,85 @@
 </script>
 
 <div class="wrap">
-  <form class="card" onsubmit={submit}>
+  <form class="window" onsubmit={submit}>
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <strong>Atreon</strong>
+    </div>
     <h1>Connect to an instance</h1>
-    <p class="muted">
-      Paste the API token printed by <code>atreon instance token</code> on the Ubuntu host.
-      It is stored only in this browser, for this address.
+    <p class="lead">
+      Paste the API token that <code>atreon instance token</code> prints on the server. It stays in
+      this browser, for this address only.
     </p>
     <label>
       API token
-      <input type="password" bind:value={token} autocomplete="off" required />
+      <!-- svelte-ignore a11y_autofocus -->
+      <input type="password" bind:value={token} autocomplete="off" required autofocus />
     </label>
-    {#if error}<p class="error">{error}</p>{/if}
-    <button class="primary" disabled={busy || !token.trim()}>Connect</button>
+    {#if error}<p class="notice bad">{error}</p>{/if}
+    <button class="primary" disabled={busy || !token.trim()}>{busy ? 'Connecting…' : 'Connect'}</button>
   </form>
 </div>
 
 <style>
   .wrap {
-    max-width: 460px;
-    margin: 15vh auto 0;
-    padding: 0 16px;
+    height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: var(--chrome);
   }
 
-  form {
+  .window {
+    width: min(420px, 100%);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 16px;
+    padding: 28px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: var(--shadow-pop);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: var(--fs-md);
+  }
+
+  .mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--accent);
+    position: relative;
+  }
+
+  .mark::after {
+    content: '';
+    position: absolute;
+    inset: 6px 6px 0;
+    border-radius: 3px 3px 0 0;
+    background: var(--surface);
+  }
+
+  h1 {
+    font-size: var(--fs-lg);
+    margin-top: 8px;
+  }
+
+  .lead {
+    color: var(--ink-2);
+    margin-top: -8px;
+  }
+
+  .notice {
+    margin: 0;
+  }
+
+  button {
+    height: 34px;
   }
 </style>

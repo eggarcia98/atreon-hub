@@ -1,20 +1,21 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { ApiError, api, clearToken, errorMessage, getToken, type Instance } from './lib/api';
-  import { route } from './lib/router.svelte';
+  import { startPolling } from './lib/data.svelte';
+  import NewTaskModal from './lib/NewTaskModal.svelte';
+  import { ui } from './lib/router.svelte';
+  import SessionTabs from './lib/SessionTabs.svelte';
+  import Sidebar from './lib/Sidebar.svelte';
+  import TaskInspector from './lib/TaskInspector.svelte';
   import Agents from './routes/Agents.svelte';
+  import Home from './routes/Home.svelte';
   import Login from './routes/Login.svelte';
   import Repositories from './routes/Repositories.svelte';
   import RunView from './routes/RunView.svelte';
-  import TaskSidebar from './lib/TaskSidebar.svelte';
-  import TaskDetail from './routes/TaskDetail.svelte';
-  import Tasks from './routes/Tasks.svelte';
 
   let instance = $state<Instance | null>(null);
   let checking = $state(true);
   let error = $state('');
-
-  const parts = $derived(route.path.split('/').filter(Boolean));
 
   async function verify() {
     checking = true;
@@ -30,32 +31,17 @@
     }
   }
 
-  // The task list beside every page; hidden by default on narrow screens.
-  // Remembered in this browser only.
-  const SIDEBAR_KEY = 'atreon.sidebar';
-  function readSidebar(): boolean {
-    try {
-      const saved = localStorage.getItem(SIDEBAR_KEY);
-      if (saved) return saved === 'shown';
-    } catch {
-      // Storage unavailable.
-    }
-    return window.innerWidth >= 900;
-  }
-  let sidebar = $state(readSidebar());
-  function toggleSidebar() {
-    sidebar = !sidebar;
-    try {
-      localStorage.setItem(SIDEBAR_KEY, sidebar ? 'shown' : 'hidden');
-    } catch {
-      // The choice lasts until reload.
-    }
-  }
-
-  function signOut() {
+  function disconnect() {
     clearToken();
     instance = null;
   }
+
+  // Poll while connected. Untracked: the poll reads the data it refreshes,
+  // which must not restart it.
+  $effect(() => {
+    if (!instance) return;
+    return untrack(() => startPolling(() => ui.tabs));
+  });
 
   onMount(() => {
     if (getToken()) verify();
@@ -63,124 +49,71 @@
   });
 </script>
 
+<svelte:head>
+  <title>{instance ? `Atreon · ${instance.name}` : 'Atreon Hub'}</title>
+</svelte:head>
+
 {#if checking}
-  <p class="center muted">Connecting…</p>
+  <div class="connecting" aria-live="polite">Connecting…</div>
 {:else if !instance}
   <Login onconnected={(i) => (instance = i)} initialError={error} />
 {:else}
-  <header>
-    <button
-      class="toggle"
-      onclick={toggleSidebar}
-      aria-pressed={sidebar}
-      title={sidebar ? 'Hide the task list' : 'Show the task list'}>☰</button
-    >
-    <div class="brand">
-      Atreon Hub
-      <span class="instance" title="Instance {instance.id}">{instance.name}</span>
-    </div>
-    <nav>
-      <a href="#/tasks" class:active={parts[0] !== 'repositories' && parts[0] !== 'agents'}>Tasks</a>
-      <a href="#/repositories" class:active={parts[0] === 'repositories'}>Repositories</a>
-      <a href="#/agents" class:active={parts[0] === 'agents'}>Agents</a>
-    </nav>
-    <button onclick={signOut}>Disconnect</button>
-  </header>
-  <div class="layout">
-  {#if sidebar}<TaskSidebar />{/if}
-  <main class:wide={parts[0] === 'runs'}>
-    {#if parts[0] === 'repositories'}
-      <Repositories />
-    {:else if parts[0] === 'agents'}
-      <Agents />
-    {:else if parts[0] === 'tasks' && parts[1]}
-      {#key parts[1]}
-        <TaskDetail id={Number(parts[1])} />
-      {/key}
-    {:else if parts[0] === 'runs' && parts[1]}
-      {#key parts[1]}
-        <RunView id={parts[1]} />
-      {/key}
-    {:else}
-      <Tasks />
-    {/if}
-  </main>
+  <div class="app">
+    <Sidebar {instance} ondisconnect={disconnect} />
+    <section class="workspace">
+      <SessionTabs />
+      <main>
+        {#if ui.view.kind === 'session'}
+          {#key ui.view.run}
+            <RunView id={ui.view.run} />
+          {/key}
+        {:else if ui.view.kind === 'repositories'}
+          <Repositories />
+        {:else if ui.view.kind === 'agents'}
+          <Agents />
+        {:else}
+          <Home {instance} />
+        {/if}
+      </main>
+    </section>
   </div>
+
+  {#if ui.newTask}
+    <NewTaskModal onclose={() => (ui.newTask = false)} />
+  {/if}
+  {#if ui.inspect !== null}
+    {#key ui.inspect}
+      <TaskInspector id={ui.inspect} onclose={() => (ui.inspect = null)} />
+    {/key}
+  {/if}
 {/if}
 
 <style>
-  header {
+  .app {
+    display: grid;
+    grid-template-columns: 252px minmax(0, 1fr);
+    height: 100vh;
+  }
+
+  .workspace {
     display: flex;
-    align-items: center;
-    gap: 24px;
-    padding: 10px 20px;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface);
-  }
-
-  .brand {
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .instance {
-    font-size: 12px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    padding: 2px 8px;
-    border-radius: 4px;
-    background: var(--accent);
-    color: var(--accent-text);
-  }
-
-  nav {
-    display: flex;
-    gap: 16px;
-    flex: 1;
-  }
-
-  nav a {
-    color: var(--muted);
-  }
-
-  nav a.active {
-    color: var(--text);
-    font-weight: 600;
-  }
-
-  header {
-    height: 49px;
-  }
-
-  .toggle {
-    padding: 2px 8px;
-    font-size: 16px;
-    line-height: 1.2;
-  }
-
-  .layout {
-    display: flex;
-    align-items: flex-start;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--canvas);
   }
 
   main {
     flex: 1;
-    min-width: 0;
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 20px;
+    min-height: 0;
+    overflow: auto;
   }
 
-  main.wide {
-    max-width: none;
-    padding: 12px 16px;
-  }
-
-  .center {
-    text-align: center;
-    margin-top: 20vh;
+  .connecting {
+    height: 100vh;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+    background: var(--chrome);
   }
 </style>

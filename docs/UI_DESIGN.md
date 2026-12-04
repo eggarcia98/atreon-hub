@@ -1,0 +1,68 @@
+# UI design
+
+The client is a desktop workspace, not a website: one window with a left panel, session tabs and a work area. It is light, restrained and quiet, so the terminals are what moves. This document records the visual system; the tokens live in `apps/web/src/app.css`.
+
+## Scene
+
+One developer at a desk in daylight, often for hours, switching between a few tasks and their agent terminals. The interface has to be calm to look at for a long time and readable at a glance between keystrokes. The client is light by default for that reason.
+
+## Layout
+
+```text
+┌───────────────┬──────────────────────────────────────────────┐
+│ Atreon        │ [agent] Task title ×  [agent] Other task ×    │  session tabs
+│ prod · 0.1.0  ├──────────────────────────────────────────────┤
+│               │                                              │
+│ Overview      │  Overview, a session, Repositories or Agents │
+│ Repositories  │                                              │
+│ Agents        │                                              │
+│───────────────│                                              │
+│ Tasks       + │                                              │
+│ [Find  Ctrl K]│                                              │
+│ ● Task title 7│                                              │
+│ ● Task title 6│                                              │
+│ › Closed    3 │                                              │
+│───────────────│                                              │
+│ Disconnect    │                                              │
+└───────────────┴──────────────────────────────────────────────┘
+```
+
+- **Left panel.** It shows the instance (a mark in the accent for `prod`, amber for any other instance, then name and version) and the three places: Overview, Repositories and Agents. Below them is every task, with the open ones first and the closed ones folded away. A task row opens the task window. A running agent shows as its logo at the end of the row and opens its session.
+- **Tasks have no address.** New tasks and existing ones open in windows (modals) over the current view: *New task*, and the task window with the tabs Overview (agent, worktrees, lifecycle), Findings, Handoff and History (conversations and runs). Starting or resuming an agent closes the window and opens the session.
+- **Sessions are tabs.** Each opened run is a tab, remembered in this browser. Closing a tab never stops the run. The address of the work area is `#/`, `#/runs/<id>`, `#/repositories` or `#/agents`; an old `#/tasks/<id>` link opens that task's window.
+- **Overview.** It is shown when no session is in view: what is running now, the tasks active most recently, and whether agents and repositories are ready.
+
+## Tokens
+
+| Role | Token | Use |
+|---|---|---|
+| Canvas | `--canvas` | Work area |
+| Chrome | `--chrome` | Left panel, tab strip, sign-in background |
+| Surface | `--surface` | Panels, windows, controls |
+| Lines | `--line`, `--line-strong` | Separators; control borders |
+| Ink | `--ink`, `--ink-2`, `--ink-3` | Primary, secondary and tertiary text (tertiary meets 4.5:1 on white) |
+| Accent | `--accent`, `--accent-soft`, `--accent-line` | Primary actions, selection, live state, focus. Never decoration. |
+| States | `--ok`, `--warn`, `--danger` and their `-soft` grounds | Signed in or ready; untested or needs attention; failed or destructive |
+
+Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-teal accent. The type is the platform's own UI font (San Francisco, Segoe UI, Ubuntu or Cantarell) at 13 px, on a fixed scale of 11, 12, 13, 14, 16 and 20 px. Monospace is used only for paths, branches, refs and versions. Radii are 6 px for controls, 8 px for rows and 12 px for panels. Shadows appear only on raised controls and overlays.
+
+## Components
+
+- **State.** A dot and a short sentence-case label (`StateBadge`), or the dot alone with the label as its tooltip. Live states (running, setting up, cloning) use the accent dot and breathe slowly; that motion is the only one that repeats. Failed is red, attention amber, and ready, succeeded or signed in green.
+- **Symbols over tags.** A signed-in agent shows a check, an untested version a small warning sign with its explanation as the tooltip, and a continued conversation the resume symbol. Words appear only where action is needed ("Not signed in"). Icons come from `Icon.svelte`: one authored set on a 16 px grid with 1.5 px round strokes. Emoji and text glyphs are never used as icons.
+- **Session bar.** It shows the agent's logo, the task title (which opens the task window), the state and, when it applies, the continued-conversation symbol. On the right are icon buttons for task details, the console and the terminal colours, then Stop.
+- **Terminal.** The terminal is light by default, with an ANSI palette dark enough to read on it; it can be switched to dark per browser. Being in control shows nothing. Watching, reconnecting and ended show a small notice in the corner, with *Take control* when it applies.
+- **Windows.** Windows are centred, 14 px radius, with a soft deep shadow and a 200 ms ease-out entrance. Escape closes them while nothing is running.
+
+## Rules
+
+- Use the platform's standard controls: buttons, inputs, selects, tabs and tables. Keep one button vocabulary: primary (accent), default, ghost, icon and danger.
+- Motion lasts 120 to 250 ms and only conveys state. Reduced motion is respected.
+- No hero numbers, eyebrow labels, gradient text, glass effects, side-stripe borders or nested cards.
+- Inside a window, panels sit flat: the findings and handoff editors lose their card border there.
+
+## Limitations
+
+- There is no dark theme for the interface yet; only the terminal can be dark.
+- Some agent TUIs pick colours for a dark background. If one is hard to read on the light terminal, switch the terminal to dark or set the agent's own theme (for example `/theme` in Claude Code).
+- The design has not been verified with automated screenshots: the development host has no browser.

@@ -145,7 +145,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !busy && oncancel()} />
 
 <div class="backdrop" role="presentation" onclick={oncancel}></div>
-<div class="modal card" role="dialog" aria-modal="true" aria-labelledby="skill-title">
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="skill-title">
   <h2 id="skill-title">{editName ? `Edit ${editName}` : 'Add skill'}</h2>
   {#if error}<p class="error">{error}</p>{/if}
   {#if editName && !detail && !error}<p class="muted">Loading…</p>{/if}
@@ -281,23 +281,8 @@
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgb(0 0 0 / 45%);
-    z-index: 10;
-  }
-
   .modal {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
     width: min(640px, calc(100vw - 32px));
-    max-height: calc(100vh - 64px);
-    overflow: auto;
-    z-index: 11;
-    margin: 0;
   }
 
   .form {
@@ -308,27 +293,27 @@
   }
 
   textarea.mono {
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
     line-height: 1.5;
   }
 
   fieldset {
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
     padding: 8px 12px;
   }
 
   legend {
-    color: var(--muted);
-    font-size: 12.5px;
+    color: var(--ink-3);
+    font-size: var(--fs-sm);
   }
 
   label.check {
     flex-direction: row;
     align-items: center;
     gap: 8px;
-    color: var(--text);
-    font-size: 14px;
+    color: var(--ink);
+    font-size: var(--fs-base);
     padding: 3px 0;
   }
 
@@ -342,11 +327,11 @@
     background: none;
     padding: 0;
     color: var(--accent);
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
   }
 
   .small {
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
     margin: 0;
   }
 

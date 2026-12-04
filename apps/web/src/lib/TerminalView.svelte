@@ -11,22 +11,25 @@
   import { Terminal } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { terminalAuthMessage, terminalUrl } from './api';
+  import Icon from './Icon.svelte';
+  import { TERMINAL_THEMES, type TerminalTheme } from './terminalTheme';
 
-  // `bare` drops the status bar: a small notice appears over the terminal
-  // only when this client is not in control. `edge` rounds only the corners
-  // on that side, to join two terminals into one surface.
+  // Being in control is the normal case and shows nothing; a small notice
+  // appears over the terminal only when watching, reconnecting or ended.
+  // `edge` rounds only the corners on that side, to join two terminals into
+  // one surface.
   let {
     runId,
     onexit,
     autofocus = true,
-    bare = false,
     edge = 'all',
+    theme = 'light',
   }: {
     runId: string;
     onexit?: () => void;
     autofocus?: boolean;
-    bare?: boolean;
     edge?: 'all' | 'top' | 'bottom';
+    theme?: TerminalTheme;
   } = $props();
 
   type Controller = 'me' | 'other' | null;
@@ -143,9 +146,10 @@
     term = new Terminal({
       cursorBlink: true,
       scrollback: 5000,
-      fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace",
+      fontFamily: "ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', Menlo, monospace",
       fontSize: 13,
-      theme: { background: '#15181d' },
+      lineHeight: 1.15,
+      theme: TERMINAL_THEMES[theme],
     });
     fit = new FitAddon();
     term.loadAddon(fit);
@@ -166,6 +170,10 @@
     connect();
   });
 
+  $effect(() => {
+    if (term) term.options.theme = TERMINAL_THEMES[theme];
+  });
+
   onDestroy(() => {
     disposed = true;
     clearTimeout(reconnectTimer);
@@ -177,33 +185,20 @@
 </script>
 
 <div class="view">
-  {#if !bare}
-    <div class="toolbar">
-      {#if outcome}
-        <span class="badge"
-          >ended: {outcome.state}{outcome.exit_code !== null ? ` (${outcome.exit_code})` : ''}</span
-        >
-      {:else if !connected}
-        <span class="badge warn">reconnecting…</span>
-      {:else if controller === 'me'}
-        <span class="badge ok">you are in control</span>
-      {:else}
-        <span class="badge">{controller === 'other' ? 'another client is in control' : 'watching'}</span>
-        <button class="primary" onclick={takeControl}>Take control</button>
-      {/if}
-      {#if notice}<span class="error">{notice}</span>{/if}
-    </div>
-  {/if}
-  <div class="terminal edge-{edge}" bind:this={container}></div>
-  {#if bare && !outcome && (!connected || controller !== 'me' || notice)}
-    <div class="float">
+  <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
+  {#if outcome || !connected || controller !== 'me' || notice}
+    <div class="float {theme}" role="status">
       {#if notice}
-        <span class="error">{notice}</span>
+        <span class="bad"><Icon name="alert-circle" size={13} />{notice}</span>
+      {:else if outcome}
+        <Icon name={outcome.state === 'succeeded' ? 'check-circle' : 'stop'} size={13} />
+        Ended{outcome.exit_code !== null ? ` · exit ${outcome.exit_code}` : outcome.state !== 'succeeded' ? ` · ${outcome.state}` : ''}
       {:else if !connected}
-        reconnecting…
+        <Icon name="refresh" size={13} />Reconnecting
       {:else}
-        {controller === 'other' ? 'Another client is typing here' : 'Watching'}
-        <button class="link" onclick={takeControl}>Take control</button>
+        <Icon name="eye" size={13} />
+        {controller === 'other' ? 'Another window is typing' : 'Watching'}
+        <button class="take" onclick={takeControl}>Take control</button>
       {/if}
     </div>
   {/if}
@@ -212,56 +207,96 @@
 <style>
   .view {
     height: 100%;
-    display: flex;
-    flex-direction: column;
     position: relative;
   }
 
-  .toolbar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 6px;
-    min-height: 30px;
+  .terminal {
+    height: 100%;
+    padding: 10px 4px 6px 12px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
   }
 
-  .terminal {
-    flex: 1;
-    min-height: 0;
-    background: var(--term-bg);
-    border-radius: 6px;
-    padding: 6px;
-    overflow: hidden;
+  .terminal.light {
+    background: #fdfdfb;
+  }
+
+  .terminal.dark {
+    background: #1f2227;
+    border-color: #1f2227;
   }
 
   .terminal.edge-top {
-    border-radius: 6px 6px 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    border-bottom: none;
   }
 
   .terminal.edge-bottom {
-    border-radius: 0 0 6px 6px;
+    border-radius: 0 0 var(--r-lg) var(--r-lg);
+    border-top: none;
   }
 
   .float {
     position: absolute;
-    top: 6px;
-    right: 10px;
+    top: 8px;
+    right: 12px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: #9aa3ae;
-    background: rgba(21, 24, 29, 0.9);
-    border: 1px solid #2d333b;
+    gap: 6px;
+    height: 26px;
+    padding: 0 4px 0 10px;
+    font-size: var(--fs-sm);
     border-radius: 999px;
-    padding: 2px 10px;
+    z-index: 2;
   }
 
-  .link {
+  .float.light {
+    color: var(--ink-2);
+    background: oklch(1 0 0 / 92%);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-pop);
+  }
+
+  .float.dark {
+    color: #b9bfc8;
+    background: rgb(31 34 39 / 92%);
+    border: 1px solid #353a42;
+  }
+
+  .float > :global(.icon) {
+    margin-right: 0;
+  }
+
+  .float:not(:has(.take)) {
+    padding-right: 10px;
+  }
+
+  .bad {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    color: var(--danger);
+  }
+
+  .take {
+    height: 20px;
+    padding: 0 8px;
+    margin-left: 4px;
+    font-size: var(--fs-sm);
+    border-radius: 999px;
     border: none;
-    background: none;
-    padding: 0;
-    color: #5b8ff0;
-    font-size: 12px;
+    box-shadow: none;
+    background: var(--accent);
+    color: white;
+  }
+
+  .take:hover {
+    background: var(--accent-hover);
+  }
+
+  /* xterm paints its own viewport; keep it on the terminal surface. */
+  .terminal :global(.xterm-viewport) {
+    background: transparent !important;
   }
 </style>

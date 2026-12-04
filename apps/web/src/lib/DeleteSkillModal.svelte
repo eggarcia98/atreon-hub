@@ -40,7 +40,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !busy && oncancel()} />
 
 <div class="backdrop" role="presentation" onclick={oncancel}></div>
-<div class="modal card" role="alertdialog" aria-modal="true" aria-labelledby="delete-title">
+<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-title">
   <h2 id="delete-title">Delete {name}?</h2>
   {#if error}<p class="error">{error}</p>{/if}
   {#if !detail && !error}<p class="muted">Loading…</p>{/if}
@@ -78,23 +78,8 @@
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgb(0 0 0 / 45%);
-    z-index: 10;
-  }
-
   .modal {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
     width: min(520px, calc(100vw - 32px));
-    max-height: calc(100vh - 64px);
-    overflow: auto;
-    z-index: 11;
-    margin: 0;
   }
 
   ul {
@@ -108,6 +93,6 @@
   }
 
   .small {
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
   }
 </style>

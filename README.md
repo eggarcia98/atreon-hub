@@ -10,7 +10,8 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
 
 - **Tasks over real worktrees.** A task groups one or more repositories. Each gets its own linked Git worktree and branch, created from an explicit base, so agents never work in your main checkout.
 - **Agents that keep running.** Every agent runs on the server in its own terminal. Close the browser or lose the connection; reattach later to the same screen and keep typing.
-- **A console beside the agent.** The agent's terminal shares the screen with a shell in the same task, for running tests, Git or anything by hand while the agent works. A side panel lists every task and what is running in it.
+- **A console beside the agent.** The agent's terminal shares the screen with a shell in the same task, for running tests, Git or anything by hand while the agent works.
+- **A desktop-style workspace.** A left panel lists every task and what is running in it; tasks open in their own window, open sessions sit in tabs, and an overview shows what is running when no session is open. See [UI design](docs/UI_DESIGN.md).
 - **Native tools, launched precisely.** Claude Code, Codex and OpenCode run as themselves, with their own approval prompts. Atreon decides only where they start, which worktrees they may use, and how a session is resumed.
 - **Multi-repository work.** Grant an agent every worktree of a task, or describe the related repositories in its first message when the tool cannot be granted them.
 - **Agents and skills.** See which agents are installed and signed in, sign them in from the browser, and manage the global skills each agent can see.
@@ -114,6 +115,7 @@ Design documents:
 | [Storage design](docs/STORAGE_DESIGN.md) | Data ownership, layout and finding format |
 | [Session design](docs/SESSION_DESIGN.md) | Provisioning, runs, reconnect, handoff and release |
 | [Agent adapters](docs/AGENT_ADAPTERS.md) | Per-tool launch behavior and verified versions |
+| [UI design](docs/UI_DESIGN.md) | Workspace layout, design tokens and component rules |
 | [Installation and deployment](docs/INSTALLATION_AND_DEPLOYMENT.md) | Instances, isolation, install, upgrade and backup |
 | [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | Phases and acceptance criteria |
 | [Decisions and open questions](docs/OPEN_QUESTIONS.md) | What is settled and what is still open |

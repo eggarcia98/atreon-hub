@@ -203,7 +203,7 @@
     gap: 10px;
     margin-bottom: 16px;
     padding-bottom: 16px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--line);
   }
 
   .grow {
@@ -237,6 +237,6 @@
 
   h3 {
     margin-top: 16px;
-    font-size: 14px;
+    font-size: var(--fs-base);
   }
 </style>

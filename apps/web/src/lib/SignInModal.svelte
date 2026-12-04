@@ -48,7 +48,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && signIn && !signIn.running && close()} />
 
 <div class="backdrop" role="presentation"></div>
-<div class="modal card" role="dialog" aria-modal="true" aria-labelledby="sign-in-title">
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="sign-in-title">
   <div class="title">
     <AgentIcon {tool} size={22} />
     <h2 id="sign-in-title">Sign in to {label}</h2>
@@ -89,26 +89,12 @@
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgb(0 0 0 / 45%);
-    z-index: 10;
-  }
-
   .modal {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
     width: min(900px, calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
     display: flex;
     flex-direction: column;
     gap: 10px;
-    overflow: auto;
-    z-index: 11;
-    margin: 0;
+    max-height: calc(100vh - 48px);
   }
 
   .title {
@@ -128,7 +114,7 @@
   }
 
   .small {
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
     margin: 0;
   }
 

@@ -4,8 +4,17 @@
   // divider. A console run opened on its own fills the screen.
   import { onMount } from 'svelte';
   import { api, errorMessage, type Run, type Task } from '../lib/api';
+  import AgentIcon from '../lib/AgentIcon.svelte';
   import ConsolePane from '../lib/ConsolePane.svelte';
+  import { data, refreshTasks } from '../lib/data.svelte';
+  import Icon from '../lib/Icon.svelte';
+  import { openTask } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
+  import {
+    readTerminalTheme,
+    saveTerminalTheme,
+    type TerminalTheme,
+  } from '../lib/terminalTheme';
   import TerminalView from '../lib/TerminalView.svelte';
 
   let { id }: { id: string } = $props();
@@ -78,9 +87,17 @@
     }
   }
 
+  let theme = $state<TerminalTheme>(readTerminalTheme());
+  function toggleTheme() {
+    theme = theme === 'light' ? 'dark' : 'light';
+    saveTerminalTheme(theme);
+  }
+
   async function load() {
     try {
       run = await api.run(id);
+      data.runs[id] = run;
+      void refreshTasks();
       await loadTask();
     } catch (e) {
       error = errorMessage(e);
@@ -107,81 +124,174 @@
 </script>
 
 {#if run}
-  <div class="bar">
-    <a href="#/tasks/{run.task_id}">← Task {run.task_id}{task ? `: ${task.title}` : ''}</a>
-    <StateBadge state={run.state} />
-    {#if run.console}
-      <span class="badge">console</span>
-    {:else if run.session_run}
-      <span
-        class="badge {run.session_run > 1 ? 'warn' : 'ok'}"
-        title="Session {run.session_id}"
-        >{run.tool ?? ''} · {run.session_run > 1
-          ? `continued session (run ${run.session_run})`
-          : 'new session'}</span
-      >
-    {/if}
-    <span class="mono muted cwd">{run.cwd}</span>
-    {#if !run.console && task}
-      <button onclick={toggleConsole}>{layout.console ? 'Hide console' : 'Show console'}</button>
-    {/if}
-    {#if run.state === 'running' || run.state === 'starting'}
-      <button class="danger" disabled={stopping} onclick={stop}>
-        {stopping ? 'Stopping…' : 'Stop'}
-      </button>
-    {/if}
-  </div>
-  {#if error}<p class="error">{error}</p>{/if}
+  <div class="session">
+    <div class="bar">
+      <div class="who">
+        {#if run.console}
+          <span class="glyph"><Icon name="terminal" size={18} /></span>
+        {:else if run.tool}
+          <AgentIcon tool={run.tool} size={18} />
+        {/if}
+        <button class="title" onclick={() => openTask(run!.task_id)} title="Open task {run.task_id} · {run.cwd}">
+          {task?.title ?? `Task ${run.task_id}`}
+        </button>
+        <span class="id">#{run.task_id}</span>
+        <StateBadge state={run.state} />
+        {#if run.console}
+          <span class="muted small">Console</span>
+        {:else if run.session_run && run.session_run > 1}
+          <span class="continued" title="Continues an earlier conversation (run {run.session_run} of this session)">
+            <Icon name="resume" size={14} label="Continued conversation" />
+          </span>
+        {/if}
+      </div>
+      <div class="actions">
+        <button class="icon" title="Task details" aria-label="Task details" onclick={() => openTask(run!.task_id)}>
+          <Icon name="list" />
+        </button>
+        {#if !run.console && task}
+          <button
+            class="icon"
+            class:on={layout.console}
+            aria-pressed={layout.console}
+            title={layout.console ? 'Hide the console' : 'Show the console'}
+            aria-label="Console"
+            onclick={toggleConsole}
+          >
+            <Icon name="panel-bottom" />
+          </button>
+        {/if}
+        <button
+          class="icon"
+          title={theme === 'light' ? 'Dark terminal' : 'Light terminal'}
+          aria-label="Switch terminal colours"
+          onclick={toggleTheme}
+        >
+          <Icon name={theme === 'light' ? 'moon' : 'sun'} />
+        </button>
+        {#if run.state === 'running' || run.state === 'starting'}
+          <span class="divider-v" aria-hidden="true"></span>
+          <button class="danger small" disabled={stopping} onclick={stop}>
+            <Icon name="stop" size={14} />{stopping ? 'Stopping…' : 'Stop'}
+          </button>
+        {/if}
+      </div>
+    </div>
+    {#if error}<p class="error">{error}</p>{/if}
 
-  <div
-    class="split"
-    bind:this={split}
-    style:grid-template-rows={withConsole ? `${layout.top}fr 7px ${1 - layout.top}fr` : '1fr'}
-  >
-    <div class="pane">
-      {#if run.state === 'interrupted'}
-        <p class="error">
-          {run.error ?? 'This run was interrupted.'} Its process no longer exists; start a new one from
-          the task.
-        </p>
-      {:else}
-        <TerminalView runId={id} onexit={load} edge={withConsole ? 'top' : 'all'} />
+    <div
+      class="split {theme}"
+      bind:this={split}
+      style:grid-template-rows={withConsole ? `${layout.top}fr 9px ${1 - layout.top}fr` : '1fr'}
+    >
+      <div class="pane">
+        {#if run.state === 'interrupted'}
+          <div class="gone">
+            <Icon name="alert-circle" size={18} />
+            <p>
+              {run.error ?? 'This run was interrupted.'} Its process no longer exists; start a new one
+              from the task.
+            </p>
+            <button onclick={() => openTask(run!.task_id)}>Open task</button>
+          </div>
+        {:else}
+          <TerminalView runId={id} onexit={load} edge={withConsole ? 'top' : 'all'} {theme} />
+        {/if}
+      </div>
+      {#if withConsole && task}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="divider" title="Drag to resize" onpointerdown={drag}></div>
+        <div class="pane">
+          <ConsolePane {task} {anchor} {theme} onchange={loadTask} />
+        </div>
       {/if}
     </div>
-    {#if withConsole && task}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="divider" title="Drag to resize" onpointerdown={drag}></div>
-      <div class="pane">
-        <ConsolePane {task} {anchor} onchange={loadTask} />
-      </div>
-    {/if}
   </div>
 {:else if error}
-  <p class="error">{error}</p>
+  <p class="error pad">{error}</p>
 {:else}
-  <p class="muted">Loading…</p>
+  <p class="muted pad">Loading…</p>
 {/if}
 
 <style>
+  .session {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 0 14px 14px;
+  }
+
   .bar {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 12px;
-    margin-bottom: 10px;
+    height: 48px;
+    flex-shrink: 0;
   }
 
-  .cwd {
-    flex: 1;
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .glyph {
+    color: var(--ink-3);
+  }
+
+  .title {
+    height: auto;
+    padding: 0;
+    border: none;
+    background: none;
+    box-shadow: none;
+    font-size: var(--fs-md);
+    font-weight: 600;
+    color: var(--ink);
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    display: block;
+  }
+
+  .title:hover {
+    background: none;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .id {
+    color: var(--ink-3);
+  }
+
+  .continued {
+    color: var(--ink-3);
+    display: inline-flex;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .actions .icon.on {
+    color: var(--accent);
+  }
+
+  .divider-v {
+    width: 1px;
+    height: 18px;
+    background: var(--line);
+    margin: 0 8px;
   }
 
   .split {
+    flex: 1;
+    min-height: 0;
     display: grid;
-    /* Window minus the header (49px), the bar and the page padding. */
-    height: calc(100vh - 120px);
-    min-height: 360px;
   }
 
   .pane {
@@ -189,27 +299,64 @@
     overflow: hidden;
   }
 
-  /* A thin line across one dark surface; the strip around it is the grip. */
+  /* A seam across one surface; the strip around it is the grip. */
   .divider {
     cursor: row-resize;
     position: relative;
     touch-action: none;
-    background: var(--term-bg);
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+  }
+
+  .split.light .divider {
+    background: #fdfdfb;
+  }
+
+  .split.dark .divider {
+    background: #1f2227;
+    border-color: #1f2227;
   }
 
   .divider::after {
     content: '';
     position: absolute;
-    left: 6px;
-    right: 6px;
-    top: 2px;
-    height: 3px;
-    border-radius: 2px;
-    background: #4a5361;
-    transition: background 0.15s;
+    left: 12px;
+    right: 12px;
+    top: 4px;
+    height: 1px;
+    background: var(--line-strong);
+    transition: background 120ms;
+  }
+
+  .split.dark .divider::after {
+    background: #3a4049;
   }
 
   .divider:hover::after {
-    background: #5b8ff0;
+    background: var(--accent);
+    height: 2px;
+    top: 3.5px;
+  }
+
+  .gone {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+    color: var(--ink-2);
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--r-lg);
+  }
+
+  .gone p {
+    max-width: 52ch;
+  }
+
+  .pad {
+    padding: 24px;
   }
 </style>

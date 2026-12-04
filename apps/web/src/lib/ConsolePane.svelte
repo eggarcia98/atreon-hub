@@ -4,13 +4,20 @@
   // attaches to the running one. Type `exit` to end it.
   import { onMount } from 'svelte';
   import { api, ApiError, errorMessage, newIdempotencyKey, type Task } from './api';
+  import type { TerminalTheme } from './terminalTheme';
   import TerminalView from './TerminalView.svelte';
 
   let {
     task,
     anchor,
+    theme = 'light',
     onchange,
-  }: { task: Task; anchor: string; onchange: () => Promise<void> } = $props();
+  }: {
+    task: Task;
+    anchor: string;
+    theme?: TerminalTheme;
+    onchange: () => Promise<void>;
+  } = $props();
 
   // svelte-ignore state_referenced_locally
   let runId = $state<string | null>(task.active_console);
@@ -84,22 +91,22 @@
 <div class="pane">
   {#if runId && !ended}
     {#key runId}
-      <TerminalView runId={runId} onexit={exited} autofocus={false} bare edge="bottom" />
+      <TerminalView {runId} onexit={exited} autofocus={false} edge="bottom" {theme} />
     {/key}
     {#if runAnchor && runAnchor !== anchor}
-      <div class="note">
+      <div class="note {theme}">
         Console in {runAnchor}
         <button class="link" disabled={busy} onclick={move}>Move to {anchor}</button>
       </div>
     {/if}
   {:else}
-    <div class="idle">
+    <div class="idle {theme}">
       {#if error}
         <span class="error">{error}</span>
       {:else if task.state !== 'ready'}
-        Console available while the task is ready.
+        The console opens while the task is ready.
       {:else if busy}
-        Opening console…
+        Opening the console…
       {:else}
         Console ended.
       {/if}
@@ -121,36 +128,50 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 0 12px;
-    background: var(--term-bg);
-    border-radius: 0 0 6px 6px;
-    color: #9aa3ae;
-    font-size: 12.5px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-top: none;
+    border-radius: 0 0 var(--r-lg) var(--r-lg);
+    font-size: var(--fs-sm);
+  }
+
+  .idle.light {
+    background: #fdfdfb;
+    color: var(--ink-3);
+  }
+
+  .idle.dark {
+    background: #1f2227;
+    border-color: #1f2227;
+    color: #9aa1ab;
   }
 
   .note {
     position: absolute;
-    bottom: 6px;
-    right: 10px;
-    font-size: 12px;
-    color: #9aa3ae;
-    background: rgba(21, 24, 29, 0.9);
-    border: 1px solid #2d333b;
-    border-radius: 999px;
-    padding: 2px 10px;
+    bottom: 8px;
+    right: 12px;
     display: flex;
     gap: 8px;
+    align-items: center;
+    height: 24px;
+    padding: 0 10px;
+    font-size: var(--fs-sm);
+    border-radius: 999px;
+  }
+
+  .note.light {
+    color: var(--ink-2);
+    background: oklch(1 0 0 / 92%);
+    border: 1px solid var(--line);
+  }
+
+  .note.dark {
+    color: #b9bfc8;
+    background: rgb(31 34 39 / 92%);
+    border: 1px solid #353a42;
   }
 
   .link {
-    border: none;
-    background: none;
-    padding: 0;
-    color: #5b8ff0;
-    font-size: 12px;
-  }
-
-  .error {
-    color: #e26a6a;
+    font-size: var(--fs-sm);
   }
 </style>

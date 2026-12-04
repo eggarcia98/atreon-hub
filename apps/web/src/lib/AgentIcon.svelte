@@ -31,7 +31,7 @@
     align-items: center;
     justify-content: center;
     vertical-align: middle;
-    color: var(--text);
+    color: var(--ink);
   }
 
   .icon.dim {
@@ -42,6 +42,6 @@
   .text {
     font-size: 11px;
     font-weight: 700;
-    color: var(--muted);
+    color: var(--ink-3);
   }
 </style>

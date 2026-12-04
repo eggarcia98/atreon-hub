@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, deriveRepoId, errorMessage, type Repository } from '../lib/api';
+  import Icon from '../lib/Icon.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
 
   let repos = $state<Repository[]>([]);
@@ -11,14 +12,19 @@
   let id = $state('');
   let url = $state('');
   let frontend = $state(false);
+  let adding = $state(false);
 
   const derivedId = $derived(deriveRepoId(url));
+
+  let loaded = $state(false);
 
   async function load() {
     try {
       repos = await api.repositories();
     } catch (e) {
       error = errorMessage(e);
+    } finally {
+      loaded = true;
     }
   }
 
@@ -33,6 +39,7 @@
       id = '';
       url = '';
       frontend = false;
+      adding = false;
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -104,112 +111,163 @@
   onMount(load);
 </script>
 
-<h1>Repositories</h1>
-
-<form class="card" onsubmit={clone}>
-  <h2>Clone a repository</h2>
-  <div class="row">
-    <label class="grow">
-      Remote URL
-      <input bind:value={url} placeholder="git@github.com:org/frontend.git" required />
-    </label>
-    <label>
-      ID (optional)
-      <input
-        bind:value={id}
-        placeholder={derivedId || 'from the URL'}
-        pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?"
-        maxlength="64"
-      />
-    </label>
-    <label class="check">
-      <span><input type="checkbox" bind:checked={frontend} /> Frontend</span>
-    </label>
-    <button class="primary" disabled={busy}>{busy ? 'Working…' : 'Clone'}</button>
+<div class="page">
+  <div class="page-head">
+    <div>
+      <h1>Repositories</h1>
+      <p>Base checkouts on the server. Tasks create their worktrees from these; fetching never changes them.</p>
+    </div>
+    <div class="actions">
+      {#if !adding}
+        <button class="primary" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add repository</button>
+      {/if}
+    </div>
   </div>
-  <p class="muted">
-    {#if id.trim()}
-      Will be cloned as <code>{id.trim()}</code>.
-    {:else if derivedId}
-      Will be cloned as <code>{derivedId}</code> (from the URL). Set an ID to use another name.
-    {:else}
-      The ID defaults to the repository name in the URL.
-    {/if}
-    The server clones as its own Linux user, with that user's Git credentials.
-  </p>
-</form>
 
-{#if error}<p class="error">{error}</p>{/if}
-{#if notice}<p class="muted">{notice}</p>{/if}
+  {#if error}<p class="notice bad">{error}</p>{/if}
+  {#if notice}<p class="notice"><Icon name="check-circle" size={15} />{notice}</p>{/if}
 
-<div class="card">
-  {#if repos.length === 0}
-    <p class="muted">No repositories yet.</p>
-  {:else}
-    <table>
-      <thead><tr><th>ID</th><th>State</th><th>Remote</th><th></th></tr></thead>
-      <tbody>
-        {#each repos as repo (repo.id)}
-          <tr>
-            <td>
-              <strong>{repo.id}</strong>
-              {#if repo.is_frontend}<span class="badge">frontend</span>{/if}
-            </td>
-            <td>
-              <StateBadge state={repo.state} />
-              {#if repo.last_error}<div class="error">{repo.last_error}</div>{/if}
-            </td>
-            <td class="mono">{repo.remote_url}</td>
-            <td class="actions">
-              {#if repo.state === 'ready'}
-                <button disabled={busy} onclick={() => fetchRepo(repo)}>Fetch</button>
-              {:else if repo.state === 'clone_failed'}
-                <button disabled={busy} onclick={() => startRetry(repo)}>Retry…</button>
-              {/if}
-              {#if repo.state !== 'cloning'}
-                <button class="danger" disabled={busy} onclick={() => remove(repo)}>Remove</button>
-              {/if}
-            </td>
-          </tr>
-          {#if retrying === repo.id}
+  {#if adding || (loaded && repos.length === 0)}
+    <form class="panel clone" onsubmit={clone}>
+      <div class="panel-head">
+        <h2>Clone a repository</h2>
+        {#if repos.length > 0}
+          <button type="button" class="icon" aria-label="Cancel" onclick={() => (adding = false)}><Icon name="x" /></button>
+        {/if}
+      </div>
+      <div class="panel-body">
+        <div class="fields">
+          <label class="url">
+            Remote URL
+            <!-- svelte-ignore a11y_autofocus -->
+            <input bind:value={url} placeholder="git@github.com:org/frontend.git" required autofocus />
+          </label>
+          <label>
+            ID
+            <input
+              bind:value={id}
+              placeholder={derivedId || 'From the URL'}
+              pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+              maxlength="64"
+            />
+          </label>
+          <button class="primary" disabled={busy || !url.trim()}>{busy ? 'Cloning…' : 'Clone'}</button>
+        </div>
+        <label class="check">
+          <input type="checkbox" bind:checked={frontend} />
+          Frontend repository: preferred as the agent's starting worktree
+        </label>
+        <p class="hint">
+          {#if id.trim() || derivedId}Cloned as <code>{id.trim() || derivedId}</code>.{/if}
+          The server clones as its own Linux user, with that user's Git credentials.
+        </p>
+      </div>
+    </form>
+  {/if}
+
+  {#if repos.length > 0}
+    <div class="panel">
+      <table>
+        <thead><tr><th>Repository</th><th>Remote</th><th>Default branch</th><th>State</th><th></th></tr></thead>
+        <tbody>
+          {#each repos as repo (repo.id)}
             <tr>
-              <td colspan="4">
-                <div class="row">
-                  <label class="grow">
-                    Remote URL (change it to clone from another address, for example SSH)
-                    <input bind:value={retryUrl} required />
-                  </label>
-                  <button class="primary" disabled={busy || !retryUrl.trim()} onclick={() => retry(repo)}>
-                    {busy ? 'Cloning…' : 'Clone again'}
+              <td class="name">
+                <strong>{repo.id}</strong>
+                {#if repo.is_frontend}<span class="badge">Frontend</span>{/if}
+              </td>
+              <td class="mono remote" title={repo.remote_url}>{repo.remote_url}</td>
+              <td class="mono">{repo.default_base ?? ''}</td>
+              <td>
+                <StateBadge state={repo.state} />
+                {#if repo.last_error}<div class="error small">{repo.last_error}</div>{/if}
+              </td>
+              <td class="actions">
+                {#if repo.state === 'ready'}
+                  <button class="icon" disabled={busy} title="Fetch from origin" aria-label="Fetch {repo.id}" onclick={() => fetchRepo(repo)}>
+                    <Icon name="download" />
                   </button>
-                  <button disabled={busy} onclick={() => (retrying = null)}>Cancel</button>
-                </div>
+                {:else if repo.state === 'clone_failed'}
+                  <button class="small" disabled={busy} onclick={() => startRetry(repo)}>Retry…</button>
+                {/if}
+                {#if repo.state !== 'cloning'}
+                  <button class="icon danger" disabled={busy} title="Remove from the catalog" aria-label="Remove {repo.id}" onclick={() => remove(repo)}>
+                    <Icon name="trash" />
+                  </button>
+                {/if}
               </td>
             </tr>
-          {/if}
-        {/each}
-      </tbody>
-    </table>
+            {#if retrying === repo.id}
+              <tr>
+                <td colspan="5">
+                  <div class="fields">
+                    <label class="url">
+                      Remote URL, or another address for it (for example SSH)
+                      <input bind:value={retryUrl} required />
+                    </label>
+                    <button class="primary" disabled={busy || !retryUrl.trim()} onclick={() => retry(repo)}>
+                      {busy ? 'Cloning…' : 'Clone again'}
+                    </button>
+                    <button disabled={busy} onclick={() => (retrying = null)}>Cancel</button>
+                  </div>
+                </td>
+              </tr>
+            {/if}
+          {/each}
+        </tbody>
+      </table>
+    </div>
   {/if}
 </div>
 
 <style>
-  .grow {
+  .fields {
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .url {
     flex: 1;
-    min-width: 260px;
+    min-width: 280px;
+  }
+
+  .clone label.check {
+    margin-top: 12px;
+  }
+
+  .hint {
+    margin-top: 8px;
+    color: var(--ink-3);
+    font-size: var(--fs-sm);
+  }
+
+  td {
+    vertical-align: middle;
+  }
+
+  .name {
+    white-space: nowrap;
+  }
+
+  .name .badge {
+    margin-left: 6px;
+  }
+
+  .remote {
+    color: var(--ink-2);
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .actions {
     display: flex;
-    gap: 6px;
+    gap: 2px;
     justify-content: flex-end;
-  }
-
-  .check span {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 0;
-    color: var(--text);
+    padding-top: 5px;
+    padding-bottom: 5px;
   }
 </style>

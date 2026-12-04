@@ -43,7 +43,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={oncancel}></div>
-<div class="modal card" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
   <h2 id="delete-title">Delete task {taskId}{plan ? `: ${plan.title}` : ''}</h2>
   {#if error}<p class="error">{error}</p>{/if}
 
@@ -102,27 +102,12 @@
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgb(0 0 0 / 45%);
-    z-index: 10;
-  }
-
   .modal {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
     width: min(560px, calc(100vw - 32px));
-    max-height: calc(100vh - 64px);
-    overflow: auto;
-    z-index: 11;
-    margin: 0;
   }
 
   h3 {
-    font-size: 14px;
+    font-size: var(--fs-base);
     margin: 12px 0 4px;
   }
 

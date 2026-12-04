@@ -1,0 +1,79 @@
+// Data shared by the sidebar, the overview and the session tabs: the task
+// list, refreshed every few seconds while the window is visible, and the
+// runs behind open tabs.
+import { api, errorMessage, type Run, type Task } from './api';
+
+export const data = $state({
+  tasks: [] as Task[],
+  loaded: false,
+  error: '',
+  /** Runs behind session tabs, by ID. */
+  runs: {} as Record<string, Run>,
+});
+
+let timer: ReturnType<typeof setInterval> | undefined;
+
+export async function refreshTasks(): Promise<void> {
+  try {
+    data.tasks = await api.tasks();
+    data.error = '';
+  } catch (e) {
+    data.error = errorMessage(e);
+  } finally {
+    data.loaded = true;
+  }
+}
+
+/** Loads a run, unless it is known and has ended. */
+export async function refreshRun(id: string, force = false): Promise<Run | undefined> {
+  const known = data.runs[id];
+  if (known && known.ended_at && !force) return known;
+  try {
+    const run = await api.run(id);
+    data.runs[id] = run;
+    return run;
+  } catch {
+    return known;
+  }
+}
+
+const pending = new Set<string>();
+
+/** Loads a run once, to learn its tool; its state may be stale. */
+export function ensureRun(id: string | null | undefined): Run | undefined {
+  if (!id) return undefined;
+  if (!data.runs[id] && !pending.has(id)) {
+    pending.add(id);
+    void refreshRun(id).finally(() => pending.delete(id));
+  }
+  return data.runs[id];
+}
+
+export function startPolling(tabs: () => string[]): () => void {
+  const tick = () => {
+    if (document.visibilityState !== 'visible') return;
+    void refreshTasks();
+    for (const id of tabs()) void refreshRun(id);
+  };
+  tick();
+  timer = setInterval(tick, 5000);
+  return () => clearInterval(timer);
+}
+
+export const isOpen = (t: Task) => t.state !== 'closed' && t.state !== 'released';
+
+export function taskById(id: number | undefined): Task | undefined {
+  return id === undefined ? undefined : data.tasks.find((t) => t.id === id);
+}
+
+/** "3 min ago", "2 h ago", "Mar 4". */
+export function ago(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const then = new Date(iso).getTime();
+  const s = Math.max(0, (Date.now() - then) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}

@@ -357,22 +357,22 @@
   }
 
   fieldset {
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
     padding: 8px 12px;
   }
 
   legend {
-    color: var(--muted);
-    font-size: 12.5px;
+    color: var(--ink-3);
+    font-size: var(--fs-sm);
   }
 
   label.check {
     flex-direction: row;
     align-items: center;
     gap: 8px;
-    color: var(--text);
-    font-size: 14px;
+    color: var(--ink);
+    font-size: var(--fs-base);
     padding: 2px 0;
   }
 
@@ -385,12 +385,12 @@
 
   .launch {
     margin-top: 16px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
     padding-top: 12px;
   }
 
   h3 {
-    font-size: 14px;
+    font-size: var(--fs-base);
   }
 
   .preview {
@@ -398,9 +398,9 @@
   }
 
   pre {
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
     padding: 12px;
     white-space: pre-wrap;
     max-height: 360px;
