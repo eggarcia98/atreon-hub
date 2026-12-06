@@ -1,5 +1,6 @@
 //! `atreon` command-line entry point.
 
+mod azure;
 mod finding;
 mod instance;
 mod repo;
@@ -42,6 +43,10 @@ enum Command {
     /// Record or list room findings (also used by agents).
     #[command(subcommand)]
     Finding(finding::FindingCommand),
+    /// Read Azure DevOps work items, link them to a room and post comments
+    /// (also used by agents).
+    #[command(subcommand)]
+    Azure(azure::AzureCommand),
     /// Run the server: HTTP API, terminal WebSocket and web UI on loopback.
     Serve {
         /// Directory with the built web UI (apps/web/dist).
@@ -244,6 +249,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
         Command::Room(cmd) => room::run(&mut open_workspace(&config)?, cmd),
         Command::Finding(cmd) => finding::run(&config, cmd),
+        Command::Azure(cmd) => azure::run(&config, cmd),
     }
 }
 

@@ -62,6 +62,11 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET /activity` | What each live run appears to be doing (`working`, `waiting`, `idle`), by run ID, from terminal timing only |
 | `POST /runs/{id}/seen` | The operator opened or interacted with the run's view; finished work stops waiting for review |
 | `GET /pull-requests` | The newest pull request of each room branch, read with `gh` (cached for a minute; read-only) |
+| `GET /integrations` | Which integrations are set up; Azure DevOps organization and project, never the token |
+| `PUT /integrations/azure-devops`, `DELETE …` | Save (the token may be left out to keep the saved one) or remove the Azure DevOps settings |
+| `POST /integrations/azure-devops/test` | Test settings without saving them; returns the project's work item types |
+| `GET /rooms/{id}/azure`, `POST …`, `DELETE …` | The room's linked work items (a snapshot); link one by ID, with or without its descendants; unlink |
+| `POST /rooms/{id}/azure/refresh` | Read the linked work items again |
 | `POST /rooms/{id}/console` | Open the room's console (a shell in the worktree `anchor`, beside the agent run), with an idempotency key; one per room |
 | `GET, POST /rooms/{id}/findings` | Valid findings plus invalid files with reasons; create a finding (`origin: operator`) |
 | `POST /rooms/{id}/findings/{finding}/status` | Change a finding's status |

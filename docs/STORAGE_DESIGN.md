@@ -6,6 +6,8 @@ All paths below are relative to one explicitly configured, instance-specific man
 <managed-root>/
   data/
     manager.db
+    integrations/
+      azure-devops.json               # Azure DevOps settings and token (0600)
   repositories/
     frontend/                         # base checkout (managed clone)
     backend/                          # base checkout (managed clone)
@@ -16,6 +18,7 @@ All paths below are relative to one explicitly configured, instance-specific man
         findings/
         sessions/
         handoff.json
+        azure.json                    # linked work items (optional)
     room-102/
       frontend/                       # real linked Git worktree
       backend/                        # real linked Git worktree
@@ -39,6 +42,8 @@ A *linked worktree* is an extra working directory of an existing repository, cre
 | `.atreon/findings/` | Canonical finding documents; no second copy in SQLite |
 | `.atreon/sessions/` | Per-run terminal output logs; not a copy of the provider conversation |
 | `.atreon/handoff.json` | Reviewed cross-agent context; not an execution queue |
+| `.atreon/azure.json` | Snapshot of the room's linked Azure DevOps work items; refreshed on request, never kept in sync |
+| `data/integrations/` | Integration settings, one file per service, mode 0600; see [integrations](INTEGRATIONS.md) |
 | Provider-native store | Native conversation state, owned by the tool under the service user's home |
 
 Room IDs are local to an instance. Never share Git directories or database files between instances.

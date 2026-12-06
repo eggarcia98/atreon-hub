@@ -21,7 +21,7 @@ use crate::dto::{
     SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
 };
 use crate::state::StateInner;
-use crate::{ApiError, AppState, auth, findings, terminal};
+use crate::{ApiError, AppState, auth, findings, integrations, terminal};
 
 pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
@@ -63,6 +63,22 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             "/rooms/{id}/handoff/preview",
             post(findings::preview_handoff),
         )
+        .route("/integrations", get(integrations::list))
+        .route(
+            "/integrations/azure-devops",
+            axum::routing::put(integrations::save_azure).delete(integrations::remove_azure),
+        )
+        .route(
+            "/integrations/azure-devops/test",
+            post(integrations::test_azure),
+        )
+        .route(
+            "/rooms/{id}/azure",
+            get(integrations::room_azure)
+                .post(integrations::link)
+                .delete(integrations::unlink),
+        )
+        .route("/rooms/{id}/azure/refresh", post(integrations::refresh))
         .route("/tools", get(list_tools))
         .route(
             "/tools/{name}/sign-in",
@@ -580,11 +596,15 @@ fn launch_blocking(
     };
     let members: Vec<RepoId> = record.members.iter().map(|m| m.repo_id.clone()).collect();
     let append_system = match &inner.tools.agent_cli {
-        Some(cli) if body.agent_instructions => Some(atreon_findings::agent_instructions(
-            &cli.program,
-            room,
-            &members,
-        )),
+        Some(cli) if body.agent_instructions => {
+            let mut text = atreon_findings::agent_instructions(&cli.program, room, &members);
+            // Broken or missing settings only leave the Azure part out.
+            if let Ok(Some(azure)) = atreon_azure::Settings::load(&ws.root().data_dir()) {
+                text.push_str("\n\n");
+                text.push_str(&atreon_azure::agent_instructions(&cli.program, &azure));
+            }
+            Some(text)
+        }
         _ => None,
     };
     let prompts = Prompts {

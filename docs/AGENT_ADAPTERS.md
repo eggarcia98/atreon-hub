@@ -45,7 +45,7 @@ Verified against Claude Code 2.1.332 and its [CLI reference](https://code.claude
 | New session | `--session-id <uuid>`; the manager generates the UUID and stores it as the session's native ID before the process starts. |
 | Resume | `--resume <stored uuid>` in a new run of the same session, with the same anchor and scope. Never `--continue` or "latest". |
 | Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM`, `ATREON_CONFIG` (the instance config, for `atreon finding add`), plus `DISABLE_AUTOUPDATER=1` (no background self-update) and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (read `CLAUDE.md` in added worktrees). No API keys or other variables are passed. |
-| Manager instructions | `--append-system-prompt <text>` on new and resumed runs, unless the operator turns it off: how to record a finding with the absolute path of the server's `atreon` binary, and the room's repositories. |
+| Manager instructions | `--append-system-prompt <text>` on new and resumed runs, unless the operator turns it off: how to record a finding with the absolute path of the server's `atreon` binary, the room's repositories and, when Azure DevOps is connected, the `atreon azure` commands ([integrations](INTEGRATIONS.md)). |
 | Readiness | Reports whether `~/.claude/.credentials.json` exists (checks presence only, never reads it) and whether the version is in the tested list. Neither blocks a launch; both are shown as warnings. |
 | Initial prompt | A confirmed handoff only, for a new session: the last argument, after every option, so it is never read as an `--add-dir` directory. The text always starts with `Handoff for`, and the adapter refuses any prompt that starts with `-`, is empty or contains NUL. Refused when resuming. |
 

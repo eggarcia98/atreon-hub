@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/atreon-adapters",
+    "crates/atreon-azure",
     "crates/atreon-api",
     "crates/atreon-core",
     "crates/atreon-findings",
@@ -21,6 +22,7 @@ publish = false
 [workspace.dependencies]
 atreon-adapters = { path = "crates/atreon-adapters" }
 atreon-api = { path = "crates/atreon-api" }
+atreon-azure = { path = "crates/atreon-azure" }
 atreon-core = { path = "crates/atreon-core" }
 atreon-findings = { path = "crates/atreon-findings" }
 atreon-instance = { path = "crates/atreon-instance" }

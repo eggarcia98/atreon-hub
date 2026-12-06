@@ -263,6 +263,33 @@ export type ReleasePlan = {
   worktrees: { repo_id: string; path: string; blockers: string[]; ignored: string[] }[];
 };
 
+/** Azure DevOps connection, without the token. */
+export type AzureSettings = { organization: string; project: string; token_set: boolean };
+
+export type Integrations = { azure_devops: AzureSettings | null };
+
+/** The work items linked to a room: a snapshot, refreshed on request. */
+export type AzureSnapshot = {
+  root: number;
+  tree: boolean;
+  organization: string;
+  project: string;
+  fetched_at: string;
+  truncated: boolean;
+  items: {
+    id: number;
+    kind: string;
+    title: string;
+    state: string;
+    assigned_to: string | null;
+    parent: number | null;
+    depth: number;
+    url: string;
+    /** Plain text: never render it as HTML. */
+    summary: string | null;
+  }[];
+};
+
 const TOKEN_KEY = 'atreon.token';
 
 export function getToken(): string | null {
@@ -460,6 +487,23 @@ export const api = {
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
   /** The operator opened or interacted with the run: finished work is reviewed. */
   runSeen: (id: string) => request<void>('POST', `/runs/${id}/seen`),
+  integrations: () => request<Integrations>('GET', '/integrations'),
+  /** Leave `pat` out to keep the saved token. */
+  saveAzure: (organization: string, project: string, pat?: string) =>
+    request<AzureSettings>('PUT', '/integrations/azure-devops', { organization, project, pat }),
+  removeAzure: () => request<void>('DELETE', '/integrations/azure-devops'),
+  /** Tests the values without saving them; returns the project's work item types. */
+  testAzure: (organization: string, project: string, pat?: string) =>
+    request<{ work_item_types: string[] }>('POST', '/integrations/azure-devops/test', {
+      organization,
+      project,
+      pat,
+    }),
+  roomAzure: (roomId: number) => request<AzureSnapshot | null>('GET', `/rooms/${roomId}/azure`),
+  linkAzure: (roomId: number, id: number, tree: boolean) =>
+    request<AzureSnapshot>('POST', `/rooms/${roomId}/azure`, { id, tree }),
+  refreshAzure: (roomId: number) => request<AzureSnapshot>('POST', `/rooms/${roomId}/azure/refresh`),
+  unlinkAzure: (roomId: number) => request<void>('DELETE', `/rooms/${roomId}/azure`),
   /** Opens the room's console: a shell in one worktree, beside the agent. */
   openConsole: (roomId: number, anchor: string, idempotencyKey: string) =>
     request<Run>('POST', `/rooms/${roomId}/console`, {

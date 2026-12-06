@@ -13,6 +13,7 @@ mod dto;
 mod error;
 mod findings;
 mod github;
+mod integrations;
 mod routes;
 mod sessions;
 mod state;

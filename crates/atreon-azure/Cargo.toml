@@ -1,0 +1,23 @@
+[package]
+name = "atreon-azure"
+description = "Azure DevOps integration: settings, REST client and room work-item snapshots"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+rustix.workspace = true
+reqwest = { workspace = true, features = ["blocking", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

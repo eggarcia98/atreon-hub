@@ -55,7 +55,7 @@ fn parse_enum<T: std::str::FromStr<Err = String>>(s: &str) -> Result<T, String> 
 }
 
 /// Opens the instance read-only and verifies its identity.
-fn open(config_path: &Path) -> Result<(ManagedRoot, Store)> {
+pub(crate) fn open(config_path: &Path) -> Result<(ManagedRoot, Store)> {
     let config = Config::load(config_path).context("could not load config")?;
     let root = ManagedRoot::open(&config).context("managed root failed validation")?;
     let store = Store::open_for_reading(&root.database_path())?;
@@ -65,7 +65,7 @@ fn open(config_path: &Path) -> Result<(ManagedRoot, Store)> {
 
 /// The room and repository of the room worktree containing `cwd`
 /// (`<root>/rooms/room-<id>/<repo>/...`).
-fn locate(rooms: &Path, cwd: &Path) -> Result<(RoomId, RepoId)> {
+pub(crate) fn locate(rooms: &Path, cwd: &Path) -> Result<(RoomId, RepoId)> {
     let outside = || {
         anyhow::anyhow!(
             "the current directory {} is not inside a room worktree of this instance \
@@ -95,7 +95,7 @@ fn locate(rooms: &Path, cwd: &Path) -> Result<(RoomId, RepoId)> {
     Ok((room, repo))
 }
 
-fn room_record(store: &Store, room: RoomId) -> Result<RoomRecord> {
+pub(crate) fn room_record(store: &Store, room: RoomId) -> Result<RoomRecord> {
     store
         .room(room)?
         .with_context(|| format!("room {room} does not exist in this instance"))

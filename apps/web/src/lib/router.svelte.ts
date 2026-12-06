@@ -1,11 +1,12 @@
 // Workspace navigation. The hash holds only the main view: the overview
-// (#/), a session (#/runs/<id>), #/repositories or #/agents. Rooms have no
+// (#/), a session (#/runs/<id>), #/repositories, #/agents or #/integrations. Rooms have no
 // address of their own: they open in the room window over the current view.
 
 export type View =
   | { kind: 'home' }
   | { kind: 'repositories' }
   | { kind: 'agents' }
+  | { kind: 'integrations' }
   | { kind: 'session'; run: string };
 
 const TABS_KEY = 'atreon.tabs';
@@ -50,6 +51,8 @@ function parse(hash: string) {
     ui.view = { kind: 'repositories' };
   } else if (parts[0] === 'agents') {
     ui.view = { kind: 'agents' };
+  } else if (parts[0] === 'integrations') {
+    ui.view = { kind: 'integrations' };
   } else {
     // Older links to a room page open its window over the overview.
     if (parts[0] === 'rooms' && parts[1] && Number(parts[1]) > 0) ui.inspect = Number(parts[1]);

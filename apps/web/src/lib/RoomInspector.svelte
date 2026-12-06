@@ -20,6 +20,7 @@
   import AgentIcon from './AgentIcon.svelte';
   import { ago, ensureRun, refreshRooms } from './data.svelte';
   import DeleteRoomModal from './DeleteRoomModal.svelte';
+  import AzureCard from './AzureCard.svelte';
   import FindingsCard from './FindingsCard.svelte';
   import HandoffCard from './HandoffCard.svelte';
   import Icon from './Icon.svelte';
@@ -28,7 +29,7 @@
 
   let { id, onclose }: { id: number; onclose: () => void } = $props();
 
-  type Tab = 'overview' | 'conversations' | 'findings' | 'handoff';
+  type Tab = 'overview' | 'conversations' | 'findings' | 'azure' | 'handoff';
   let tab = $state<Tab>('overview');
 
   let room = $state<Room | null>(null);
@@ -238,7 +239,7 @@
   </header>
 
   <div class="tabs" role="tablist">
-    {#each [['overview', 'Overview'], ['conversations', 'Conversations'], ['findings', 'Findings'], ['handoff', 'Handoff']] as [key, name] (key)}
+    {#each [['overview', 'Overview'], ['conversations', 'Conversations'], ['findings', 'Findings'], ['azure', 'Azure'], ['handoff', 'Handoff']] as [key, name] (key)}
       <button role="tab" class:on={tab === key} aria-selected={tab === key} onclick={() => (tab = key as Tab)}>
         {name}
         {#if key === 'findings' && openFindings > 0}<span class="count">{openFindings}</span>{/if}
@@ -298,9 +299,9 @@
                 {/if}
               {/if}
               {#if tool?.supports_system_prompt}
-                <label class="check" title="Adds instructions on recording findings to the agent's system prompt">
+                <label class="check" title="Tells the agent, in its system prompt, how to record findings and, when connected, how to read Azure DevOps work items">
                   <input type="checkbox" bind:checked={agentInstructions} />
-                  Findings instructions
+                  Atreon instructions
                 </label>
               {/if}
             </div>
@@ -428,6 +429,8 @@
     {:else if tab === 'findings'}
       {#if filesError}<p class="error">Could not read findings: {filesError}</p>{/if}
       <FindingsCard {room} {findings} onchange={loadFiles} />
+    {:else if tab === 'azure'}
+      <AzureCard roomId={room.id} />
     {:else}
       {#if filesError}<p class="error">Could not read the handoff: {filesError}</p>{/if}
       {#if handoff}

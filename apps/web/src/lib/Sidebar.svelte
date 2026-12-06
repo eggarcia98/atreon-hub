@@ -70,10 +70,11 @@
     return [...new Set(t.members.map((m) => m.branch))];
   }
 
-  const places: { kind: 'home' | 'repositories' | 'agents'; label: string; icon: IconName; path: string }[] = [
+  const places: { kind: 'home' | 'repositories' | 'agents' | 'integrations'; label: string; icon: IconName; path: string }[] = [
     { kind: 'home', label: 'Overview', icon: 'home', path: '/' },
     { kind: 'repositories', label: 'Repositories', icon: 'repos', path: '/repositories' },
     { kind: 'agents', label: 'Agents', icon: 'agents', path: '/agents' },
+    { kind: 'integrations', label: 'Integrations', icon: 'plug', path: '/integrations' },
   ];
 
   const matches = $derived.by(() => {

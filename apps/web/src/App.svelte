@@ -9,6 +9,7 @@
   import RoomInspector from './lib/RoomInspector.svelte';
   import Agents from './routes/Agents.svelte';
   import Home from './routes/Home.svelte';
+  import Integrations from './routes/Integrations.svelte';
   import Login from './routes/Login.svelte';
   import Repositories from './routes/Repositories.svelte';
   import RunView from './routes/RunView.svelte';
@@ -75,6 +76,8 @@
           <Repositories />
         {:else if ui.view.kind === 'agents'}
           <Agents />
+        {:else if ui.view.kind === 'integrations'}
+          <Integrations />
         {:else}
           <Home {instance} />
         {/if}
