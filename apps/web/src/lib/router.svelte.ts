@@ -1,11 +1,13 @@
 // Workspace navigation. The hash holds only the main view: the overview
-// (#/), a session (#/runs/<id>), #/repositories or #/agents. Rooms have no
-// address of their own: they open in the room window over the current view.
+// (#/), a session (#/runs/<id>), #/repositories, #/agents or #/files. Rooms
+// have no address of their own: they open in the room window over the
+// current view.
 
 export type View =
   | { kind: 'home' }
   | { kind: 'repositories' }
   | { kind: 'agents' }
+  | { kind: 'files' }
   | { kind: 'session'; run: string };
 
 const TABS_KEY = 'atreon.tabs';
@@ -35,6 +37,8 @@ export const ui = $state({
   inspect: null as number | null,
   /** Whether the new-room window is open. */
   newRoom: false,
+  /** A file-explorer root to reveal when the Files view opens. */
+  revealRoot: null as string | null,
 });
 
 function parse(hash: string) {
@@ -50,6 +54,8 @@ function parse(hash: string) {
     ui.view = { kind: 'repositories' };
   } else if (parts[0] === 'agents') {
     ui.view = { kind: 'agents' };
+  } else if (parts[0] === 'files') {
+    ui.view = { kind: 'files' };
   } else {
     // Older links to a room page open its window over the overview.
     if (parts[0] === 'rooms' && parts[1] && Number(parts[1]) > 0) ui.inspect = Number(parts[1]);
@@ -67,6 +73,13 @@ export function go(path: string): void {
 
 export function openSession(run: string): void {
   go(`/runs/${run}`);
+}
+
+/** Opens the file explorer at a root, such as a room worktree. */
+export function openFiles(root: string): void {
+  ui.inspect = null;
+  ui.revealRoot = root;
+  go('/files');
 }
 
 export function openRoom(id: number): void {

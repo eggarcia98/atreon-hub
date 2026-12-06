@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The app's left panel: instance, the three places (overview,
-  // repositories, agents) and every room. A room opens in the room window;
-  // its live agent or console opens as a session tab.
+  // The app's left panel: instance, the four places (overview,
+  // repositories, agents, files) and every room. A room opens in the room
+  // window; its live agent or console opens as a session tab.
   import { AGENT_LABELS, type Activity, type Instance, type PullRequest, type Room } from './api';
   import AgentIcon from './AgentIcon.svelte';
   import { data, ensureRun, isOpen } from './data.svelte';
@@ -70,10 +70,11 @@
     return [...new Set(t.members.map((m) => m.branch))];
   }
 
-  const places: { kind: 'home' | 'repositories' | 'agents'; label: string; icon: IconName; path: string }[] = [
+  const places: { kind: 'home' | 'repositories' | 'agents' | 'files'; label: string; icon: IconName; path: string }[] = [
     { kind: 'home', label: 'Overview', icon: 'home', path: '/' },
     { kind: 'repositories', label: 'Repositories', icon: 'repos', path: '/repositories' },
     { kind: 'agents', label: 'Agents', icon: 'agents', path: '/agents' },
+    { kind: 'files', label: 'Files', icon: 'files', path: '/files' },
   ];
 
   const matches = $derived.by(() => {

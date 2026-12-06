@@ -75,6 +75,11 @@
           <Repositories />
         {:else if ui.view.kind === 'agents'}
           <Agents />
+        {:else if ui.view.kind === 'files'}
+          <!-- Loaded on first use: the editor is the largest part of the UI. -->
+          {#await import('./routes/Files.svelte') then { default: Files }}
+            <Files />
+          {/await}
         {:else}
           <Home {instance} />
         {/if}
