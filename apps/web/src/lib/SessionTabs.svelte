@@ -2,7 +2,7 @@
   // Open sessions as tabs across the top of the workspace. Closing a tab
   // only hides it here; the agent keeps running on the server.
   import AgentIcon from './AgentIcon.svelte';
-  import { data, refreshRun, taskById } from './data.svelte';
+  import { data, refreshRun, roomById } from './data.svelte';
   import Icon from './Icon.svelte';
   import { closeTab, openSession, ui } from './router.svelte';
 
@@ -12,8 +12,8 @@
 
   function label(id: string): string {
     const run = data.runs[id];
-    const task = taskById(run?.task_id);
-    const name = task?.title ?? (run ? `Task ${run.task_id}` : 'Session');
+    const room = roomById(run?.room_id);
+    const name = room?.title ?? (run ? `Room ${run.room_id}` : 'Session');
     return run?.console ? `${name} · console` : name;
   }
 

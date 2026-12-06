@@ -24,7 +24,7 @@ fn create_then_open_root() {
     let tmp = private_tempdir();
     let cfg = config(tmp.path().join("dev"), vec![]);
     let root = ManagedRoot::create(&cfg).unwrap();
-    for sub in ["data", "repositories", "tasks"] {
+    for sub in ["data", "repositories", "rooms"] {
         let meta = fs::metadata(root.path().join(sub)).unwrap();
         assert!(meta.is_dir());
         assert_eq!(meta.permissions().mode() & 0o777, 0o700, "{sub}");
@@ -55,7 +55,7 @@ fn open_requires_layout() {
     let tmp = private_tempdir();
     let cfg = config(tmp.path().join("dev"), vec![]);
     ManagedRoot::create(&cfg).unwrap();
-    fs::remove_dir(tmp.path().join("dev/tasks")).unwrap();
+    fs::remove_dir(tmp.path().join("dev/rooms")).unwrap();
     assert!(matches!(
         ManagedRoot::open(&cfg),
         Err(InstanceError::MissingLayout(_))

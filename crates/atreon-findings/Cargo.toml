@@ -1,6 +1,6 @@
 [package]
 name = "atreon-findings"
-description = "Task-private documents: finding files and handoff.json"
+description = "Room-private documents: finding files and handoff.json"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

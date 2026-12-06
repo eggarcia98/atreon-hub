@@ -10,7 +10,7 @@ use crate::fsutil::{
 use crate::{Config, InstanceError};
 
 /// Subdirectories every managed root contains.
-const LAYOUT: [&str; 3] = ["data", "repositories", "tasks"];
+const LAYOUT: [&str; 3] = ["data", "repositories", "rooms"];
 
 /// A managed root that passed every isolation check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct ManagedRoot {
 impl ManagedRoot {
     /// Validates the managed root of an existing instance.
     ///
-    /// The root and its `data/`, `repositories/` and `tasks/` subdirectories
+    /// The root and its `data/`, `repositories/` and `rooms/` subdirectories
     /// must exist, be real directories owned by the current user, and be
     /// private (no group or other permissions).
     pub fn open(config: &Config) -> Result<Self, InstanceError> {
@@ -99,9 +99,9 @@ impl ManagedRoot {
         self.path.join("repositories")
     }
 
-    /// `<root>/tasks`.
-    pub fn tasks_dir(&self) -> PathBuf {
-        self.path.join("tasks")
+    /// `<root>/rooms`.
+    pub fn rooms_dir(&self) -> PathBuf {
+        self.path.join("rooms")
     }
 }
 

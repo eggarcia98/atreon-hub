@@ -10,13 +10,13 @@
     type HandoffState,
     type LaunchOptions,
     type Session,
-    type Task,
+    type Room,
     type Tool,
   } from './api';
   import { go } from './router.svelte';
 
   let {
-    task,
+    room,
     current,
     findings,
     sessions,
@@ -26,7 +26,7 @@
     canLaunch,
     onchange,
   }: {
-    task: Task;
+    room: Room;
     current: HandoffState;
     findings: Findings;
     sessions: Session[];
@@ -92,14 +92,14 @@
   let error = $state('');
   let busy = $state(false);
   let preview = $state<HandoffPreview | null>(null);
-  // Describe every task worktree (path, branch) and say they work together.
+  // Describe every room worktree (path, branch) and say they work together.
   let describeRepositories = $state(true);
 
   async function save() {
     busy = true;
     error = '';
     try {
-      await api.saveHandoff(task.id, toEdit(draft));
+      await api.saveHandoff(room.id, toEdit(draft));
       preview = null;
     } catch (e) {
       error = errorMessage(e);
@@ -136,11 +136,11 @@
     busy = true;
     error = '';
     try {
-      preview = await api.previewHandoff(task.id, {
+      preview = await api.previewHandoff(room.id, {
         tool: continuing && lastSession ? lastSession.tool : options.tool,
         anchor: options.anchor,
         scope: options.scope,
-        describe_repositories: task.members.length > 1 && describeRepositories,
+        describe_repositories: room.members.length > 1 && describeRepositories,
         resume_session: continuing ? lastSession?.id : undefined,
       });
     } catch (e) {
@@ -158,9 +158,9 @@
       const handoff = { text: preview.text, describeRepositories: preview.describe_repositories };
       const session = sessions.find((s) => s.id === preview?.resume_session);
       const run = session
-        ? await api.resume(task.id, session, options.agentInstructions, newIdempotencyKey(), handoff)
+        ? await api.resume(room.id, session, options.agentInstructions, newIdempotencyKey(), handoff)
         : await api.launch(
-            task.id,
+            room.id,
             { ...options, tool: preview.tool, anchor: preview.anchor, scope: preview.scope },
             newIdempotencyKey(),
             handoff,
@@ -260,7 +260,7 @@
   <div class="launch">
     <h3>Start from this handoff</h3>
     {#if !canLaunch}
-      <p class="muted">Agents can only start while the task is ready and has no active run.</p>
+      <p class="muted">Agents can only start while the room is ready and has no active run.</p>
     {:else}
       <div class="targets">
         <label class="check">
@@ -289,12 +289,12 @@
         <p class="muted">{options.tool || 'The selected tool'} cannot receive a handoff; choose an agent in the Agent card.</p>
       {:else}
         <p class="muted">
-          Starts in <strong>{options.anchor}</strong>, {options.scope === 'task'
-            ? 'all task worktrees'
+          Starts in <strong>{options.anchor}</strong>, {options.scope === 'room'
+            ? 'all room worktrees'
             : 'anchor only'}, as chosen in the Agent card.
         </p>
       {/if}
-      {#if task.members.length > 1}
+      {#if room.members.length > 1}
         <label class="check">
           <input
             type="checkbox"
@@ -302,7 +302,7 @@
             onchange={() => (preview = null)}
           />
           <span>
-            Describe all task repositories (paths, branches) and that they work together
+            Describe all room repositories (paths, branches) and that they work together
             {#if !tool?.supports_extra_dirs}
               <span class="muted">— {options.tool} is not granted them; it will ask before using them</span>
             {/if}
@@ -324,7 +324,7 @@
             >{preview.resume_session ? 'Continues session' : 'New session'}</span
           >
           <strong>{preview.tool}</strong> in <strong>{preview.anchor}</strong>
-          ({preview.scope === 'task' ? 'all task worktrees' : 'anchor only'}) will receive exactly this
+          ({preview.scope === 'room' ? 'all room worktrees' : 'anchor only'}) will receive exactly this
           {preview.resume_session ? 'next' : 'first'} message:
         </p>
         <pre>{preview.text}</pre>

@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use atreon_core::{InstanceName, RepoId, TaskId};
+use atreon_core::{InstanceName, RepoId, RoomId};
 use atreon_instance::{Config, InstanceLock, ManagedRoot};
 use atreon_store::Store;
 use atreon_workspace::{Git, MemberRequest, Workspace};
@@ -174,8 +174,8 @@ impl Fixture {
         self.ws().repository_path(&id)
     }
 
-    pub fn wt(&mut self, task: TaskId, name: &str) -> PathBuf {
+    pub fn wt(&mut self, room: RoomId, name: &str) -> PathBuf {
         let id = repo(name);
-        self.ws().worktree_path(task, &id)
+        self.ws().worktree_path(room, &id)
     }
 }

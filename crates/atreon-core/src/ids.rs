@@ -16,8 +16,8 @@ pub enum IdError {
     InvalidCharacter { kind: &'static str },
     #[error("{kind} must start and end with a letter or digit")]
     InvalidEdge { kind: &'static str },
-    #[error("task ID must be a positive integer")]
-    InvalidTaskId,
+    #[error("room ID must be a positive integer")]
+    InvalidRoomId,
     #[error("invalid instance ID: {0}")]
     InvalidInstanceId(String),
     #[error("invalid {kind}: {message}")]
@@ -143,17 +143,17 @@ impl fmt::Display for InstanceId {
     }
 }
 
-/// Positive task ID, local to one instance and never reused.
+/// Positive room ID, local to one instance and never reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct TaskId(NonZeroU64);
+pub struct RoomId(NonZeroU64);
 
-impl TaskId {
+impl RoomId {
     /// Wraps a positive integer.
     pub fn new(value: u64) -> Result<Self, IdError> {
         NonZeroU64::new(value)
             .map(Self)
-            .ok_or(IdError::InvalidTaskId)
+            .ok_or(IdError::InvalidRoomId)
     }
 
     /// Returns the numeric value.
@@ -161,18 +161,18 @@ impl TaskId {
         self.0.get()
     }
 
-    /// Directory name under `tasks/`, for example `task-101`.
+    /// Directory name under `rooms/`, for example `room-101`.
     pub fn dir_name(&self) -> String {
-        format!("task-{}", self.0)
+        format!("room-{}", self.0)
     }
 
-    /// Task branch name created in every task worktree, for example `ai/task-101`.
+    /// Room branch name created in every room worktree, for example `ai/room-101`.
     pub fn branch_name(&self) -> String {
-        format!("ai/task-{}", self.0)
+        format!("ai/room-{}", self.0)
     }
 }
 
-impl fmt::Display for TaskId {
+impl fmt::Display for RoomId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
@@ -375,11 +375,11 @@ mod tests {
     }
 
     #[test]
-    fn task_id_is_positive_and_derives_names() {
-        assert_eq!(TaskId::new(0), Err(IdError::InvalidTaskId));
-        let id = TaskId::new(101).unwrap();
-        assert_eq!(id.dir_name(), "task-101");
-        assert_eq!(id.branch_name(), "ai/task-101");
+    fn room_id_is_positive_and_derives_names() {
+        assert_eq!(RoomId::new(0), Err(IdError::InvalidRoomId));
+        let id = RoomId::new(101).unwrap();
+        assert_eq!(id.dir_name(), "room-101");
+        assert_eq!(id.branch_name(), "ai/room-101");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Filesystem helpers for task-private files.
+//! Filesystem helpers for room-private files.
 
 use std::fs::{self, DirBuilder};
 use std::io;

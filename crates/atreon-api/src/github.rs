@@ -1,6 +1,6 @@
-//! Pull request status of task branches, read with the GitHub CLI.
+//! Pull request status of room branches, read with the GitHub CLI.
 //!
-//! For each task worktree that exists, the server runs
+//! For each room worktree that exists, the server runs
 //! `gh pr list --head <branch> --state all --limit 1 --json ...` in that
 //! worktree (`gh` finds the repository from its remote), as the service
 //! user, with a minimal environment and a timeout. It only reads: it never
@@ -21,7 +21,7 @@ const GH_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long an answer is reused.
 const CACHE_FOR: Duration = Duration::from_secs(60);
 
-/// The newest pull request whose head is a task branch.
+/// The newest pull request whose head is a room branch.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub(crate) struct PullRequest {
     pub repo_id: String,
@@ -39,13 +39,13 @@ pub(crate) struct PullRequests {
     pub available: bool,
     /// Why nothing could be read, if so (for example, not signed in).
     pub problem: Option<String>,
-    /// By task ID; tasks without a pull request are left out.
-    pub tasks: BTreeMap<u64, Vec<PullRequest>>,
+    /// By room ID; rooms without a pull request are left out.
+    pub rooms: BTreeMap<u64, Vec<PullRequest>>,
 }
 
-/// One task worktree to look up.
+/// One room worktree to look up.
 pub(crate) struct Lookup {
-    pub task: u64,
+    pub room: u64,
     pub repo_id: String,
     pub branch: String,
     pub worktree: PathBuf,
@@ -73,7 +73,7 @@ pub(crate) fn pull_requests(home: &Path, lookups: Vec<Lookup>) -> PullRequests {
         return PullRequests {
             available: false,
             problem: Some("The GitHub CLI (gh) is not installed for the service user.".into()),
-            tasks: BTreeMap::new(),
+            rooms: BTreeMap::new(),
         };
     };
     let results: Vec<(u64, Result<Option<PullRequest>, String>)> = std::thread::scope(|scope| {
@@ -81,7 +81,7 @@ pub(crate) fn pull_requests(home: &Path, lookups: Vec<Lookup>) -> PullRequests {
             .into_iter()
             .map(|l| {
                 let gh = &gh;
-                scope.spawn(move || (l.task, cached_lookup(gh, home, &l)))
+                scope.spawn(move || (l.room, cached_lookup(gh, home, &l)))
             })
             .collect();
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
@@ -89,11 +89,11 @@ pub(crate) fn pull_requests(home: &Path, lookups: Vec<Lookup>) -> PullRequests {
     let mut out = PullRequests {
         available: true,
         problem: None,
-        tasks: BTreeMap::new(),
+        rooms: BTreeMap::new(),
     };
-    for (task, result) in results {
+    for (room, result) in results {
         match result {
-            Ok(Some(pr)) => out.tasks.entry(task).or_default().push(pr),
+            Ok(Some(pr)) => out.rooms.entry(room).or_default().push(pr),
             Ok(None) => {}
             // A repository without a GitHub remote has no pull requests;
             // only problems that affect every lookup are reported.

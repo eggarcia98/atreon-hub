@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The task window: start or open its agent, its worktrees, findings,
+  // The room window: start or open its agent, its worktrees, findings,
   // handoff, history and lifecycle. Opened from the sidebar or the overview.
   import { onMount } from 'svelte';
   import {
@@ -14,12 +14,12 @@
     type Run,
     type Session,
     type SessionScope,
-    type Task,
+    type Room,
     type Tool,
   } from './api';
   import AgentIcon from './AgentIcon.svelte';
-  import { ago, ensureRun, refreshTasks } from './data.svelte';
-  import DeleteTaskModal from './DeleteTaskModal.svelte';
+  import { ago, ensureRun, refreshRooms } from './data.svelte';
+  import DeleteRoomModal from './DeleteRoomModal.svelte';
   import FindingsCard from './FindingsCard.svelte';
   import HandoffCard from './HandoffCard.svelte';
   import Icon from './Icon.svelte';
@@ -31,12 +31,12 @@
   type Tab = 'overview' | 'conversations' | 'findings' | 'handoff';
   let tab = $state<Tab>('overview');
 
-  let task = $state<Task | null>(null);
+  let room = $state<Room | null>(null);
   let runs = $state<Run[]>([]);
   let sessions = $state<Session[]>([]);
   let tools = $state<Tool[]>([]);
   let toolName = $state('');
-  let scope = $state<SessionScope>('task');
+  let scope = $state<SessionScope>('room');
   const tool = $derived(tools.find((t) => t.name === toolName));
   let error = $state('');
   let busy = $state(false);
@@ -81,13 +81,13 @@
   const openFindings = $derived(
     findings.findings.filter((f) => f.status === 'open' || f.status === 'acknowledged').length,
   );
-  const activeTool = $derived(ensureRun(task?.active_run)?.tool ?? undefined);
+  const activeTool = $derived(ensureRun(room?.active_run)?.tool ?? undefined);
   // The tool of a listed run, from its session.
   const toolOf = (run: Run) => run.tool ?? sessions.find((s) => s.id === run.session_id)?.tool;
 
   // Default anchor: "frontend" if present, else the first repository ID in
   // ASCII order (the same rule the adapters document).
-  function defaultAnchor(t: Task): string {
+  function defaultAnchor(t: Room): string {
     const ids = t.members.map((m) => m.repo_id).sort();
     return ids.includes('frontend') ? 'frontend' : (ids[0] ?? '');
   }
@@ -97,8 +97,8 @@
       let all: Session[];
       let allRuns: Run[];
       let allTools: Tool[];
-      [task, allRuns, all, allTools] = await Promise.all([
-        api.task(id),
+      [room, allRuns, all, allTools] = await Promise.all([
+        api.room(id),
         api.runs(id),
         api.sessions(id),
         api.tools(),
@@ -108,7 +108,7 @@
       tools = allTools.filter((t) => t.name !== 'shell');
       runs = allRuns.filter((r) => !r.console && r.tool !== 'shell');
       sessions = all.filter((s) => !s.last_run?.console && s.tool !== 'shell');
-      if (!anchor && task) anchor = defaultAnchor(task);
+      if (!anchor && room) anchor = defaultAnchor(room);
       if (!toolName) toolName = tools.find((t) => t.available)?.name ?? '';
     } catch (e) {
       error = errorMessage(e);
@@ -135,10 +135,10 @@
   );
   const visible = $derived(showAll ? ordered : ordered.slice(0, LIST));
   const titleOf = (s: Session) => titles[s.id] ?? `${label(s.tool)} conversation`;
-  const branches = $derived([...new Set(task?.members.map((m) => m.branch) ?? [])]);
+  const branches = $derived([...new Set(room?.members.map((m) => m.branch) ?? [])]);
 
   // Findings and the handoff are files; a problem reading them must not
-  // hide the rest of the task.
+  // hide the rest of the room.
   async function loadFiles() {
     try {
       [findings, handoff] = await Promise.all([api.findings(id), api.handoff(id)]);
@@ -158,7 +158,7 @@
     } finally {
       busy = false;
       await load();
-      void refreshTasks();
+      void refreshRooms();
     }
   }
 
@@ -167,7 +167,7 @@
     error = '';
     try {
       const run = await api.launch(id, options, newIdempotencyKey());
-      void refreshTasks();
+      void refreshRooms();
       openSession(run.id);
     } catch (e) {
       error = errorMessage(e);
@@ -180,7 +180,7 @@
     error = '';
     try {
       const run = await api.resume(id, session, agentInstructions, newIdempotencyKey());
-      void refreshTasks();
+      void refreshRooms();
       openSession(run.id);
     } catch (e) {
       error = errorMessage(e);
@@ -194,8 +194,8 @@
       !!t?.available &&
       t.supports_resume &&
       !!session.native_session_id &&
-      task?.state === 'ready' &&
-      !task.active_run
+      room?.state === 'ready' &&
+      !room.active_run
     );
   }
 
@@ -218,20 +218,20 @@
 <svelte:window onkeydown={onkey} />
 
 <div class="backdrop" role="presentation" onclick={onclose}></div>
-<div class="modal inspector" role="dialog" aria-modal="true" aria-labelledby="task-title">
+<div class="modal inspector" role="dialog" aria-modal="true" aria-labelledby="room-title">
   <header>
     <div class="heading">
-      {#if task}<StateBadge state={task.state} dot />{/if}
-      <h2 id="task-title">{task?.title ?? 'Task'}</h2>
+      {#if room}<StateBadge state={room.state} dot />{/if}
+      <h2 id="room-title">{room?.title ?? 'Room'}</h2>
       <span class="number">#{id}</span>
     </div>
-    {#if task}
+    {#if room}
       <div class="facts">
-        <span>{task.kind.charAt(0).toUpperCase() + task.kind.slice(1)}</span>
+        <span>{room.kind.charAt(0).toUpperCase() + room.kind.slice(1)}</span>
         {#each branches as b (b)}
           <span class="fact mono" title="Branch"><Icon name="branch" size={13} />{b}</span>
         {/each}
-        <span title={new Date(task.created_at).toLocaleString()}>Created {ago(task.created_at)}</span>
+        <span title={new Date(room.created_at).toLocaleString()}>Created {ago(room.created_at)}</span>
       </div>
     {/if}
     <button class="icon close" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
@@ -248,22 +248,22 @@
   </div>
 
   <div class="body">
-    {#if !task}
+    {#if !room}
       {#if error}<p class="error">{error}</p>{:else}<p class="muted">Loading…</p>{/if}
     {:else if tab === 'overview'}
-      {#if task.last_error}<pre class="callout bad">{task.last_error}</pre>{/if}
+      {#if room.last_error}<pre class="callout bad">{room.last_error}</pre>{/if}
       {#if error}<p class="error">{error}</p>{/if}
 
       <section>
-        {#if task.active_run}
+        {#if room.active_run}
           <div class="running">
             {#if activeTool}<AgentIcon tool={activeTool} size={18} />{/if}
             <span class="grow"><strong>{activeTool ? label(activeTool) : 'An agent'}</strong> is running</span>
-            <button class="primary small" onclick={() => openSession(task!.active_run!)}>
+            <button class="primary small" onclick={() => openSession(room!.active_run!)}>
               Open session<Icon name="chevron-right" size={14} />
             </button>
           </div>
-        {:else if task.state === 'ready'}
+        {:else if room.state === 'ready'}
           <div class="start-row">
             <div class="segmented" role="radiogroup" aria-label="Agent">
               {#each tools as t (t.name)}
@@ -278,20 +278,20 @@
               <Icon name="play" size={13} />Start
             </button>
           </div>
-          {#if task.members.length > 1 || tool?.supports_system_prompt}
+          {#if room.members.length > 1 || tool?.supports_system_prompt}
             <div class="options">
-              {#if task.members.length > 1}
+              {#if room.members.length > 1}
                 <label class="inline">
                   Starts in
                   <select bind:value={anchor}>
-                    {#each task.members as m (m.repo_id)}<option value={m.repo_id}>{m.repo_id}</option>{/each}
+                    {#each room.members as m (m.repo_id)}<option value={m.repo_id}>{m.repo_id}</option>{/each}
                   </select>
                 </label>
                 {#if tool?.supports_extra_dirs}
                   <label class="inline">
                     Access
                     <select bind:value={scope}>
-                      <option value="task">Every worktree</option>
+                      <option value="room">Every worktree</option>
                       <option value="anchor">This worktree only</option>
                     </select>
                   </label>
@@ -309,7 +309,7 @@
             <p class="callout warn"><Icon name="alert" size={15} />{tool.problem}</p>
           {/if}
         {:else}
-          <p class="muted">Agents start while the task is ready.</p>
+          <p class="muted">Agents start while the room is ready.</p>
         {/if}
       </section>
 
@@ -328,7 +328,7 @@
       <section>
         <h3>Worktrees</h3>
         <ul class="rows">
-          {#each task.members as m (m.repo_id)}
+          {#each room.members as m (m.repo_id)}
             <li title={m.path}>
               <Icon name="folder" size={15} />
               <strong>{m.repo_id}</strong>
@@ -370,7 +370,7 @@
           {#if plan.blocked}
             <p class="error">Resolve the items above, then check again.</p>
           {:else}
-            <p class="muted small">Branches, base checkouts and the task's own files are kept.</p>
+            <p class="muted small">Branches, base checkouts and the room's own files are kept.</p>
             <div class="plan-actions">
               <button class="ghost small" onclick={() => (plan = null)}>Cancel</button>
               <button
@@ -378,7 +378,7 @@
                 disabled={busy}
                 onclick={() =>
                   act(async () => {
-                    await api.releaseTask(id);
+                    await api.releaseRoom(id);
                     plan = null;
                   })}>Remove worktrees</button
               >
@@ -427,47 +427,47 @@
       {/if}
     {:else if tab === 'findings'}
       {#if filesError}<p class="error">Could not read findings: {filesError}</p>{/if}
-      <FindingsCard {task} {findings} onchange={loadFiles} />
+      <FindingsCard {room} {findings} onchange={loadFiles} />
     {:else}
       {#if filesError}<p class="error">Could not read the handoff: {filesError}</p>{/if}
       {#if handoff}
         <HandoffCard
-          {task}
+          {room}
           current={handoff}
           {findings}
           {sessions}
           {tools}
           {tool}
           {options}
-          canLaunch={task.state === 'ready' && !task.active_run}
+          canLaunch={room.state === 'ready' && !room.active_run}
           onchange={loadFiles}
         />
       {/if}
     {/if}
   </div>
 
-  {#if task}
+  {#if room}
     <footer>
-      {#if task.state === 'ready'}
+      {#if room.state === 'ready'}
         <button
           class="small"
-          disabled={busy || !!task.active_run || !!task.active_console}
-          title={task.active_run || task.active_console ? 'Stop its agent and console first' : 'Nothing is deleted'}
-          onclick={() => act(() => api.closeTask(id))}>Close task</button
+          disabled={busy || !!room.active_run || !!room.active_console}
+          title={room.active_run || room.active_console ? 'Stop its agent and console first' : 'Nothing is deleted'}
+          onclick={() => act(() => api.closeRoom(id))}>Close room</button
         >
       {/if}
-      {#if task.state === 'closed'}
-        <button class="small" disabled={busy} onclick={() => act(() => api.reopenTask(id))}>Reopen</button>
+      {#if room.state === 'closed'}
+        <button class="small" disabled={busy} onclick={() => act(() => api.reopenRoom(id))}>Reopen</button>
       {/if}
-      {#if task.state === 'provision_failed'}
-        <button class="small" disabled={busy} onclick={() => act(() => api.retryTask(id))}>Retry setup</button>
+      {#if room.state === 'provision_failed'}
+        <button class="small" disabled={busy} onclick={() => act(() => api.retryRoom(id))}>Retry setup</button>
       {/if}
-      {#if task.state === 'closed' || task.state === 'provision_failed'}
+      {#if room.state === 'closed' || room.state === 'provision_failed'}
         <button class="small" disabled={busy} onclick={() => { tab = 'overview'; void checkRelease(); }}>Remove worktrees…</button>
       {/if}
-      {#if task.state !== 'provisioning'}
+      {#if room.state !== 'provisioning'}
         <button class="ghost small danger-text push" disabled={busy} onclick={() => (deleting = true)}>
-          <Icon name="trash" size={14} />Delete task
+          <Icon name="trash" size={14} />Delete room
         </button>
       {/if}
     </footer>
@@ -487,7 +487,7 @@
         {/if}
         <span
           class="muted small when"
-          title="{s.runs} {s.runs === 1 ? 'run' : 'runs'} · in {s.anchor_repo}{s.scope === 'task' ? ', every worktree' : ''}"
+          title="{s.runs} {s.runs === 1 ? 'run' : 'runs'} · in {s.anchor_repo}{s.scope === 'room' ? ', every worktree' : ''}"
         >
           {ago(s.last_run?.started_at ?? s.created_at)}
         </span>
@@ -505,11 +505,11 @@
   </ul>
 {/snippet}
 
-{#if deleting && task}
-  <DeleteTaskModal
-    taskId={task.id}
+{#if deleting && room}
+  <DeleteRoomModal
+    roomId={room.id}
     ondeleted={() => {
-      void refreshTasks();
+      void refreshRooms();
       onclose();
     }}
     oncancel={() => (deleting = false)}

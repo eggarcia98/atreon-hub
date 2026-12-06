@@ -1,11 +1,11 @@
 //! Findings and handoff routes.
 
-use atreon_core::{FindingId, RepoId, SessionId, SessionScope, TaskId};
+use atreon_core::{FindingId, RepoId, RoomId, SessionId, SessionScope};
 use atreon_findings::{
     FilesError, Finding, FindingEntry, FindingStatus, FindingType, HandoffEdit, NewFinding, Origin,
     PromptContext, PromptRepo, RepoAccess, Severity, render_prompt,
 };
-use atreon_store::TaskRecord;
+use atreon_store::RoomRecord;
 use atreon_workspace::Workspace;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -15,10 +15,10 @@ use crate::dto::{
     CreateFinding, FindingDto, FindingsDto, HandoffDto, HandoffPreview, HandoffPreviewRequest,
     InvalidFindingDto, SetFindingStatus,
 };
-use crate::routes::{blocking, parse_scope, repo_id, task_id};
+use crate::routes::{blocking, parse_scope, repo_id, room_id};
 use crate::{ApiError, AppState};
 
-fn members(record: &TaskRecord) -> Vec<RepoId> {
+fn members(record: &RoomRecord) -> Vec<RepoId> {
     record.members.iter().map(|m| m.repo_id.clone()).collect()
 }
 
@@ -38,14 +38,14 @@ pub(crate) async fn list_findings(
     Path(id): Path<u64>,
 ) -> Result<Json<FindingsDto>, ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
+        let room = room_id(id)?;
         let ws = inner.workspace();
-        let record = ws.task(task)?;
+        let record = ws.room(room)?;
         let mut out = FindingsDto {
             findings: Vec::new(),
             invalid: Vec::new(),
         };
-        for entry in ws.task_files(task).findings(&members(&record))? {
+        for entry in ws.room_files(room).findings(&members(&record))? {
             match entry {
                 FindingEntry::Valid(f) => out.findings.push(finding_dto(f)),
                 FindingEntry::Invalid { file, error } => {
@@ -64,7 +64,7 @@ pub(crate) async fn create_finding(
     Json(body): Json<CreateFinding>,
 ) -> Result<(StatusCode, Json<FindingDto>), ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
+        let room = room_id(id)?;
         let new = NewFinding {
             repository: repo_id(&body.repository)?,
             kind: parse::<FindingType>(&body.kind)?,
@@ -76,8 +76,8 @@ pub(crate) async fn create_finding(
             action: body.action,
         };
         let ws = inner.workspace();
-        let record = ws.task(task)?;
-        let finding = ws.task_files(task).add_finding(new, &members(&record))?;
+        let record = ws.room(room)?;
+        let finding = ws.room_files(room).add_finding(new, &members(&record))?;
         Ok((StatusCode::CREATED, Json(finding_dto(finding))))
     })
     .await
@@ -89,15 +89,15 @@ pub(crate) async fn set_finding_status(
     Json(body): Json<SetFindingStatus>,
 ) -> Result<Json<FindingDto>, ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
+        let room = room_id(id)?;
         let finding: FindingId = finding
             .parse()
             .map_err(|e: atreon_core::IdError| ApiError::invalid(e.to_string()))?;
         let status = parse::<FindingStatus>(&body.status)?;
         let ws = inner.workspace();
-        let record = ws.task(task)?;
+        let record = ws.room(room)?;
         let updated = ws
-            .task_files(task)
+            .room_files(room)
             .set_status(finding, status, &members(&record))?;
         Ok(Json(finding_dto(updated)))
     })
@@ -109,10 +109,10 @@ pub(crate) async fn get_handoff(
     Path(id): Path<u64>,
 ) -> Result<Json<HandoffDto>, ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
+        let room = room_id(id)?;
         let ws = inner.workspace();
-        ws.task(task)?;
-        let dto = match ws.task_files(task).handoff() {
+        ws.room(room)?;
+        let dto = match ws.room_files(room).handoff() {
             Ok(h) => HandoffDto {
                 handoff: Some(h),
                 error: None,
@@ -134,24 +134,24 @@ pub(crate) async fn save_handoff(
     Json(body): Json<HandoffEdit>,
 ) -> Result<Json<HandoffDto>, ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
+        let room = room_id(id)?;
         let ws = inner.workspace();
-        let record = ws.task(task)?;
+        let record = ws.room(room)?;
         if let Some(session) = body.source_session_id {
             ws.store()
                 .session(session)?
-                .filter(|s| s.task_id == task)
+                .filter(|s| s.room_id == room)
                 .ok_or_else(|| {
-                    ApiError::invalid(format!("session {session} is not in this task"))
+                    ApiError::invalid(format!("session {session} is not in this room"))
                 })?;
         }
         if let Some(run) = body.source_run_id {
             ws.store()
                 .run(run)?
-                .filter(|r| r.task_id == task)
-                .ok_or_else(|| ApiError::invalid(format!("run {run} is not in this task")))?;
+                .filter(|r| r.room_id == room)
+                .ok_or_else(|| ApiError::invalid(format!("run {run} is not in this room")))?;
         }
-        let saved = ws.task_files(task).save_handoff(body, &members(&record))?;
+        let saved = ws.room_files(room).save_handoff(body, &members(&record))?;
         Ok(Json(HandoffDto {
             handoff: Some(saved),
             error: None,
@@ -171,33 +171,33 @@ fn require_prompt_tool(tool: &str) -> Result<(), ApiError> {
     }
 }
 
-/// The exact initial prompt a new session of `task` would receive from the
+/// The exact initial prompt a new session of `room` would receive from the
 /// current handoff, for this tool, anchor and scope. `describe_repositories`
 /// adds each worktree's path and branch and says they work together.
 pub(crate) fn handoff_text(
     ws: &Workspace,
-    task: TaskId,
+    room: RoomId,
     tool: &str,
     anchor: &RepoId,
     scope: SessionScope,
     describe_repositories: bool,
 ) -> Result<String, ApiError> {
     require_prompt_tool(tool)?;
-    let record = ws.task(task)?;
+    let record = ws.room(room)?;
     let members = members(&record);
     if !members.contains(anchor) {
         return Err(ApiError::invalid(format!(
-            "repository {anchor} is not part of task {task}"
+            "repository {anchor} is not part of room {room}"
         )));
     }
-    let grants_others = scope == SessionScope::Task && members.len() > 1;
+    let grants_others = scope == SessionScope::Room && members.len() > 1;
     if grants_others && tool == atreon_adapters::OPENCODE {
         return Err(ApiError::invalid(
             "OpenCode cannot be granted other worktrees; choose anchor-only access \
              (the handoff can still describe the other repositories)",
         ));
     }
-    let files = ws.task_files(task);
+    let files = ws.room_files(room);
     let handoff = files.handoff()?;
     if handoff.is_empty() {
         return Err(ApiError::new(
@@ -206,7 +206,7 @@ pub(crate) fn handoff_text(
             "the handoff is empty; fill it in before starting a session from it",
         ));
     }
-    // The anchor first, then the other repositories in task order.
+    // The anchor first, then the other repositories in room order.
     let mut ordered: Vec<_> = record
         .members
         .iter()
@@ -217,7 +217,7 @@ pub(crate) fn handoff_text(
         .into_iter()
         .map(|m| PromptRepo {
             id: m.repo_id.clone(),
-            path: ws.worktree_path(task, &m.repo_id).display().to_string(),
+            path: ws.worktree_path(room, &m.repo_id).display().to_string(),
             branch: m.branch.clone(),
             access: if &m.repo_id == anchor {
                 RepoAccess::Current
@@ -239,8 +239,8 @@ pub(crate) fn handoff_text(
     Ok(render_prompt(
         &handoff,
         &PromptContext {
-            task,
-            task_title: &record.title,
+            room,
+            room_title: &record.title,
             repositories: &repositories,
             describe_repositories,
             findings: &findings,
@@ -252,19 +252,19 @@ pub(crate) fn handoff_text(
 /// exactly the text the operator confirmed.
 pub(crate) fn confirmed_handoff(
     ws: &Workspace,
-    task: TaskId,
+    room: RoomId,
     tool: &str,
     anchor: &RepoId,
     scope: SessionScope,
     describe_repositories: bool,
     confirmed: &str,
 ) -> Result<String, ApiError> {
-    let current = handoff_text(ws, task, tool, anchor, scope, describe_repositories)?;
+    let current = handoff_text(ws, room, tool, anchor, scope, describe_repositories)?;
     if current != confirmed {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "handoff_changed",
-            "the handoff, its findings or the task changed since the preview; review it again",
+            "the handoff, its findings or the room changed since the preview; review it again",
         ));
     }
     Ok(current)
@@ -276,7 +276,7 @@ pub(crate) async fn preview_handoff(
     Json(body): Json<HandoffPreviewRequest>,
 ) -> Result<Json<HandoffPreview>, ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
+        let room = room_id(id)?;
         let ws = inner.workspace();
         // A resumed session keeps its anchor and scope.
         let (anchor, scope, resume_session) = match body.resume_session.as_deref() {
@@ -287,12 +287,12 @@ pub(crate) async fn preview_handoff(
                 let session = ws
                     .store()
                     .session(sid)?
-                    .filter(|s| s.task_id == task)
+                    .filter(|s| s.room_id == room)
                     .ok_or_else(|| {
                         ApiError::new(
                             StatusCode::NOT_FOUND,
                             "not_found",
-                            "no such session in this task",
+                            "no such session in this room",
                         )
                     })?;
                 if session.tool != body.tool || session.native_session_id.is_none() {
@@ -313,7 +313,7 @@ pub(crate) async fn preview_handoff(
         };
         let text = handoff_text(
             &ws,
-            task,
+            room,
             &body.tool,
             &anchor,
             scope,

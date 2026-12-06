@@ -1,26 +1,26 @@
 <script lang="ts">
-  // The task's console: a manual shell beside the agent, in the agent's
+  // The room's console: a manual shell beside the agent, in the agent's
   // worktree. It opens by itself when the pane is shown; any client
   // attaches to the running one. Type `exit` to end it.
   import { onMount } from 'svelte';
-  import { api, ApiError, errorMessage, newIdempotencyKey, type Task } from './api';
+  import { api, ApiError, errorMessage, newIdempotencyKey, type Room } from './api';
   import type { TerminalTheme } from './terminalTheme';
   import TerminalView from './TerminalView.svelte';
 
   let {
-    task,
+    room,
     anchor,
     theme = 'dark',
     onchange,
   }: {
-    task: Task;
+    room: Room;
     anchor: string;
     theme?: TerminalTheme;
     onchange: () => Promise<void>;
   } = $props();
 
   // svelte-ignore state_referenced_locally
-  let runId = $state<string | null>(task.active_console);
+  let runId = $state<string | null>(room.active_console);
   // The worktree the running console is in (the last part of its cwd).
   let runAnchor = $state('');
   let busy = $state(false);
@@ -29,8 +29,8 @@
 
   // Follow a console opened elsewhere (another client or run view).
   $effect(() => {
-    if (task.active_console && task.active_console !== runId) {
-      runId = task.active_console;
+    if (room.active_console && room.active_console !== runId) {
+      runId = room.active_console;
       ended = false;
     }
   });
@@ -46,11 +46,11 @@
   });
 
   async function open() {
-    if (busy || task.state !== 'ready' || !anchor) return;
+    if (busy || room.state !== 'ready' || !anchor) return;
     busy = true;
     error = '';
     try {
-      const run = await api.openConsole(task.id, anchor, newIdempotencyKey());
+      const run = await api.openConsole(room.id, anchor, newIdempotencyKey());
       runId = run.id;
       runAnchor = anchor;
       ended = false;
@@ -103,14 +103,14 @@
     <div class="idle {theme}">
       {#if error}
         <span class="error">{error}</span>
-      {:else if task.state !== 'ready'}
-        The console opens while the task is ready.
+      {:else if room.state !== 'ready'}
+        The console opens while the room is ready.
       {:else if busy}
         Opening the console…
       {:else}
         Console ended.
       {/if}
-      {#if task.state === 'ready' && !busy}
+      {#if room.state === 'ready' && !busy}
         <button class="link" onclick={open}>Open again</button>
       {/if}
     </div>

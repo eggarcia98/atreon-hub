@@ -1,54 +1,54 @@
-//! Workspace operations: catalog, task provisioning, close/reopen, release
+//! Workspace operations: catalog, room provisioning, close/reopen, release
 //! and startup reconciliation.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use atreon_core::TaskKind;
-use atreon_core::{OperationKind, RepoId, RepoState, TaskEvent, TaskId, TaskState, WorktreeState};
-use atreon_findings::TaskFiles;
+use atreon_core::RoomKind;
+use atreon_core::{OperationKind, RepoId, RepoState, RoomEvent, RoomId, RoomState, WorktreeState};
+use atreon_findings::RoomFiles;
 use atreon_instance::{InstanceLock, ManagedRoot};
 use atreon_store::{
-    MemberRecord, NewMember, NewTask, OperationId, RepositoryRecord, Store, TaskRecord,
+    MemberRecord, NewMember, NewRoom, OperationId, RepositoryRecord, RoomRecord, Store,
 };
 
 use crate::fsops;
 use crate::release::{DeletePlan, ReleasePlan, check_worktree};
 use crate::{Git, WorkspaceError, WorktreeEntry};
 
-/// Maximum task title length, in characters.
+/// Maximum room title length, in characters.
 const MAX_TITLE_CHARS: usize = 200;
 /// Maximum base ref length, in bytes.
 const MAX_REF_LEN: usize = 255;
 /// Maximum remote URL length, in bytes.
 const MAX_URL_LEN: usize = 2048;
 
-/// What to create: the task's name, kind and, optionally, its ID and
+/// What to create: the room's name, kind and, optionally, its ID and
 /// branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskRequest {
+pub struct RoomRequest {
     /// An explicit ID; the next free one in the sequence when `None`.
-    pub id: Option<TaskId>,
+    pub id: Option<RoomId>,
     pub title: String,
-    pub kind: TaskKind,
+    pub kind: RoomKind,
     /// The branch every worktree gets; `<kind prefix>/<title slug>` when
     /// `None`.
     pub branch: Option<String>,
 }
 
-impl TaskRequest {
-    /// A feature task with the next free ID and the default branch.
+impl RoomRequest {
+    /// A feature room with the next free ID and the default branch.
     pub fn titled(title: &str) -> Self {
         Self {
             id: None,
             title: title.to_owned(),
-            kind: TaskKind::Feature,
+            kind: RoomKind::Feature,
             branch: None,
         }
     }
 }
 
-/// A repository and base ref requested for a new task.
+/// A repository and base ref requested for a new room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberRequest {
     pub repo_id: RepoId,
@@ -61,7 +61,7 @@ pub struct ReconcileReport {
     pub actions: Vec<String>,
 }
 
-/// Exclusive handle on one instance's catalog and task directories.
+/// Exclusive handle on one instance's catalog and room directories.
 ///
 /// Holds the instance lock for its whole lifetime.
 #[derive(Debug)]
@@ -80,7 +80,7 @@ fn validate_title(title: &str) -> Result<String, WorkspaceError> {
     let title = title.trim();
     if title.is_empty() || title.chars().count() > MAX_TITLE_CHARS || has_control_chars(title) {
         return Err(WorkspaceError::InvalidInput(format!(
-            "task title must be 1-{MAX_TITLE_CHARS} characters without control characters"
+            "room title must be 1-{MAX_TITLE_CHARS} characters without control characters"
         )));
     }
     Ok(title.to_owned())
@@ -143,24 +143,24 @@ impl Workspace {
         self.root.repositories_dir().join(repo.as_str())
     }
 
-    /// `<root>/tasks/task-<id>`.
-    pub fn task_dir(&self, task: TaskId) -> PathBuf {
-        self.root.tasks_dir().join(task.dir_name())
+    /// `<root>/rooms/room-<id>`.
+    pub fn room_dir(&self, room: RoomId) -> PathBuf {
+        self.root.rooms_dir().join(room.dir_name())
     }
 
-    /// `<root>/tasks/task-<id>/<repo>`: a task worktree.
-    pub fn worktree_path(&self, task: TaskId, repo: &RepoId) -> PathBuf {
-        self.task_dir(task).join(repo.as_str())
+    /// `<root>/rooms/room-<id>/<repo>`: a room worktree.
+    pub fn worktree_path(&self, room: RoomId, repo: &RepoId) -> PathBuf {
+        self.room_dir(room).join(repo.as_str())
     }
 
-    /// `<root>/tasks/task-<id>/.atreon`.
-    pub fn private_dir(&self, task: TaskId) -> PathBuf {
-        self.task_dir(task).join(".atreon")
+    /// `<root>/rooms/room-<id>/.atreon`.
+    pub fn private_dir(&self, room: RoomId) -> PathBuf {
+        self.room_dir(room).join(".atreon")
     }
 
-    /// The task's findings and handoff files.
-    pub fn task_files(&self, task: TaskId) -> TaskFiles {
-        TaskFiles::new(task, self.private_dir(task))
+    /// The room's findings and handoff files.
+    pub fn room_files(&self, room: RoomId) -> RoomFiles {
+        RoomFiles::new(room, self.private_dir(room))
     }
 
     // ----- repositories ---------------------------------------------------
@@ -249,7 +249,7 @@ impl Workspace {
 
     /// Removes a repository from the catalog and deletes its base checkout
     /// (`repositories/<id>`), including whatever a failed clone left there.
-    /// Refused while any task or session refers to it, so no task branch or
+    /// Refused while any room or session refers to it, so no room branch or
     /// worktree is ever lost.
     pub fn remove_repository(&mut self, id: &RepoId) -> Result<(), WorkspaceError> {
         let path = self.repository_path(id);
@@ -321,7 +321,7 @@ impl Workspace {
     }
 
     /// All repositories in the catalog.
-    /// The base ref a new task uses by default for `repo`: the remote's
+    /// The base ref a new room uses by default for `repo`: the remote's
     /// default branch (`origin/HEAD`, such as `origin/main` or
     /// `origin/master`), if the clone records one.
     pub fn default_base(&self, repo: &RepoId) -> Result<Option<String>, WorkspaceError> {
@@ -332,51 +332,51 @@ impl Workspace {
         Ok(self.store.repositories()?)
     }
 
-    // ----- tasks ----------------------------------------------------------
+    // ----- rooms ----------------------------------------------------------
 
-    /// One task.
-    pub fn task(&self, id: TaskId) -> Result<TaskRecord, WorkspaceError> {
-        self.store.task(id)?.ok_or(WorkspaceError::TaskNotFound(id))
+    /// One room.
+    pub fn room(&self, id: RoomId) -> Result<RoomRecord, WorkspaceError> {
+        self.store.room(id)?.ok_or(WorkspaceError::RoomNotFound(id))
     }
 
-    /// All tasks, newest first.
-    pub fn tasks(&self) -> Result<Vec<TaskRecord>, WorkspaceError> {
-        Ok(self.store.tasks()?)
+    /// All rooms, newest first.
+    pub fn rooms(&self) -> Result<Vec<RoomRecord>, WorkspaceError> {
+        Ok(self.store.rooms()?)
     }
 
-    /// Creates a task with one worktree per requested repository.
+    /// Creates a room with one worktree per requested repository.
     ///
     /// Base refs are resolved to commits before anything is written. On a
-    /// provisioning failure the task is kept as `provision_failed` and the
+    /// provisioning failure the room is kept as `provision_failed` and the
     /// error names it.
-    pub fn create_task(
+    pub fn create_room(
         &mut self,
         title: &str,
         members: &[MemberRequest],
-    ) -> Result<TaskRecord, WorkspaceError> {
-        self.create_task_with(&TaskRequest::titled(title), members)
+    ) -> Result<RoomRecord, WorkspaceError> {
+        self.create_room_with(&RoomRequest::titled(title), members)
     }
 
-    /// Creates and provisions a task as `request` describes. The ID, task
+    /// Creates and provisions a room as `request` describes. The ID, room
     /// directory and branch are checked before anything is recorded, so a
-    /// conflict never leaves a half-created task.
-    pub fn create_task_with(
+    /// conflict never leaves a half-created room.
+    pub fn create_room_with(
         &mut self,
-        request: &TaskRequest,
+        request: &RoomRequest,
         members: &[MemberRequest],
-    ) -> Result<TaskRecord, WorkspaceError> {
+    ) -> Result<RoomRecord, WorkspaceError> {
         let title = validate_title(&request.title)?;
         if let Some(id) = request.id {
-            if self.store.task(id)?.is_some() {
-                return Err(atreon_store::StoreError::TaskExists(id).into());
+            if self.store.room(id)?.is_some() {
+                return Err(atreon_store::StoreError::RoomExists(id).into());
             }
-            let dir = self.task_dir(id);
+            let dir = self.room_dir(id);
             if fsops::exists(&dir)? {
                 return Err(WorkspaceError::PathExists(dir));
             }
         }
         // The branch is known up front unless it falls back to an ID that
-        // is only assigned when the task is recorded.
+        // is only assigned when the room is recorded.
         let branch = match request.branch.as_deref().map(str::trim) {
             Some(branch) if !branch.is_empty() => Some(branch.to_owned()),
             _ => request.kind.default_branch(&title, request.id),
@@ -390,7 +390,7 @@ impl Workspace {
         }
         if members.is_empty() {
             return Err(WorkspaceError::InvalidInput(
-                "a task needs at least one repository".into(),
+                "a room needs at least one repository".into(),
             ));
         }
         let mut resolved = Vec::with_capacity(members.len());
@@ -426,64 +426,64 @@ impl Workspace {
                 base_commit: commit,
             });
         }
-        let new = NewTask {
+        let new = NewRoom {
             id: request.id,
             title: &title,
             kind: request.kind,
             branch: branch.as_deref(),
         };
-        let (task, op) = self.store.create_task(&new, &resolved)?;
-        self.provision(task, op, true)
+        let (room, op) = self.store.create_room(&new, &resolved)?;
+        self.provision(room, op, true)
     }
 
-    /// Retries a `provision_failed` task, creating only missing worktrees.
-    pub fn retry_provision(&mut self, task: TaskId) -> Result<TaskRecord, WorkspaceError> {
-        let record = self.task(task)?;
-        if record.state != TaskState::ProvisionFailed {
-            return Err(WorkspaceError::InvalidTaskState {
-                task,
+    /// Retries a `provision_failed` room, creating only missing worktrees.
+    pub fn retry_provision(&mut self, room: RoomId) -> Result<RoomRecord, WorkspaceError> {
+        let record = self.room(room)?;
+        if record.state != RoomState::ProvisionFailed {
+            return Err(WorkspaceError::InvalidRoomState {
+                room,
                 state: record.state,
                 action: "retry provisioning",
             });
         }
         self.store
-            .apply_task_event(task, TaskEvent::RetryProvision, None)?;
+            .apply_room_event(room, RoomEvent::RetryProvision, None)?;
         let op = self
             .store
-            .begin_operation(OperationKind::Provision, Some(task), None)?;
-        self.provision(task, op, false)
+            .begin_operation(OperationKind::Provision, Some(room), None)?;
+        self.provision(room, op, false)
     }
 
     fn provision(
         &mut self,
-        task: TaskId,
+        room: RoomId,
         op: OperationId,
         fresh: bool,
-    ) -> Result<TaskRecord, WorkspaceError> {
-        match self.provision_steps(task, fresh) {
+    ) -> Result<RoomRecord, WorkspaceError> {
+        match self.provision_steps(room, fresh) {
             Ok(()) => {
                 self.store
-                    .apply_task_event(task, TaskEvent::ProvisionSucceeded, None)?;
+                    .apply_room_event(room, RoomEvent::ProvisionSucceeded, None)?;
                 self.store.finish_operation(op, Ok(()))?;
-                self.task(task)
+                self.room(room)
             }
             Err(e) => {
                 let message = e.to_string();
                 self.store
-                    .apply_task_event(task, TaskEvent::ProvisionFailed, Some(&message))?;
+                    .apply_room_event(room, RoomEvent::ProvisionFailed, Some(&message))?;
                 self.store.finish_operation(op, Err(&message))?;
-                Err(WorkspaceError::ProvisionFailed { task, message })
+                Err(WorkspaceError::ProvisionFailed { room, message })
             }
         }
     }
 
-    fn provision_steps(&mut self, task: TaskId, fresh: bool) -> Result<(), WorkspaceError> {
-        let record = self.task(task)?;
-        self.prepare_task_dir(&record, fresh)?;
+    fn provision_steps(&mut self, room: RoomId, fresh: bool) -> Result<(), WorkspaceError> {
+        let record = self.room(room)?;
+        self.prepare_room_dir(&record, fresh)?;
         for member in &record.members {
             match member.state {
-                WorktreeState::Created => self.verify_member(task, member, true)?,
-                WorktreeState::Pending => self.create_member(task, member)?,
+                WorktreeState::Created => self.verify_member(room, member, true)?,
+                WorktreeState::Pending => self.create_member(room, member)?,
                 WorktreeState::Removing | WorktreeState::Removed => {
                     return Err(WorkspaceError::Unexpected(format!(
                         "worktree for {} is {}; cannot provision it",
@@ -495,13 +495,13 @@ impl Workspace {
         Ok(())
     }
 
-    /// Creates the task directory and `.atreon/` with its initial files.
+    /// Creates the room directory and `.atreon/` with its initial files.
     ///
-    /// A fresh task directory must not exist. On retry, an existing task
+    /// A fresh room directory must not exist. On retry, an existing room
     /// directory is only accepted if it already contains `.atreon/`,
     /// which proves the manager created it.
-    fn prepare_task_dir(&self, record: &TaskRecord, fresh: bool) -> Result<(), WorkspaceError> {
-        let dir = self.task_dir(record.id);
+    fn prepare_room_dir(&self, record: &RoomRecord, fresh: bool) -> Result<(), WorkspaceError> {
+        let dir = self.room_dir(record.id);
         let private = self.private_dir(record.id);
         if fresh || !fsops::exists(&dir)? {
             fsops::create_private_dir(&dir)?;
@@ -512,20 +512,20 @@ impl Workspace {
         fsops::ensure_private_dir(&private.join("findings"))?;
         fsops::ensure_private_dir(&private.join("sessions"))?;
         let repositories = record.members.iter().map(|m| m.repo_id.clone()).collect();
-        self.task_files(record.id).init_handoff(repositories)?;
+        self.room_files(record.id).init_handoff(repositories)?;
         Ok(())
     }
 
-    fn create_member(&mut self, task: TaskId, member: &MemberRecord) -> Result<(), WorkspaceError> {
+    fn create_member(&mut self, room: RoomId, member: &MemberRecord) -> Result<(), WorkspaceError> {
         let repo_path = self.repository_path(&member.repo_id);
-        let path = self.worktree_path(task, &member.repo_id);
+        let path = self.worktree_path(room, &member.repo_id);
 
         // A previous attempt may have created the worktree before it could
         // record success; adopt it only if it is exactly what we create.
         if self.registered(&repo_path, &path)?.is_some() {
-            self.verify_member(task, member, true)?;
+            self.verify_member(room, member, true)?;
             self.store
-                .set_worktree_state(task, &member.repo_id, WorktreeState::Created)?;
+                .set_worktree_state(room, &member.repo_id, WorktreeState::Created)?;
             return Ok(());
         }
         if fsops::exists(&path)? {
@@ -547,9 +547,9 @@ impl Workspace {
             member.base_commit.as_ref(),
         ];
         self.git.output(Some(&repo_path), &args)?;
-        self.verify_member(task, member, true)?;
+        self.verify_member(room, member, true)?;
         self.store
-            .set_worktree_state(task, &member.repo_id, WorktreeState::Created)?;
+            .set_worktree_state(room, &member.repo_id, WorktreeState::Created)?;
         Ok(())
     }
 
@@ -567,16 +567,16 @@ impl Workspace {
     }
 
     /// Confirms a member's worktree is registered and present. With
-    /// `require_task_branch`, it must also be on the task branch (only
+    /// `require_room_branch`, it must also be on the room branch (only
     /// right after creation; agents may switch branches later).
     fn verify_member(
         &self,
-        task: TaskId,
+        room: RoomId,
         member: &MemberRecord,
-        require_task_branch: bool,
+        require_room_branch: bool,
     ) -> Result<(), WorkspaceError> {
         let repo_path = self.repository_path(&member.repo_id);
-        let path = self.worktree_path(task, &member.repo_id);
+        let path = self.worktree_path(room, &member.repo_id);
         let entry = self.registered(&repo_path, &path)?.ok_or_else(|| {
             WorkspaceError::Unexpected(format!(
                 "{} is not registered as a worktree of {}",
@@ -591,7 +591,7 @@ impl Workspace {
             )));
         }
         let expected = format!("refs/heads/{}", member.branch);
-        if require_task_branch && entry.branch.as_deref() != Some(expected.as_str()) {
+        if require_room_branch && entry.branch.as_deref() != Some(expected.as_str()) {
             return Err(WorkspaceError::Unexpected(format!(
                 "worktree {} is not on branch {}",
                 path.display(),
@@ -601,14 +601,14 @@ impl Workspace {
         Ok(())
     }
 
-    /// The directory an agent for `task` must start in: the verified task
-    /// worktree of `anchor`. Requires a ready task. Never the task root or a
+    /// The directory an agent for `room` must start in: the verified room
+    /// worktree of `anchor`. Requires a ready room. Never the room root or a
     /// base checkout.
-    pub fn launch_dir(&self, task: TaskId, anchor: &RepoId) -> Result<PathBuf, WorkspaceError> {
-        let record = self.task(task)?;
+    pub fn launch_dir(&self, room: RoomId, anchor: &RepoId) -> Result<PathBuf, WorkspaceError> {
+        let record = self.room(room)?;
         if !record.state.allows_launch() {
-            return Err(WorkspaceError::InvalidTaskState {
-                task,
+            return Err(WorkspaceError::InvalidRoomState {
+                room,
                 state: record.state,
                 action: "launch an agent",
             });
@@ -619,36 +619,36 @@ impl Workspace {
             .find(|m| &m.repo_id == anchor)
             .ok_or_else(|| {
                 WorkspaceError::InvalidInput(format!(
-                    "repository {anchor} is not part of task {task}"
+                    "repository {anchor} is not part of room {room}"
                 ))
             })?;
-        self.verify_member(task, member, false)?;
-        Ok(self.worktree_path(task, anchor))
+        self.verify_member(room, member, false)?;
+        Ok(self.worktree_path(room, anchor))
     }
 
-    /// Closes a ready task. Worktrees and files are kept.
-    pub fn close_task(&mut self, task: TaskId) -> Result<TaskRecord, WorkspaceError> {
-        let record = self.task(task)?;
-        if record.state != TaskState::Ready {
-            return Err(WorkspaceError::InvalidTaskState {
-                task,
+    /// Closes a ready room. Worktrees and files are kept.
+    pub fn close_room(&mut self, room: RoomId) -> Result<RoomRecord, WorkspaceError> {
+        let record = self.room(room)?;
+        if record.state != RoomState::Ready {
+            return Err(WorkspaceError::InvalidRoomState {
+                room,
                 state: record.state,
                 action: "close",
             });
         }
-        if let Some(run) = self.store.any_active_run(task)? {
-            return Err(WorkspaceError::ActiveRun { task, run });
+        if let Some(run) = self.store.any_active_run(room)? {
+            return Err(WorkspaceError::ActiveRun { room, run });
         }
-        self.store.apply_task_event(task, TaskEvent::Close, None)?;
-        self.task(task)
+        self.store.apply_room_event(room, RoomEvent::Close, None)?;
+        self.room(room)
     }
 
-    /// Reopens a closed task whose worktrees are all present.
-    pub fn reopen_task(&mut self, task: TaskId) -> Result<TaskRecord, WorkspaceError> {
-        let record = self.task(task)?;
-        if record.state != TaskState::Closed {
-            return Err(WorkspaceError::InvalidTaskState {
-                task,
+    /// Reopens a closed room whose worktrees are all present.
+    pub fn reopen_room(&mut self, room: RoomId) -> Result<RoomRecord, WorkspaceError> {
+        let record = self.room(room)?;
+        if record.state != RoomState::Closed {
+            return Err(WorkspaceError::InvalidRoomState {
+                room,
                 state: record.state,
                 action: "reopen",
             });
@@ -656,50 +656,50 @@ impl Workspace {
         for member in &record.members {
             if member.state != WorktreeState::Created {
                 return Err(WorkspaceError::Unexpected(format!(
-                    "task {task} cannot be reopened: worktree for {} is {}",
+                    "room {room} cannot be reopened: worktree for {} is {}",
                     member.repo_id, member.state
                 )));
             }
-            self.verify_member(task, member, false)?;
+            self.verify_member(room, member, false)?;
         }
-        self.store.apply_task_event(task, TaskEvent::Reopen, None)?;
-        self.task(task)
+        self.store.apply_room_event(room, RoomEvent::Reopen, None)?;
+        self.room(room)
     }
 
     // ----- release --------------------------------------------------------
 
     /// Checks every worktree a release would remove, without changing
     /// anything.
-    pub fn plan_release(&self, task: TaskId) -> Result<ReleasePlan, WorkspaceError> {
-        let record = self.task(task)?;
+    pub fn plan_release(&self, room: RoomId) -> Result<ReleasePlan, WorkspaceError> {
+        let record = self.room(room)?;
         if !record.state.allows_release() {
-            return Err(WorkspaceError::InvalidTaskState {
-                task,
+            return Err(WorkspaceError::InvalidRoomState {
+                room,
                 state: record.state,
                 action: "release",
             });
         }
         let mut worktrees = Vec::new();
         for member in &record.members {
-            if let Some(check) = self.check_member(task, member)? {
+            if let Some(check) = self.check_member(room, member)? {
                 worktrees.push(check);
             }
         }
-        Ok(ReleasePlan { task, worktrees })
+        Ok(ReleasePlan { room, worktrees })
     }
 
-    /// Everything deleting `task` would remove, and what blocks it. Changes
+    /// Everything deleting `room` would remove, and what blocks it. Changes
     /// nothing.
-    pub fn plan_delete(&self, task: TaskId) -> Result<DeletePlan, WorkspaceError> {
-        let record = self.task(task)?;
+    pub fn plan_delete(&self, room: RoomId) -> Result<DeletePlan, WorkspaceError> {
+        let record = self.room(room)?;
         let mut worktrees = Vec::new();
         for member in &record.members {
-            if let Some(check) = self.check_member(task, member)? {
+            if let Some(check) = self.check_member(room, member)? {
                 worktrees.push(check);
             }
         }
-        // Only `.atreon/` and the task's worktree directories are expected.
-        let dir = self.task_dir(task);
+        // Only `.atreon/` and the room's worktree directories are expected.
+        let dir = self.room_dir(room);
         let mut unexpected = Vec::new();
         if fsops::exists(&dir)? {
             let entries = std::fs::read_dir(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
@@ -717,35 +717,35 @@ impl Workspace {
             }
         }
         Ok(DeletePlan {
-            task,
-            release: ReleasePlan { task, worktrees },
-            active_run: self.store.any_active_run(task)?,
+            room,
+            release: ReleasePlan { room, worktrees },
+            active_run: self.store.any_active_run(room)?,
             unexpected,
-            provisioning: record.state == TaskState::Provisioning,
+            provisioning: record.state == RoomState::Provisioning,
         })
     }
 
-    /// Deletes a task: closes it if it is ready, removes its worktrees with
+    /// Deletes a room: closes it if it is ready, removes its worktrees with
     /// the normal release (never forced), deletes its directory (findings,
     /// handoff, terminal logs) and its records (sessions, runs). Branches,
     /// base checkouts and the tools' own conversation history are kept.
     /// Nothing changes when any check blocks.
-    pub fn delete_task(&mut self, task: TaskId) -> Result<(), WorkspaceError> {
-        let plan = self.plan_delete(task)?;
+    pub fn delete_room(&mut self, room: RoomId) -> Result<(), WorkspaceError> {
+        let plan = self.plan_delete(room)?;
         if plan.is_blocked() {
             return Err(WorkspaceError::DeleteBlocked {
-                task,
+                room,
                 reasons: plan.describe_blockers(),
             });
         }
-        let record = self.task(task)?;
-        if record.state == TaskState::Ready {
-            self.store.apply_task_event(task, TaskEvent::Close, None)?;
+        let record = self.room(room)?;
+        if record.state == RoomState::Ready {
+            self.store.apply_room_event(room, RoomEvent::Close, None)?;
         }
-        if self.task(task)?.state.allows_release() {
-            self.release_task(task)?;
+        if self.room(room)?.state.allows_release() {
+            self.release_room(room)?;
         }
-        let dir = self.task_dir(task);
+        let dir = self.room_dir(room);
         if fsops::exists(&dir)? {
             // After the release only `.atreon/` may remain; anything else
             // that appeared meanwhile stops the deletion.
@@ -758,7 +758,7 @@ impl Workspace {
             }
             std::fs::remove_dir_all(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
         }
-        self.store.delete_task(task)?;
+        self.store.delete_room(room)?;
         Ok(())
     }
 
@@ -766,14 +766,14 @@ impl Workspace {
     /// remove (already removed, or never created and absent).
     fn check_member(
         &self,
-        task: TaskId,
+        room: RoomId,
         member: &MemberRecord,
     ) -> Result<Option<crate::WorktreeCheck>, WorkspaceError> {
         if member.state == WorktreeState::Removed {
             return Ok(None);
         }
         let repo_path = self.repository_path(&member.repo_id);
-        let path = self.worktree_path(task, &member.repo_id);
+        let path = self.worktree_path(room, &member.repo_id);
         let registered = self.registered(&repo_path, &path)?;
         let expected = member.state != WorktreeState::Pending;
         if !expected && registered.is_none() && !fsops::exists(&path)? {
@@ -791,68 +791,68 @@ impl Workspace {
     }
 
     /// Removes every remaining worktree of a closed or `provision_failed`
-    /// task with normal `git worktree remove` (never `--force`).
+    /// room with normal `git worktree remove` (never `--force`).
     ///
     /// Each worktree is checked again just before its removal. If anything
-    /// blocks or fails, the task keeps its state, completed removals are
+    /// blocks or fails, the room keeps its state, completed removals are
     /// recorded, and a later call continues with the rest. Branches, base
     /// checkouts and `.atreon/` are never removed.
-    pub fn release_task(&mut self, task: TaskId) -> Result<TaskRecord, WorkspaceError> {
-        let plan = self.plan_release(task)?;
+    pub fn release_room(&mut self, room: RoomId) -> Result<RoomRecord, WorkspaceError> {
+        let plan = self.plan_release(room)?;
         if plan.is_blocked() {
             self.store
-                .set_task_error(task, Some(&plan.describe_blockers()))?;
+                .set_room_error(room, Some(&plan.describe_blockers()))?;
             return Err(WorkspaceError::ReleaseBlocked(Box::new(plan)));
         }
         let op = self
             .store
-            .begin_operation(OperationKind::Release, Some(task), None)?;
-        match self.release_steps(task) {
+            .begin_operation(OperationKind::Release, Some(room), None)?;
+        match self.release_steps(room) {
             Ok(()) => {
                 self.store
-                    .apply_task_event(task, TaskEvent::ReleaseCompleted, None)?;
+                    .apply_room_event(room, RoomEvent::ReleaseCompleted, None)?;
                 self.store.finish_operation(op, Ok(()))?;
-                self.task(task)
+                self.room(room)
             }
             Err(e) => {
                 let message = e.to_string();
-                self.store.set_task_error(task, Some(&message))?;
+                self.store.set_room_error(room, Some(&message))?;
                 self.store.finish_operation(op, Err(&message))?;
                 Err(e)
             }
         }
     }
 
-    fn release_steps(&mut self, task: TaskId) -> Result<(), WorkspaceError> {
-        let record = self.task(task)?;
+    fn release_steps(&mut self, room: RoomId) -> Result<(), WorkspaceError> {
+        let record = self.room(room)?;
         for member in &record.members {
-            let Some(check) = self.check_member(task, member)? else {
+            let Some(check) = self.check_member(room, member)? else {
                 continue;
             };
             if !check.blockers.is_empty() {
                 return Err(WorkspaceError::ReleaseBlocked(Box::new(ReleasePlan {
-                    task,
+                    room,
                     worktrees: vec![check],
                 })));
             }
             let repo_path = self.repository_path(&member.repo_id);
             let path = check.path;
             self.store
-                .set_worktree_state(task, &member.repo_id, WorktreeState::Removing)?;
+                .set_worktree_state(room, &member.repo_id, WorktreeState::Removing)?;
             let args: [&OsStr; 3] = ["worktree".as_ref(), "remove".as_ref(), path.as_os_str()];
             if let Err(e) = self.git.output(Some(&repo_path), &args) {
                 self.store
-                    .set_worktree_state(task, &member.repo_id, WorktreeState::Created)?;
+                    .set_worktree_state(room, &member.repo_id, WorktreeState::Created)?;
                 return Err(WorkspaceError::ReleaseFailed {
-                    task,
+                    room,
                     message: format!("{}: {e}", member.repo_id),
                 });
             }
             if self.registered(&repo_path, &path)?.is_some() || fsops::exists(&path)? {
                 self.store
-                    .set_worktree_state(task, &member.repo_id, WorktreeState::Created)?;
+                    .set_worktree_state(room, &member.repo_id, WorktreeState::Created)?;
                 return Err(WorkspaceError::ReleaseFailed {
-                    task,
+                    room,
                     message: format!(
                         "{}: git reported success but {} still exists",
                         member.repo_id,
@@ -861,7 +861,7 @@ impl Workspace {
                 });
             }
             self.store
-                .set_worktree_state(task, &member.repo_id, WorktreeState::Removed)?;
+                .set_worktree_state(room, &member.repo_id, WorktreeState::Removed)?;
         }
         Ok(())
     }
@@ -876,9 +876,9 @@ impl Workspace {
             match op.kind {
                 OperationKind::Clone => self.reconcile_clone(op.id, op.repo_id, &mut report)?,
                 OperationKind::Provision => {
-                    self.reconcile_provision(op.id, op.task_id, &mut report)?
+                    self.reconcile_provision(op.id, op.room_id, &mut report)?
                 }
-                OperationKind::Release => self.reconcile_release(op.id, op.task_id, &mut report)?,
+                OperationKind::Release => self.reconcile_release(op.id, op.room_id, &mut report)?,
             }
         }
         Ok(report)
@@ -912,28 +912,28 @@ impl Workspace {
     fn reconcile_provision(
         &mut self,
         op: OperationId,
-        task: Option<TaskId>,
+        room: Option<RoomId>,
         report: &mut ReconcileReport,
     ) -> Result<(), WorkspaceError> {
-        let Some(task) = task else {
+        let Some(room) = room else {
             self.store
-                .finish_operation(op, Err("interrupted; no task recorded"))?;
+                .finish_operation(op, Err("interrupted; no room recorded"))?;
             return Ok(());
         };
-        let record = self.task(task)?;
-        if record.state != TaskState::Provisioning {
+        let record = self.room(room)?;
+        if record.state != RoomState::Provisioning {
             self.store.finish_operation(op, Err("interrupted"))?;
             return Ok(());
         }
-        let mut complete = fsops::exists(&self.private_dir(task).join("handoff.json"))?;
+        let mut complete = fsops::exists(&self.private_dir(room).join("handoff.json"))?;
         for member in &record.members {
             let confirmed = match member.state {
-                WorktreeState::Created => self.verify_member(task, member, false).is_ok(),
+                WorktreeState::Created => self.verify_member(room, member, false).is_ok(),
                 WorktreeState::Pending => {
-                    let ok = self.verify_member(task, member, true).is_ok();
+                    let ok = self.verify_member(room, member, true).is_ok();
                     if ok {
                         self.store.set_worktree_state(
-                            task,
+                            room,
                             &member.repo_id,
                             WorktreeState::Created,
                         )?;
@@ -946,17 +946,17 @@ impl Workspace {
         }
         if complete {
             self.store
-                .apply_task_event(task, TaskEvent::ProvisionSucceeded, None)?;
+                .apply_room_event(room, RoomEvent::ProvisionSucceeded, None)?;
             self.store.finish_operation(op, Ok(()))?;
             report.actions.push(format!(
-                "task {task}: interrupted provisioning was complete; task is ready"
+                "room {room}: interrupted provisioning was complete; room is ready"
             ));
         } else {
             let message = "provisioning was interrupted; retry to create missing worktrees";
             self.store
-                .apply_task_event(task, TaskEvent::ProvisionFailed, Some(message))?;
+                .apply_room_event(room, RoomEvent::ProvisionFailed, Some(message))?;
             self.store.finish_operation(op, Err(message))?;
-            report.actions.push(format!("task {task}: {message}"));
+            report.actions.push(format!("room {room}: {message}"));
         }
         Ok(())
     }
@@ -964,21 +964,21 @@ impl Workspace {
     fn reconcile_release(
         &mut self,
         op: OperationId,
-        task: Option<TaskId>,
+        room: Option<RoomId>,
         report: &mut ReconcileReport,
     ) -> Result<(), WorkspaceError> {
-        let Some(task) = task else {
+        let Some(room) = room else {
             self.store
-                .finish_operation(op, Err("interrupted; no task recorded"))?;
+                .finish_operation(op, Err("interrupted; no room recorded"))?;
             return Ok(());
         };
-        let record = self.task(task)?;
+        let record = self.room(room)?;
         for member in &record.members {
             if member.state != WorktreeState::Removing {
                 continue;
             }
             let repo_path = self.repository_path(&member.repo_id);
-            let path = self.worktree_path(task, &member.repo_id);
+            let path = self.worktree_path(room, &member.repo_id);
             let gone = self.registered(&repo_path, &path)?.is_none() && !fsops::exists(&path)?;
             let state = if gone {
                 WorktreeState::Removed
@@ -986,29 +986,29 @@ impl Workspace {
                 WorktreeState::Created
             };
             self.store
-                .set_worktree_state(task, &member.repo_id, state)?;
+                .set_worktree_state(room, &member.repo_id, state)?;
             report.actions.push(format!(
-                "task {task}: interrupted removal of {} reconciled as {state}",
+                "room {room}: interrupted removal of {} reconciled as {state}",
                 member.repo_id
             ));
         }
-        let record = self.task(task)?;
+        let record = self.room(room)?;
         let mut remaining = false;
         for member in &record.members {
-            remaining |= self.check_member(task, member)?.is_some();
+            remaining |= self.check_member(room, member)?.is_some();
         }
         if !remaining && record.state.allows_release() {
             self.store
-                .apply_task_event(task, TaskEvent::ReleaseCompleted, None)?;
+                .apply_room_event(room, RoomEvent::ReleaseCompleted, None)?;
             self.store.finish_operation(op, Ok(()))?;
             report.actions.push(format!(
-                "task {task}: interrupted release was complete; task is released"
+                "room {room}: interrupted release was complete; room is released"
             ));
         } else {
             let message = "release was interrupted; run release again to continue";
-            self.store.set_task_error(task, Some(message))?;
+            self.store.set_room_error(room, Some(message))?;
             self.store.finish_operation(op, Err(message))?;
-            report.actions.push(format!("task {task}: {message}"));
+            report.actions.push(format!("room {room}: {message}"));
         }
         Ok(())
     }

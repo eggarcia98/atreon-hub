@@ -1,18 +1,18 @@
 <script lang="ts">
-  // New task: a name, a type, the branch every worktree gets, and the
+  // New room: a name, a type, the branch every worktree gets, and the
   // repositories with the ref each worktree starts from.
   import { onMount } from 'svelte';
   import {
     api,
     defaultBranch,
     errorMessage,
-    TASK_KINDS,
+    ROOM_KINDS,
     type Repository,
-    type TaskKind,
+    type RoomKind,
   } from './api';
-  import { refreshTasks } from './data.svelte';
+  import { refreshRooms } from './data.svelte';
   import Icon from './Icon.svelte';
-  import { go, openTask } from './router.svelte';
+  import { go, openRoom } from './router.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -22,11 +22,11 @@
   let busy = $state(false);
 
   let title = $state('');
-  let kind = $state<TaskKind>('feature');
+  let kind = $state<RoomKind>('feature');
   // A number input binds a number, or null when empty ("next in the sequence").
-  let taskId = $state<number | null>(null);
+  let roomId = $state<number | null>(null);
   const chosenId = $derived(
-    typeof taskId === 'number' && Number.isInteger(taskId) && taskId > 0 ? taskId : null,
+    typeof roomId === 'number' && Number.isInteger(roomId) && roomId > 0 ? roomId : null,
   );
   // The branch follows the type and name until the operator edits it.
   let branch = $state('');
@@ -36,7 +36,7 @@
     if (!branchEdited) branch = generatedBranch;
   });
 
-  const KIND_LABELS: Record<TaskKind, string> = {
+  const KIND_LABELS: Record<RoomKind, string> = {
     feature: 'Feature',
     bug: 'Bug',
     task: 'Task',
@@ -72,15 +72,15 @@
     busy = true;
     error = '';
     try {
-      const task = await api.createTask({
+      const room = await api.createRoom({
         title: title.trim(),
         kind,
         id: chosenId,
         branch: branchEdited ? branch.trim() || null : null,
         repositories: members,
       });
-      await refreshTasks();
-      openTask(task.id);
+      await refreshRooms();
+      openRoom(room.id);
     } catch (e) {
       error = errorMessage(e);
       busy = false;
@@ -98,15 +98,15 @@
 <svelte:window onkeydown={onkey} />
 
 <div class="backdrop" role="presentation" onclick={() => !busy && onclose()}></div>
-<div class="modal" role="dialog" aria-modal="true" aria-labelledby="new-task-title">
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="new-room-title">
 <form onsubmit={create}>
   <div class="head">
-    <h2 id="new-task-title">New task</h2>
+    <h2 id="new-room-title">New room</h2>
     <button type="button" class="icon" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
   </div>
 
   {#if loaded && readyRepos.length === 0}
-    <p class="muted">Clone a repository first; every task works on one or more of them.</p>
+    <p class="muted">Clone a repository first; every room works on one or more of them.</p>
     <div class="modal-actions">
       <button type="button" onclick={onclose}>Cancel</button>
       <button
@@ -129,7 +129,7 @@
       <fieldset>
         <legend>Type</legend>
         <div class="segmented" role="radiogroup">
-          {#each TASK_KINDS as k (k)}
+          {#each ROOM_KINDS as k (k)}
             <label class:on={kind === k}>
               <input type="radio" name="kind" value={k} bind:group={kind} />
               {KIND_LABELS[k]}
@@ -139,7 +139,7 @@
       </fieldset>
       <label class="id">
         ID
-        <input bind:value={taskId} type="number" min="1" step="1" placeholder="Next" />
+        <input bind:value={roomId} type="number" min="1" step="1" placeholder="Next" />
       </label>
     </div>
 
@@ -216,7 +216,7 @@
     <div class="modal-actions">
       <button type="button" onclick={onclose} disabled={busy}>Cancel</button>
       <button class="primary" disabled={busy || !title.trim() || members.length === 0}>
-        {busy ? 'Creating worktrees…' : 'Create task'}
+        {busy ? 'Creating worktrees…' : 'Create room'}
       </button>
     </div>
   {/if}

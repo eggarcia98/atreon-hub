@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use atreon_store::{MemberRecord, RepositoryRecord, RunRecord, TaskRecord};
+use atreon_store::{MemberRecord, RepositoryRecord, RoomRecord, RunRecord};
 use atreon_workspace::{ReleasePlan, Workspace};
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +33,7 @@ pub(crate) struct RepositoryDto {
     pub state: String,
     pub last_error: Option<String>,
     pub created_at: String,
-    /// The remote's default branch (`origin/HEAD`), used as a new task's
+    /// The remote's default branch (`origin/HEAD`), used as a new room's
     /// default base ref.
     pub default_base: Option<String>,
 }
@@ -77,7 +77,7 @@ pub(crate) struct MemberDto {
 }
 
 #[derive(Serialize)]
-pub(crate) struct TaskDto {
+pub(crate) struct RoomDto {
     pub id: u64,
     pub title: String,
     pub kind: String,
@@ -92,8 +92,8 @@ pub(crate) struct TaskDto {
     pub active_console: Option<String>,
 }
 
-impl TaskDto {
-    pub fn new(ws: &Workspace, t: TaskRecord) -> Result<Self, atreon_store::StoreError> {
+impl RoomDto {
+    pub fn new(ws: &Workspace, t: RoomRecord) -> Result<Self, atreon_store::StoreError> {
         let active_run = ws.store().active_run(t.id)?.map(|r| r.to_string());
         let active_console = ws.store().active_console(t.id)?.map(|r| r.to_string());
         let members = t
@@ -127,7 +127,7 @@ impl TaskDto {
 pub(crate) struct RunDto {
     pub id: String,
     pub session_id: String,
-    pub task_id: u64,
+    pub room_id: u64,
     pub state: String,
     pub program: String,
     pub cwd: String,
@@ -164,7 +164,7 @@ impl From<RunRecord> for RunDto {
         Self {
             id: r.id.to_string(),
             session_id: r.session_id.to_string(),
-            task_id: r.task_id.get(),
+            room_id: r.room_id.get(),
             state: r.state.to_string(),
             program: r.program,
             cwd: r.cwd,
@@ -192,7 +192,7 @@ pub(crate) struct WorktreeCheckDto {
 
 #[derive(Serialize)]
 pub(crate) struct ReleasePlanDto {
-    pub task_id: u64,
+    pub room_id: u64,
     pub blocked: bool,
     pub worktrees: Vec<WorktreeCheckDto>,
 }
@@ -201,7 +201,7 @@ impl From<ReleasePlan> for ReleasePlanDto {
     fn from(p: ReleasePlan) -> Self {
         let display = |p: &Path| p.display().to_string();
         Self {
-            task_id: p.task.get(),
+            room_id: p.room.get(),
             blocked: p.is_blocked(),
             worktrees: p
                 .worktrees
@@ -217,10 +217,10 @@ impl From<ReleasePlan> for ReleasePlanDto {
     }
 }
 
-/// What deleting a task would remove and keep, and what blocks it.
+/// What deleting a room would remove and keep, and what blocks it.
 #[derive(Serialize)]
 pub(crate) struct DeletePlanDto {
-    pub task_id: u64,
+    pub room_id: u64,
     pub title: String,
     pub state: String,
     pub blocked: bool,
@@ -243,8 +243,8 @@ pub(crate) struct BranchDto {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DeleteTask {
-    /// Must be the task ID, as typed by the operator.
+pub(crate) struct DeleteRoom {
+    /// Must be the room ID, as typed by the operator.
     pub confirm: String,
 }
 
@@ -269,20 +269,20 @@ pub(crate) struct RetryClone {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct TaskMember {
+pub(crate) struct RoomMember {
     pub repo_id: String,
     pub base_ref: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CreateTask {
+pub(crate) struct CreateRoom {
     pub title: String,
-    pub repositories: Vec<TaskMember>,
-    /// An explicit task ID; the next free one when absent.
+    pub repositories: Vec<RoomMember>,
+    /// An explicit room ID; the next free one when absent.
     #[serde(default)]
     pub id: Option<u64>,
-    /// `feature` (default), `bug`, `task` or `hotfix`.
+    /// `feature` (default), `bug`, `room` or `hotfix`.
     #[serde(default)]
     pub kind: Option<String>,
     /// The branch of every worktree; `<kind prefix>/<title slug>` when
@@ -298,7 +298,7 @@ pub(crate) struct Launch {
     /// Required for a new session; must match the session when resuming.
     #[serde(default)]
     pub anchor: Option<String>,
-    /// `task` (default: every task worktree) or `anchor` (only the anchor).
+    /// `room` (default: every room worktree) or `anchor` (only the anchor).
     #[serde(default)]
     pub scope: Option<String>,
     /// Continue this session (native resume) instead of starting a new one.
@@ -319,7 +319,7 @@ pub(crate) struct Launch {
     pub handoff_describe_repositories: bool,
 }
 
-/// Opens the task's console: a shell in one of its worktrees, beside the
+/// Opens the room's console: a shell in one of its worktrees, beside the
 /// agent.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -478,7 +478,7 @@ pub(crate) struct HandoffPreviewRequest {
     pub resume_session: Option<String>,
     #[serde(default)]
     pub scope: Option<String>,
-    /// List every task worktree with its path and say they work together.
+    /// List every room worktree with its path and say they work together.
     #[serde(default)]
     pub describe_repositories: bool,
 }

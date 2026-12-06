@@ -92,7 +92,7 @@
       repo.state === 'ready'
         ? `This deletes its base checkout (repositories/${repo.id}) on the server.`
         : 'This also deletes anything the failed clone left on the server.';
-    if (!confirm(`Remove ${repo.id} from the catalog? ${what} Tasks that use it block the removal.`))
+    if (!confirm(`Remove ${repo.id} from the catalog? ${what} Rooms that use it block the removal.`))
       return;
     busy = true;
     error = '';
@@ -115,7 +115,7 @@
   <div class="page-head">
     <div>
       <h1>Repositories</h1>
-      <p>Base checkouts on the server. Tasks create their worktrees from these; fetching never changes them.</p>
+      <p>Base checkouts on the server. Rooms create their worktrees from these; fetching never changes them.</p>
     </div>
     <div class="actions">
       {#if !adding}

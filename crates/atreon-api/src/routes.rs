@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use crate::dto::{SignInDto, StartSignIn};
 use atreon_adapters::{ClaudeCode, Prompts, SessionMode};
-use atreon_core::{RepoId, RunId, SessionId, SessionScope, TaskId, TaskKind};
+use atreon_core::{RepoId, RoomId, RoomKind, RunId, SessionId, SessionScope};
 use atreon_runtime::{LaunchRequest, Launched, SignInRequest, TermSize};
-use atreon_workspace::{MemberRequest, TaskRequest};
+use atreon_workspace::{MemberRequest, RoomRequest};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
@@ -15,10 +15,10 @@ use axum::{Json, Router, middleware};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dto::{
-    BranchDto, CreateRepository, CreateSkill, CreateTask, CreatedSkillDto, DeletePlanDto,
-    DeleteSkill, DeleteTask, InstanceDto, Launch, OpenConsole, ReleasePlanDto, RepositoryDto,
-    RetryClone, RunDto, SessionDto, SkillChangeDto, SkillDetailDto, SkillDto, SkillRootDto,
-    SkillsDto, TaskDto, ToolDto, UpdateSkill,
+    BranchDto, CreateRepository, CreateRoom, CreateSkill, CreatedSkillDto, DeletePlanDto,
+    DeleteRoom, DeleteSkill, InstanceDto, Launch, OpenConsole, ReleasePlanDto, RepositoryDto,
+    RetryClone, RoomDto, RunDto, SessionDto, SkillChangeDto, SkillDetailDto, SkillDto,
+    SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
 };
 use crate::state::StateInner;
 use crate::{ApiError, AppState, auth, findings, terminal};
@@ -33,34 +33,34 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/repositories/{id}", delete(remove_repository))
         .route("/repositories/{id}/fetch", post(fetch_repository))
         .route("/repositories/{id}/retry", post(retry_clone))
-        .route("/tasks", get(list_tasks).post(create_task))
+        .route("/rooms", get(list_rooms).post(create_room))
         .route("/activity", get(activity))
         .route("/pull-requests", get(pull_requests))
-        .route("/tasks/{id}", get(get_task).delete(delete_task))
-        .route("/tasks/{id}/delete-plan", get(delete_plan))
-        .route("/tasks/{id}/close", post(close_task))
-        .route("/tasks/{id}/reopen", post(reopen_task))
-        .route("/tasks/{id}/retry", post(retry_task))
-        .route("/tasks/{id}/release-plan", get(release_plan))
-        .route("/tasks/{id}/release", post(release_task))
-        .route("/tasks/{id}/runs", get(list_runs).post(launch))
-        .route("/tasks/{id}/sessions", get(list_sessions))
-        .route("/tasks/{id}/sessions/titles", get(session_titles))
-        .route("/tasks/{id}/console", post(open_console))
+        .route("/rooms/{id}", get(get_room).delete(delete_room))
+        .route("/rooms/{id}/delete-plan", get(delete_plan))
+        .route("/rooms/{id}/close", post(close_room))
+        .route("/rooms/{id}/reopen", post(reopen_room))
+        .route("/rooms/{id}/retry", post(retry_room))
+        .route("/rooms/{id}/release-plan", get(release_plan))
+        .route("/rooms/{id}/release", post(release_room))
+        .route("/rooms/{id}/runs", get(list_runs).post(launch))
+        .route("/rooms/{id}/sessions", get(list_sessions))
+        .route("/rooms/{id}/sessions/titles", get(session_titles))
+        .route("/rooms/{id}/console", post(open_console))
         .route(
-            "/tasks/{id}/findings",
+            "/rooms/{id}/findings",
             get(findings::list_findings).post(findings::create_finding),
         )
         .route(
-            "/tasks/{id}/findings/{finding}/status",
+            "/rooms/{id}/findings/{finding}/status",
             post(findings::set_finding_status),
         )
         .route(
-            "/tasks/{id}/handoff",
+            "/rooms/{id}/handoff",
             get(findings::get_handoff).put(findings::save_handoff),
         )
         .route(
-            "/tasks/{id}/handoff/preview",
+            "/rooms/{id}/handoff/preview",
             post(findings::preview_handoff),
         )
         .route("/tools", get(list_tools))
@@ -120,18 +120,18 @@ where
         .map_err(|e| ApiError::internal(format!("request task failed: {e}")))?
 }
 
-pub(crate) fn task_id(id: u64) -> Result<TaskId, ApiError> {
-    TaskId::new(id).map_err(|e| ApiError::invalid(e.to_string()))
+pub(crate) fn room_id(id: u64) -> Result<RoomId, ApiError> {
+    RoomId::new(id).map_err(|e| ApiError::invalid(e.to_string()))
 }
 
 pub(crate) fn repo_id(id: &str) -> Result<RepoId, ApiError> {
     RepoId::new(id).map_err(|e| ApiError::invalid(e.to_string()))
 }
 
-/// `task` (the default) or `anchor`.
+/// `room` (the default) or `anchor`.
 pub(crate) fn parse_scope(raw: Option<&str>) -> Result<SessionScope, ApiError> {
     match raw {
-        None => Ok(SessionScope::Task),
+        None => Ok(SessionScope::Room),
         Some(raw) => raw
             .parse()
             .map_err(|e: atreon_core::UnknownState| ApiError::invalid(e.to_string())),
@@ -143,10 +143,10 @@ fn run_id(id: &str) -> Result<RunId, ApiError> {
         .map_err(|e: atreon_core::IdError| ApiError::invalid(e.to_string()))
 }
 
-fn task_dto(inner: &StateInner, task: TaskId) -> Result<TaskDto, ApiError> {
+fn room_dto(inner: &StateInner, room: RoomId) -> Result<RoomDto, ApiError> {
     let ws = inner.workspace();
-    let record = ws.task(task)?;
-    Ok(TaskDto::new(&ws, record)?)
+    let record = ws.room(room)?;
+    Ok(RoomDto::new(&ws, record)?)
 }
 
 // ----- instance --------------------------------------------------------------
@@ -230,14 +230,14 @@ async fn fetch_repository(
     .await
 }
 
-// ----- tasks -------------------------------------------------------------------
+// ----- rooms -------------------------------------------------------------------
 
-async fn list_tasks(State(state): State<AppState>) -> Result<Json<Vec<TaskDto>>, ApiError> {
+async fn list_rooms(State(state): State<AppState>) -> Result<Json<Vec<RoomDto>>, ApiError> {
     blocking(&state, |inner| {
         let ws = inner.workspace();
         let mut out = Vec::new();
-        for task in ws.tasks()? {
-            out.push(TaskDto::new(&ws, task)?);
+        for room in ws.rooms()? {
+            out.push(RoomDto::new(&ws, room)?);
         }
         Ok(Json(out))
     })
@@ -261,7 +261,7 @@ async fn activity(
     .await
 }
 
-/// The newest pull request of every existing task worktree's branch, read
+/// The newest pull request of every existing room worktree's branch, read
 /// with `gh` (see `github.rs`).
 async fn pull_requests(
     State(state): State<AppState>,
@@ -269,14 +269,14 @@ async fn pull_requests(
     blocking(&state, |inner| {
         let lookups: Vec<_> = {
             let ws = inner.workspace();
-            ws.tasks()?
+            ws.rooms()?
                 .into_iter()
                 .flat_map(|t| {
                     let ws = &ws;
                     t.members.into_iter().filter_map(move |m| {
                         let worktree = ws.worktree_path(t.id, &m.repo_id);
                         worktree.is_dir().then(|| crate::github::Lookup {
-                            task: t.id.get(),
+                            room: t.id.get(),
                             repo_id: m.repo_id.to_string(),
                             branch: m.branch,
                             worktree,
@@ -293,10 +293,10 @@ async fn pull_requests(
     .await
 }
 
-async fn create_task(
+async fn create_room(
     State(state): State<AppState>,
-    Json(body): Json<CreateTask>,
-) -> Result<(StatusCode, Json<TaskDto>), ApiError> {
+    Json(body): Json<CreateRoom>,
+) -> Result<(StatusCode, Json<RoomDto>), ApiError> {
     blocking(&state, move |inner| {
         let members = body
             .repositories
@@ -308,42 +308,42 @@ async fn create_task(
                 })
             })
             .collect::<Result<Vec<_>, ApiError>>()?;
-        let request = TaskRequest {
-            id: body.id.map(task_id).transpose()?,
+        let request = RoomRequest {
+            id: body.id.map(room_id).transpose()?,
             title: body.title,
             kind: match body.kind.as_deref() {
-                None | Some("") => TaskKind::Feature,
+                None | Some("") => RoomKind::Feature,
                 Some(kind) => kind
                     .parse()
                     .map_err(|e: atreon_core::UnknownState| ApiError::invalid(e.to_string()))?,
             },
             branch: body.branch,
         };
-        let task = inner.workspace().create_task_with(&request, &members)?;
-        Ok((StatusCode::CREATED, Json(task_dto(inner, task.id)?)))
+        let room = inner.workspace().create_room_with(&request, &members)?;
+        Ok((StatusCode::CREATED, Json(room_dto(inner, room.id)?)))
     })
     .await
 }
 
-async fn get_task(
+async fn get_room(
     State(state): State<AppState>,
     Path(id): Path<u64>,
-) -> Result<Json<TaskDto>, ApiError> {
+) -> Result<Json<RoomDto>, ApiError> {
     blocking(&state, move |inner| {
-        Ok(Json(task_dto(inner, task_id(id)?)?))
+        Ok(Json(room_dto(inner, room_id(id)?)?))
     })
     .await
 }
 
 fn delete_plan_dto(
     ws: &atreon_workspace::Workspace,
-    task: TaskId,
+    room: RoomId,
 ) -> Result<DeletePlanDto, ApiError> {
-    let record = ws.task(task)?;
-    let plan = ws.plan_delete(task)?;
+    let record = ws.room(room)?;
+    let plan = ws.plan_delete(room)?;
     let members: Vec<RepoId> = record.members.iter().map(|m| m.repo_id.clone()).collect();
     let findings = ws
-        .task_files(task)
+        .room_files(room)
         .findings(&members)
         .map(|f| f.len())
         .unwrap_or(0);
@@ -357,15 +357,15 @@ fn delete_plan_dto(
     };
     let release: ReleasePlanDto = plan.release.into();
     Ok(DeletePlanDto {
-        task_id: task.get(),
+        room_id: room.get(),
         title: record.title.clone(),
         state: record.state.to_string(),
         blocked: !blockers.is_empty(),
         blockers,
         worktrees: release.worktrees,
         findings,
-        sessions: ws.store().sessions_for_task(task)?.len(),
-        runs: ws.store().runs_for_task(task)?.len(),
+        sessions: ws.store().sessions_for_room(room)?.len(),
+        runs: ws.store().runs_for_room(room)?.len(),
         branches: record
             .members
             .iter()
@@ -382,61 +382,61 @@ async fn delete_plan(
     Path(id): Path<u64>,
 ) -> Result<Json<DeletePlanDto>, ApiError> {
     blocking(&state, move |inner| {
-        Ok(Json(delete_plan_dto(&inner.workspace(), task_id(id)?)?))
+        Ok(Json(delete_plan_dto(&inner.workspace(), room_id(id)?)?))
     })
     .await
 }
 
-async fn delete_task(
+async fn delete_room(
     State(state): State<AppState>,
     Path(id): Path<u64>,
-    Json(body): Json<DeleteTask>,
+    Json(body): Json<DeleteRoom>,
 ) -> Result<StatusCode, ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
-        if body.confirm.trim() != task.to_string() {
+        let room = room_id(id)?;
+        if body.confirm.trim() != room.to_string() {
             return Err(ApiError::invalid(format!(
-                "type the task ID ({task}) to confirm the deletion"
+                "type the room ID ({room}) to confirm the deletion"
             )));
         }
-        inner.workspace().delete_task(task)?;
+        inner.workspace().delete_room(room)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
 }
 
-async fn close_task(
+async fn close_room(
     State(state): State<AppState>,
     Path(id): Path<u64>,
-) -> Result<Json<TaskDto>, ApiError> {
+) -> Result<Json<RoomDto>, ApiError> {
     blocking(&state, move |inner| {
-        let id = task_id(id)?;
-        inner.workspace().close_task(id)?;
-        Ok(Json(task_dto(inner, id)?))
+        let id = room_id(id)?;
+        inner.workspace().close_room(id)?;
+        Ok(Json(room_dto(inner, id)?))
     })
     .await
 }
 
-async fn reopen_task(
+async fn reopen_room(
     State(state): State<AppState>,
     Path(id): Path<u64>,
-) -> Result<Json<TaskDto>, ApiError> {
+) -> Result<Json<RoomDto>, ApiError> {
     blocking(&state, move |inner| {
-        let id = task_id(id)?;
-        inner.workspace().reopen_task(id)?;
-        Ok(Json(task_dto(inner, id)?))
+        let id = room_id(id)?;
+        inner.workspace().reopen_room(id)?;
+        Ok(Json(room_dto(inner, id)?))
     })
     .await
 }
 
-async fn retry_task(
+async fn retry_room(
     State(state): State<AppState>,
     Path(id): Path<u64>,
-) -> Result<Json<TaskDto>, ApiError> {
+) -> Result<Json<RoomDto>, ApiError> {
     blocking(&state, move |inner| {
-        let id = task_id(id)?;
+        let id = room_id(id)?;
         inner.workspace().retry_provision(id)?;
-        Ok(Json(task_dto(inner, id)?))
+        Ok(Json(room_dto(inner, id)?))
     })
     .await
 }
@@ -446,20 +446,20 @@ async fn release_plan(
     Path(id): Path<u64>,
 ) -> Result<Json<ReleasePlanDto>, ApiError> {
     blocking(&state, move |inner| {
-        let plan = inner.workspace().plan_release(task_id(id)?)?;
+        let plan = inner.workspace().plan_release(room_id(id)?)?;
         Ok(Json(plan.into()))
     })
     .await
 }
 
-async fn release_task(
+async fn release_room(
     State(state): State<AppState>,
     Path(id): Path<u64>,
-) -> Result<Json<TaskDto>, ApiError> {
+) -> Result<Json<RoomDto>, ApiError> {
     blocking(&state, move |inner| {
-        let id = task_id(id)?;
-        inner.workspace().release_task(id)?;
-        Ok(Json(task_dto(inner, id)?))
+        let id = room_id(id)?;
+        inner.workspace().release_room(id)?;
+        Ok(Json(room_dto(inner, id)?))
     })
     .await
 }
@@ -471,10 +471,10 @@ async fn list_runs(
     Path(id): Path<u64>,
 ) -> Result<Json<Vec<RunDto>>, ApiError> {
     blocking(&state, move |inner| {
-        let id = task_id(id)?;
+        let id = room_id(id)?;
         let ws = inner.workspace();
-        ws.task(id)?;
-        let runs = ws.store().runs_for_task(id)?;
+        ws.room(id)?;
+        let runs = ws.store().runs_for_room(id)?;
         Ok(Json(runs.into_iter().map(Into::into).collect()))
     })
     .await
@@ -495,10 +495,10 @@ fn launch_blocking(
     id: u64,
     body: Launch,
 ) -> Result<(StatusCode, Json<RunDto>), ApiError> {
-    let task = task_id(id)?;
+    let room = room_id(id)?;
     let size = TermSize::new(body.rows, body.cols)?;
     let ws = inner.workspace();
-    let record = ws.task(task)?;
+    let record = ws.room(room)?;
 
     // New session, or the exact session to resume.
     let resume = match body.resume_session.as_deref() {
@@ -509,12 +509,12 @@ fn launch_blocking(
             let session = ws
                 .store()
                 .session(sid)?
-                .filter(|s| s.task_id == task)
+                .filter(|s| s.room_id == room)
                 .ok_or_else(|| {
                     ApiError::new(
                         StatusCode::NOT_FOUND,
                         "not_found",
-                        "no such session in this task",
+                        "no such session in this room",
                     )
                 })?;
             if session.tool != body.tool {
@@ -551,16 +551,16 @@ fn launch_blocking(
         (None, raw) => parse_scope(raw)?,
     };
 
-    // The anchor and, for a task-wide scope, every other worktree are
+    // The anchor and, for a room-wide scope, every other worktree are
     // verified against the registry and Git before use.
-    let cwd = ws.launch_dir(task, &anchor)?;
+    let cwd = ws.launch_dir(room, &anchor)?;
     let extra_dirs = match scope {
         SessionScope::Anchor => Vec::new(),
-        SessionScope::Task => record
+        SessionScope::Room => record
             .members
             .iter()
             .filter(|m| m.repo_id != anchor)
-            .map(|m| ws.launch_dir(task, &m.repo_id))
+            .map(|m| ws.launch_dir(room, &m.repo_id))
             .collect::<Result<Vec<_>, _>>()?,
     };
 
@@ -569,7 +569,7 @@ fn launch_blocking(
     let initial = match body.handoff_prompt.as_deref() {
         Some(confirmed) => Some(findings::confirmed_handoff(
             &ws,
-            task,
+            room,
             &body.tool,
             &anchor,
             scope,
@@ -582,7 +582,7 @@ fn launch_blocking(
     let append_system = match &inner.tools.agent_cli {
         Some(cli) if body.agent_instructions => Some(atreon_findings::agent_instructions(
             &cli.program,
-            task,
+            room,
             &members,
         )),
         _ => None,
@@ -725,7 +725,7 @@ fn launch_blocking(
     }
 
     let launched = inner.supervisor.launch(LaunchRequest {
-        task,
+        room,
         tool: body.tool.clone(),
         anchor,
         scope,
@@ -759,19 +759,19 @@ async fn open_console(
     blocking(&state, move |inner| open_console_blocking(inner, id, body)).await
 }
 
-/// Starts the task's console: the login shell in one verified task
+/// Starts the room's console: the login shell in one verified room
 /// worktree, recorded as its own session. It runs beside the agent run; a
-/// task has at most one of each.
+/// room has at most one of each.
 fn open_console_blocking(
     inner: &StateInner,
     id: u64,
     body: OpenConsole,
 ) -> Result<(StatusCode, Json<RunDto>), ApiError> {
-    let task = task_id(id)?;
+    let room = room_id(id)?;
     let size = TermSize::new(body.rows, body.cols)?;
     let anchor = repo_id(&body.anchor)?;
     let ws = inner.workspace();
-    let cwd = ws.launch_dir(task, &anchor)?;
+    let cwd = ws.launch_dir(room, &anchor)?;
     let mode = SessionMode::New {
         native_id: String::new(),
     };
@@ -786,7 +786,7 @@ fn open_console_blocking(
             .push(("ATREON_CONFIG".into(), cli.config.clone().into_os_string()));
     }
     let launched = inner.supervisor.launch(LaunchRequest {
-        task,
+        room,
         tool: atreon_adapters::SHELL.into(),
         anchor,
         scope: SessionScope::Anchor,
@@ -988,7 +988,7 @@ fn sign_in_dto(inner: &StateInner, name: &str) -> Result<SignInDto, ApiError> {
 }
 
 /// Starts an agent's native sign-in in a terminal of its own, in the
-/// service user's home and outside any task. The agent writes its
+/// service user's home and outside any room. The agent writes its
 /// credentials itself; the hub never reads them. Returns the running one
 /// if there is one.
 async fn start_sign_in(
@@ -1089,11 +1089,11 @@ async fn list_sessions(
     Path(id): Path<u64>,
 ) -> Result<Json<Vec<SessionDto>>, ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
+        let room = room_id(id)?;
         let ws = inner.workspace();
-        ws.task(task)?;
-        let runs = ws.store().runs_for_task(task)?;
-        let sessions = ws.store().sessions_for_task(task)?;
+        ws.room(room)?;
+        let runs = ws.store().runs_for_room(room)?;
+        let sessions = ws.store().sessions_for_room(room)?;
         let out = sessions
             .into_iter()
             .map(|s| {
@@ -1116,7 +1116,7 @@ async fn list_sessions(
     .await
 }
 
-/// The title each agent gave its conversations in this task, by session
+/// The title each agent gave its conversations in this room, by session
 /// ID, read from the agents' own records (see each adapter). Separate from
 /// the session list because OpenCode is asked with a command. Sessions
 /// without a title are left out.
@@ -1125,17 +1125,17 @@ async fn session_titles(
     Path(id): Path<u64>,
 ) -> Result<Json<std::collections::BTreeMap<String, String>>, ApiError> {
     blocking(&state, move |inner| {
-        let task = task_id(id)?;
+        let room = room_id(id)?;
         // Read the catalog under the lock, the agents' records without it.
         let linked: Vec<_> = {
             let ws = inner.workspace();
-            ws.task(task)?;
+            ws.room(room)?;
             ws.store()
-                .sessions_for_task(task)?
+                .sessions_for_room(room)?
                 .into_iter()
                 .filter_map(|s| {
                     let native = s.native_session_id?;
-                    let cwd = ws.worktree_path(task, &s.anchor_repo);
+                    let cwd = ws.worktree_path(room, &s.anchor_repo);
                     Some((s.id.to_string(), s.tool, native, cwd, s.created_at))
                 })
                 .collect()

@@ -9,14 +9,14 @@
     type FindingStatus,
     type FindingType,
     type Severity,
-    type Task,
+    type Room,
   } from './api';
 
   let {
-    task,
+    room,
     findings,
     onchange,
-  }: { task: Task; findings: Findings; onchange: () => Promise<void> } = $props();
+  }: { room: Room; findings: Findings; onchange: () => Promise<void> } = $props();
 
   let error = $state('');
   let busy = $state(false);
@@ -32,7 +32,7 @@
   let action = $state('');
 
   function startAdding() {
-    repository = repository || task.members[0]?.repo_id || '';
+    repository = repository || room.members[0]?.repo_id || '';
     adding = true;
   }
 
@@ -53,7 +53,7 @@
 
   async function add() {
     const done = await run(() =>
-      api.createFinding(task.id, {
+      api.createFinding(room.id, {
         repository,
         type,
         severity,
@@ -70,7 +70,7 @@
   }
 
   function setStatus(id: string, status: FindingStatus) {
-    void run(() => api.setFindingStatus(task.id, id, status));
+    void run(() => api.setFindingStatus(room.id, id, status));
   }
 </script>
 
@@ -87,7 +87,7 @@
         <label>
           Repository
           <select bind:value={repository}>
-            {#each task.members as m (m.repo_id)}<option value={m.repo_id}>{m.repo_id}</option>{/each}
+            {#each room.members as m (m.repo_id)}<option value={m.repo_id}>{m.repo_id}</option>{/each}
           </select>
         </label>
         <label>

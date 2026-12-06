@@ -1,16 +1,16 @@
-//! `atreon task ...`.
+//! `atreon room ...`.
 
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use atreon_core::{RepoId, TaskId};
-use atreon_store::TaskRecord;
-use atreon_workspace::{MemberRequest, ReleasePlan, TaskRequest, Workspace};
+use atreon_core::{RepoId, RoomId};
+use atreon_store::RoomRecord;
+use atreon_workspace::{MemberRequest, ReleasePlan, RoomRequest, Workspace};
 
-use crate::TaskCommand;
+use crate::RoomCommand;
 
-fn task_id(id: u64) -> Result<TaskId> {
-    TaskId::new(id).context("invalid task ID")
+fn room_id(id: u64) -> Result<RoomId> {
+    RoomId::new(id).context("invalid room ID")
 }
 
 /// `<repo-id>=<ref>`, or `<repo-id>` alone for the repository's default
@@ -33,18 +33,18 @@ fn parse_member(ws: &Workspace, spec: &str) -> Result<MemberRequest> {
     Ok(MemberRequest { repo_id, base_ref })
 }
 
-fn print_task(ws: &Workspace, task: &TaskRecord) {
-    println!("Task {}: {}", task.id, task.title);
-    println!("  kind:    {}", task.kind);
-    println!("  state:   {}", task.state);
-    println!("  created: {}", task.created_at);
-    if let Some(err) = &task.last_error {
+fn print_room(ws: &Workspace, room: &RoomRecord) {
+    println!("Room {}: {}", room.id, room.title);
+    println!("  kind:    {}", room.kind);
+    println!("  state:   {}", room.state);
+    println!("  created: {}", room.created_at);
+    if let Some(err) = &room.last_error {
         println!("  last error:");
         for line in err.lines() {
             println!("    {line}");
         }
     }
-    for m in &task.members {
+    for m in &room.members {
         println!(
             "  - {}  {}  branch {}  base {} ({})",
             m.repo_id,
@@ -53,7 +53,7 @@ fn print_task(ws: &Workspace, task: &TaskRecord) {
             m.base_ref,
             &m.base_commit[..m.base_commit.len().min(12)]
         );
-        println!("      {}", ws.worktree_path(task.id, &m.repo_id).display());
+        println!("      {}", ws.worktree_path(room.id, &m.repo_id).display());
     }
 }
 
@@ -79,9 +79,9 @@ fn print_plan(plan: &ReleasePlan) {
     }
 }
 
-pub fn run(ws: &mut Workspace, cmd: TaskCommand) -> Result<ExitCode> {
+pub fn run(ws: &mut Workspace, cmd: RoomCommand) -> Result<ExitCode> {
     match cmd {
-        TaskCommand::Create {
+        RoomCommand::Create {
             title,
             id,
             kind,
@@ -92,46 +92,46 @@ pub fn run(ws: &mut Workspace, cmd: TaskCommand) -> Result<ExitCode> {
                 .iter()
                 .map(|s| parse_member(ws, s))
                 .collect::<Result<Vec<_>>>()?;
-            let request = TaskRequest {
-                id: id.map(task_id).transpose()?,
+            let request = RoomRequest {
+                id: id.map(room_id).transpose()?,
                 title,
                 kind,
                 branch,
             };
-            let task = ws.create_task_with(&request, &members)?;
-            print_task(ws, &task);
+            let room = ws.create_room_with(&request, &members)?;
+            print_room(ws, &room);
         }
-        TaskCommand::List => {
-            let tasks = ws.tasks()?;
-            if tasks.is_empty() {
-                println!("No tasks.");
+        RoomCommand::List => {
+            let rooms = ws.rooms()?;
+            if rooms.is_empty() {
+                println!("No rooms.");
             }
-            for task in tasks {
-                let repos: Vec<_> = task.members.iter().map(|m| m.repo_id.as_str()).collect();
+            for room in rooms {
+                let repos: Vec<_> = room.members.iter().map(|m| m.repo_id.as_str()).collect();
                 println!(
                     "{:>5}  {:<16}  {}  [{}]",
-                    task.id,
-                    task.state.as_str(),
-                    task.title,
+                    room.id,
+                    room.state.as_str(),
+                    room.title,
                     repos.join(", ")
                 );
             }
         }
-        TaskCommand::Show { id } => print_task(ws, &ws.task(task_id(id)?)?),
-        TaskCommand::Retry { id } => {
-            let task = ws.retry_provision(task_id(id)?)?;
-            print_task(ws, &task);
+        RoomCommand::Show { id } => print_room(ws, &ws.room(room_id(id)?)?),
+        RoomCommand::Retry { id } => {
+            let room = ws.retry_provision(room_id(id)?)?;
+            print_room(ws, &room);
         }
-        TaskCommand::Close { id } => {
-            let task = ws.close_task(task_id(id)?)?;
-            println!("Task {} closed. Worktrees are kept.", task.id);
+        RoomCommand::Close { id } => {
+            let room = ws.close_room(room_id(id)?)?;
+            println!("Room {} closed. Worktrees are kept.", room.id);
         }
-        TaskCommand::Reopen { id } => {
-            let task = ws.reopen_task(task_id(id)?)?;
-            println!("Task {} reopened.", task.id);
+        RoomCommand::Reopen { id } => {
+            let room = ws.reopen_room(room_id(id)?)?;
+            println!("Room {} reopened.", room.id);
         }
-        TaskCommand::Delete { id, confirm } => {
-            let id = task_id(id)?;
+        RoomCommand::Delete { id, confirm } => {
+            let id = room_id(id)?;
             let plan = ws.plan_delete(id)?;
             print_plan(&plan.release);
             if plan.is_blocked() {
@@ -139,24 +139,24 @@ pub fn run(ws: &mut Workspace, cmd: TaskCommand) -> Result<ExitCode> {
                 println!("{}", plan.describe_blockers());
                 return Ok(ExitCode::FAILURE);
             }
-            let task = ws.task(id)?;
-            for m in &task.members {
+            let room = ws.room(id)?;
+            for m in &room.members {
                 println!("  keeps branch {} in {}", m.branch, m.repo_id);
             }
             if !confirm {
                 println!(
-                    "This deletes task {id}, its findings, handoff, terminal logs and history. \
+                    "This deletes room {id}, its findings, handoff, terminal logs and history. \
                      Run again with --confirm to delete."
                 );
                 return Ok(ExitCode::SUCCESS);
             }
-            ws.delete_task(id)?;
-            println!("Deleted task {id}.");
+            ws.delete_room(id)?;
+            println!("Deleted room {id}.");
         }
-        TaskCommand::Release { id, confirm } => {
-            let id = task_id(id)?;
+        RoomCommand::Release { id, confirm } => {
+            let id = room_id(id)?;
             let plan = ws.plan_release(id)?;
-            println!("Release checks for task {id}:");
+            println!("Release checks for room {id}:");
             print_plan(&plan);
             if plan.is_blocked() {
                 bail!("release is blocked; resolve the items above and try again");
@@ -165,10 +165,10 @@ pub fn run(ws: &mut Workspace, cmd: TaskCommand) -> Result<ExitCode> {
                 println!("Run again with --confirm to remove these worktrees.");
                 return Ok(ExitCode::SUCCESS);
             }
-            let task = ws.release_task(id)?;
+            let room = ws.release_room(id)?;
             println!(
-                "Task {} released. Branches, base checkouts and .atreon/ were kept.",
-                task.id
+                "Room {} released. Branches, base checkouts and .atreon/ were kept.",
+                room.id
             );
         }
     }

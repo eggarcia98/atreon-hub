@@ -7,9 +7,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use atreon_core::{RepoState, TaskId, TaskKind, TaskState, WorktreeState};
+use atreon_core::{RepoState, RoomId, RoomKind, RoomState, WorktreeState};
 use atreon_store::StoreError;
-use atreon_workspace::{Blocker, TaskRequest, WorkspaceError};
+use atreon_workspace::{Blocker, RoomRequest, WorkspaceError};
 use common::{Fixture, git, git_ok, member, repo};
 
 fn mode(path: &Path) -> u32 {
@@ -88,9 +88,9 @@ fn failed_clones_can_be_retried_with_another_url_or_removed() {
     assert!(f.ws().store().repository(&broken).unwrap().is_none());
     assert!(!f.base_path("broken").exists());
 
-    // A repository used by a task cannot.
+    // A repository used by a room cannot.
     f.ws()
-        .create_task("t", &[member("frontend", "origin/main")])
+        .create_room("t", &[member("frontend", "origin/main")])
         .unwrap();
     let err = f.ws().remove_repository(&repo("frontend")).unwrap_err();
     assert!(
@@ -187,18 +187,18 @@ fn fetch_updates_remote_refs_without_touching_base_checkout() {
 // ----- provisioning ------------------------------------------------------------
 
 #[test]
-fn single_repo_task_layout() {
+fn single_repo_room_layout() {
     let mut f = Fixture::new();
     f.add_repo("frontend");
-    let task = f
+    let room = f
         .ws()
-        .create_task("Fix login", &[member("frontend", "origin/main")])
+        .create_room("Fix login", &[member("frontend", "origin/main")])
         .unwrap();
-    assert_eq!(task.state, TaskState::Ready);
-    assert_eq!(task.members[0].branch, "feat/fix-login");
-    assert_eq!(task.members[0].state, WorktreeState::Created);
+    assert_eq!(room.state, RoomState::Ready);
+    assert_eq!(room.members[0].branch, "feat/fix-login");
+    assert_eq!(room.members[0].state, WorktreeState::Created);
 
-    let wt = f.wt(task.id, "frontend");
+    let wt = f.wt(room.id, "frontend");
     let base = f.base_path("frontend");
     // Git reports the worktree as linked to the right base repository.
     let list = git(&base, &["worktree", "list", "--porcelain"]);
@@ -213,9 +213,9 @@ fn single_repo_task_layout() {
         "feat/fix-login"
     );
 
-    let task_dir = f.ws().task_dir(task.id);
-    let private = task_dir.join(".atreon");
-    assert_eq!(mode(&task_dir), 0o700);
+    let room_dir = f.ws().room_dir(room.id);
+    let private = room_dir.join(".atreon");
+    assert_eq!(mode(&room_dir), 0o700);
     assert_eq!(mode(&private), 0o700);
     assert!(private.join("findings").is_dir());
     assert!(private.join("sessions").is_dir());
@@ -224,28 +224,28 @@ fn single_repo_task_layout() {
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&handoff).unwrap()).unwrap();
     assert_eq!(json["version"], 1);
-    assert_eq!(json["task_id"], 1);
+    assert_eq!(json["room_id"], 1);
     assert_eq!(json["repositories"], serde_json::json!(["frontend"]));
 
     assert!(
-        !git_ok(&task_dir, &["rev-parse", "--show-toplevel"]) || {
-            // The task root must not itself be a repository.
-            git(&task_dir, &["rev-parse", "--show-toplevel"]) != task_dir.display().to_string()
+        !git_ok(&room_dir, &["rev-parse", "--show-toplevel"]) || {
+            // The room root must not itself be a repository.
+            git(&room_dir, &["rev-parse", "--show-toplevel"]) != room_dir.display().to_string()
         }
     );
-    assert!(!f.tmp.path().join("root/data/tasks").exists());
-    assert_no_symlinks(&task_dir);
+    assert!(!f.tmp.path().join("root/data/rooms").exists());
+    assert_no_symlinks(&room_dir);
 }
 
 #[test]
-fn multi_repo_task_uses_same_layout() {
+fn multi_repo_room_uses_same_layout() {
     let mut f = Fixture::new();
     for name in ["frontend", "backend", "shared"] {
         f.add_repo(name);
     }
-    let task = f
+    let room = f
         .ws()
-        .create_task(
+        .create_room(
             "Cross-repo change",
             &[
                 member("frontend", "origin/main"),
@@ -254,9 +254,9 @@ fn multi_repo_task_uses_same_layout() {
             ],
         )
         .unwrap();
-    assert_eq!(task.state, TaskState::Ready);
+    assert_eq!(room.state, RoomState::Ready);
     for name in ["frontend", "backend", "shared"] {
-        let wt = f.wt(task.id, name);
+        let wt = f.wt(room.id, name);
         let base = f.base_path(name);
         assert_eq!(
             git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]),
@@ -268,45 +268,45 @@ fn multi_repo_task_uses_same_layout() {
         );
         assert_eq!(Path::new(&common), base.join(".git"), "{name}");
     }
-    let task_dir = f.ws().task_dir(task.id);
-    assert_no_symlinks(&task_dir);
+    let room_dir = f.ws().room_dir(room.id);
+    assert_no_symlinks(&room_dir);
 }
 
 #[test]
-fn tasks_take_an_optional_id_kind_and_branch() {
+fn rooms_take_an_optional_id_kind_and_branch() {
     let mut f = Fixture::new();
     f.add_repo("frontend");
     let m = [member("frontend", "origin/main")];
 
     // Explicit ID, kind and the generated branch.
-    let task = f
+    let room = f
         .ws()
-        .create_task_with(
-            &TaskRequest {
-                id: Some(TaskId::new(500).unwrap()),
+        .create_room_with(
+            &RoomRequest {
+                id: Some(RoomId::new(500).unwrap()),
                 title: "Login crash on Safari".into(),
-                kind: TaskKind::Bug,
+                kind: RoomKind::Bug,
                 branch: None,
             },
             &m,
         )
         .unwrap();
-    assert_eq!(task.id.get(), 500);
-    assert_eq!(task.kind, TaskKind::Bug);
-    assert_eq!(task.members[0].branch, "fix/500-login-crash-on-safari");
-    assert!(f.wt(task.id, "frontend").join(".git").is_file());
+    assert_eq!(room.id.get(), 500);
+    assert_eq!(room.kind, RoomKind::Bug);
+    assert_eq!(room.members[0].branch, "fix/500-login-crash-on-safari");
+    assert!(f.wt(room.id, "frontend").join(".git").is_file());
 
     // Without an ID the sequence continues after it.
-    let next = f.ws().create_task("Next", &m).unwrap();
+    let next = f.ws().create_room("Next", &m).unwrap();
     assert_eq!(next.id.get(), 501);
 
     // A custom branch is used as given.
     let custom = f
         .ws()
-        .create_task_with(
-            &TaskRequest {
+        .create_room_with(
+            &RoomRequest {
                 branch: Some("release/2.0-prep".into()),
-                ..TaskRequest::titled("Prep")
+                ..RoomRequest::titled("Prep")
             },
             &m,
         )
@@ -314,30 +314,30 @@ fn tasks_take_an_optional_id_kind_and_branch() {
     assert_eq!(custom.members[0].branch, "release/2.0-prep");
 
     // Conflicts are refused before anything is recorded.
-    let before = f.ws().tasks().unwrap().len();
-    let taken_id = f.ws().create_task_with(
-        &TaskRequest {
-            id: Some(TaskId::new(500).unwrap()),
-            ..TaskRequest::titled("Other")
+    let before = f.ws().rooms().unwrap().len();
+    let taken_id = f.ws().create_room_with(
+        &RoomRequest {
+            id: Some(RoomId::new(500).unwrap()),
+            ..RoomRequest::titled("Other")
         },
         &m,
     );
     assert!(
         matches!(
             taken_id,
-            Err(WorkspaceError::Store(StoreError::TaskExists(_)))
+            Err(WorkspaceError::Store(StoreError::RoomExists(_)))
         ),
         "{taken_id:?}"
     );
-    let taken_branch = f.ws().create_task("Next", &m);
+    let taken_branch = f.ws().create_room("Next", &m);
     assert!(
         matches!(taken_branch, Err(WorkspaceError::BranchExists { .. })),
         "{taken_branch:?}"
     );
-    let bad_branch = f.ws().create_task_with(
-        &TaskRequest {
+    let bad_branch = f.ws().create_room_with(
+        &RoomRequest {
             branch: Some("bad..name".into()),
-            ..TaskRequest::titled("Bad")
+            ..RoomRequest::titled("Bad")
         },
         &m,
     );
@@ -345,22 +345,22 @@ fn tasks_take_an_optional_id_kind_and_branch() {
         matches!(bad_branch, Err(WorkspaceError::InvalidInput(_))),
         "{bad_branch:?}"
     );
-    assert_eq!(f.ws().tasks().unwrap().len(), before);
+    assert_eq!(f.ws().rooms().unwrap().len(), before);
 }
 
 #[test]
-fn deleting_a_task_releases_it_and_frees_its_id_but_keeps_branches() {
+fn deleting_a_room_releases_it_and_frees_its_id_but_keeps_branches() {
     let mut f = Fixture::new();
     f.add_repo("frontend");
     let m = [member("frontend", "origin/main")];
-    let request = TaskRequest {
-        id: Some(TaskId::new(500).unwrap()),
-        ..TaskRequest::titled("Doomed")
+    let request = RoomRequest {
+        id: Some(RoomId::new(500).unwrap()),
+        ..RoomRequest::titled("Doomed")
     };
-    let task = f.ws().create_task_with(&request, &m).unwrap();
-    let id = task.id;
+    let room = f.ws().create_room_with(&request, &m).unwrap();
+    let id = room.id;
     let wt = f.wt(id, "frontend");
-    let branch = task.members[0].branch.clone();
+    let branch = room.members[0].branch.clone();
     let private = f.ws().private_dir(id);
     assert!(private.join("handoff.json").is_file());
 
@@ -368,27 +368,27 @@ fn deleting_a_task_releases_it_and_frees_its_id_but_keeps_branches() {
     fs::write(wt.join("wip.txt"), "unsaved").unwrap();
     let plan = f.ws().plan_delete(id).unwrap();
     assert!(plan.is_blocked());
-    let err = f.ws().delete_task(id).unwrap_err();
+    let err = f.ws().delete_room(id).unwrap_err();
     assert!(matches!(err, WorkspaceError::DeleteBlocked { .. }), "{err}");
-    assert_eq!(f.ws().task(id).unwrap().state, TaskState::Ready);
+    assert_eq!(f.ws().room(id).unwrap().state, RoomState::Ready);
     assert!(wt.join("wip.txt").exists());
     fs::remove_file(wt.join("wip.txt")).unwrap();
 
-    // A file the hub did not create in the task directory blocks too.
-    let stray = f.ws().task_dir(id).join("notes.md");
+    // A file the hub did not create in the room directory blocks too.
+    let stray = f.ws().room_dir(id).join("notes.md");
     fs::write(&stray, "mine").unwrap();
     assert!(!f.ws().plan_delete(id).unwrap().unexpected.is_empty());
-    assert!(f.ws().delete_task(id).is_err());
+    assert!(f.ws().delete_room(id).is_err());
     fs::remove_file(&stray).unwrap();
 
-    // Clean: everything of the task goes, the branch stays.
+    // Clean: everything of the room goes, the branch stays.
     assert!(!f.ws().plan_delete(id).unwrap().is_blocked());
-    f.ws().delete_task(id).unwrap();
+    f.ws().delete_room(id).unwrap();
     assert!(matches!(
-        f.ws().task(id),
-        Err(WorkspaceError::TaskNotFound(_))
+        f.ws().room(id),
+        Err(WorkspaceError::RoomNotFound(_))
     ));
-    assert!(!f.ws().task_dir(id).exists());
+    assert!(!f.ws().room_dir(id).exists());
     assert!(git_ok(
         &f.base_path("frontend"),
         &["show-ref", "--verify", &format!("refs/heads/{branch}")]
@@ -397,8 +397,8 @@ fn deleting_a_task_releases_it_and_frees_its_id_but_keeps_branches() {
     // The ID can be used again (with another branch name).
     let again = f
         .ws()
-        .create_task_with(
-            &TaskRequest {
+        .create_room_with(
+            &RoomRequest {
                 branch: Some("feat/doomed-again".into()),
                 ..request
             },
@@ -409,30 +409,30 @@ fn deleting_a_task_releases_it_and_frees_its_id_but_keeps_branches() {
 }
 
 #[test]
-fn task_creation_validates_before_writing() {
+fn room_creation_validates_before_writing() {
     let mut f = Fixture::new();
     f.add_repo("frontend");
     let cases = [
         f.ws()
-            .create_task("t", &[member("frontend", "no-such-ref")]),
-        f.ws().create_task("t", &[member("missing", "main")]),
-        f.ws().create_task("t", &[]),
-        f.ws().create_task("   ", &[member("frontend", "main")]),
-        f.ws().create_task(
+            .create_room("t", &[member("frontend", "no-such-ref")]),
+        f.ws().create_room("t", &[member("missing", "main")]),
+        f.ws().create_room("t", &[]),
+        f.ws().create_room("   ", &[member("frontend", "main")]),
+        f.ws().create_room(
             "t",
             &[member("frontend", "main"), member("frontend", "main")],
         ),
-        f.ws().create_task("t", &[member("frontend", "--all")]),
+        f.ws().create_room("t", &[member("frontend", "--all")]),
     ];
     for result in cases {
         assert!(result.is_err());
     }
     assert!(
-        f.ws().tasks().unwrap().is_empty(),
-        "no task may be recorded"
+        f.ws().rooms().unwrap().is_empty(),
+        "no room may be recorded"
     );
     assert!(
-        fs::read_dir(f.tmp.path().join("root/tasks"))
+        fs::read_dir(f.tmp.path().join("root/rooms"))
             .unwrap()
             .next()
             .is_none()
@@ -445,16 +445,16 @@ fn failure_on_second_of_three_repos_is_recoverable() {
     for name in ["alpha", "bravo", "charlie"] {
         f.add_repo(name);
     }
-    // Inject a failure: the task branch already exists in "bravo". A title
-    // without ASCII letters makes the branch depend on the task ID, so it
+    // Inject a failure: the room branch already exists in "bravo". A title
+    // without ASCII letters makes the branch depend on the room ID, so it
     // is only known (and checked) during provisioning.
     let bravo = f.base_path("bravo");
-    git(&bravo, &["branch", "feat/task-1"]);
+    git(&bravo, &["branch", "feat/room-1"]);
     let bravo_head = git(&bravo, &["rev-parse", "HEAD"]);
 
     let err = f
         .ws()
-        .create_task(
+        .create_room(
             "— — —",
             &[
                 member("alpha", "main"),
@@ -469,10 +469,10 @@ fn failure_on_second_of_three_repos_is_recoverable() {
     );
     assert!(err.to_string().contains("will not be reused"), "{err}");
 
-    let id = TaskId::new(1).unwrap();
-    let task = f.ws().task(id).unwrap();
-    assert_eq!(task.state, TaskState::ProvisionFailed);
-    let states: Vec<_> = task.members.iter().map(|m| m.state).collect();
+    let id = RoomId::new(1).unwrap();
+    let room = f.ws().room(id).unwrap();
+    assert_eq!(room.state, RoomState::ProvisionFailed);
+    let states: Vec<_> = room.members.iter().map(|m| m.state).collect();
     assert_eq!(
         states,
         [
@@ -490,34 +490,34 @@ fn failure_on_second_of_three_repos_is_recoverable() {
     // Retry without fixing: still refused, nothing forced.
     assert!(f.ws().retry_provision(id).is_err());
     // The operator resolves the collision, then retries.
-    git(&bravo, &["branch", "-D", "feat/task-1"]);
-    let task = f.ws().retry_provision(id).unwrap();
-    assert_eq!(task.state, TaskState::Ready);
+    git(&bravo, &["branch", "-D", "feat/room-1"]);
+    let room = f.ws().retry_provision(id).unwrap();
+    assert_eq!(room.state, RoomState::Ready);
     assert!(
-        task.members
+        room.members
             .iter()
             .all(|m| m.state == WorktreeState::Created)
     );
 }
 
 #[test]
-fn unexpected_task_directory_is_not_adopted() {
+fn unexpected_room_directory_is_not_adopted() {
     let mut f = Fixture::new();
     f.add_repo("frontend");
-    let stray = f.tmp.path().join("root/tasks/task-1");
+    let stray = f.tmp.path().join("root/rooms/room-1");
     fs::create_dir(&stray).unwrap();
     fs::write(stray.join("keep.txt"), "operator data").unwrap();
 
     let err = f
         .ws()
-        .create_task("t", &[member("frontend", "main")])
+        .create_room("t", &[member("frontend", "main")])
         .unwrap_err();
     assert!(
         err.to_string().contains("unexpected existing path"),
         "{err}"
     );
-    let id = TaskId::new(1).unwrap();
-    assert_eq!(f.ws().task(id).unwrap().state, TaskState::ProvisionFailed);
+    let id = RoomId::new(1).unwrap();
+    assert_eq!(f.ws().room(id).unwrap().state, RoomState::ProvisionFailed);
     // Retrying must not adopt a directory without .atreon/.
     assert!(f.ws().retry_provision(id).is_err());
     assert_eq!(
@@ -535,7 +535,7 @@ fn close_is_refused_while_a_run_is_active_and_launch_dir_is_the_anchor() {
     f.add_repo("backend");
     let id = f
         .ws()
-        .create_task(
+        .create_room(
             "t",
             &[member("frontend", "main"), member("backend", "main")],
         )
@@ -549,23 +549,23 @@ fn close_is_refused_while_a_run_is_active_and_launch_dir_is_the_anchor() {
 
     let db = f.raw_db();
     db.execute_batch(
-        "INSERT INTO sessions (id, task_id, tool, anchor_repo, created_at)
+        "INSERT INTO sessions (id, room_id, tool, anchor_repo, created_at)
            VALUES ('00000000-0000-4000-8000-000000000001', 1, 'fake', 'frontend', 'x');
-         INSERT INTO runs (id, session_id, task_id, idempotency_key, state, program, cwd, started_at)
+         INSERT INTO runs (id, session_id, room_id, idempotency_key, state, program, cwd, started_at)
            VALUES ('00000000-0000-4000-8000-000000000002',
                    '00000000-0000-4000-8000-000000000001', 1, 'k', 'running', '/bin/sh', '/', 'x');",
     )
     .unwrap();
-    let err = f.ws().close_task(id).unwrap_err();
+    let err = f.ws().close_room(id).unwrap_err();
     assert!(matches!(err, WorkspaceError::ActiveRun { .. }), "{err}");
-    assert_eq!(f.ws().task(id).unwrap().state, TaskState::Ready);
+    assert_eq!(f.ws().room(id).unwrap().state, RoomState::Ready);
 
     db.execute_batch("UPDATE runs SET state = 'stopped'")
         .unwrap();
-    f.ws().close_task(id).unwrap();
+    f.ws().close_room(id).unwrap();
     assert!(matches!(
         f.ws().launch_dir(id, &repo("frontend")),
-        Err(WorkspaceError::InvalidTaskState { .. })
+        Err(WorkspaceError::InvalidRoomState { .. })
     ));
 }
 
@@ -575,37 +575,37 @@ fn close_and_reopen() {
     f.add_repo("frontend");
     let id = f
         .ws()
-        .create_task("t", &[member("frontend", "main")])
+        .create_room("t", &[member("frontend", "main")])
         .unwrap()
         .id;
     assert!(matches!(
-        f.ws().reopen_task(id),
-        Err(WorkspaceError::InvalidTaskState { .. })
+        f.ws().reopen_room(id),
+        Err(WorkspaceError::InvalidRoomState { .. })
     ));
-    assert_eq!(f.ws().close_task(id).unwrap().state, TaskState::Closed);
+    assert_eq!(f.ws().close_room(id).unwrap().state, RoomState::Closed);
     assert!(f.wt(id, "frontend").is_dir(), "close keeps worktrees");
     assert!(matches!(
-        f.ws().close_task(id),
-        Err(WorkspaceError::InvalidTaskState { .. })
+        f.ws().close_room(id),
+        Err(WorkspaceError::InvalidRoomState { .. })
     ));
     // An agent may have switched branches; reopen still works.
     git(&f.wt(id, "frontend"), &["switch", "-q", "-c", "feature/x"]);
-    assert_eq!(f.ws().reopen_task(id).unwrap().state, TaskState::Ready);
+    assert_eq!(f.ws().reopen_room(id).unwrap().state, RoomState::Ready);
 }
 
 // ----- release -------------------------------------------------------------------
 
-fn closed_task(f: &mut Fixture, names: &[&str]) -> TaskId {
+fn closed_room(f: &mut Fixture, names: &[&str]) -> RoomId {
     for name in names {
         f.add_repo(name);
     }
     let members: Vec<_> = names.iter().map(|n| member(n, "main")).collect();
-    let id = f.ws().create_task("t", &members).unwrap().id;
-    f.ws().close_task(id).unwrap();
+    let id = f.ws().create_room("t", &members).unwrap().id;
+    f.ws().close_room(id).unwrap();
     id
 }
 
-fn blockers(f: &mut Fixture, id: TaskId) -> Vec<Blocker> {
+fn blockers(f: &mut Fixture, id: RoomId) -> Vec<Blocker> {
     f.ws()
         .plan_release(id)
         .unwrap()
@@ -616,24 +616,24 @@ fn blockers(f: &mut Fixture, id: TaskId) -> Vec<Blocker> {
 }
 
 #[test]
-fn release_requires_closed_task() {
+fn release_requires_closed_room() {
     let mut f = Fixture::new();
     f.add_repo("frontend");
     let id = f
         .ws()
-        .create_task("t", &[member("frontend", "main")])
+        .create_room("t", &[member("frontend", "main")])
         .unwrap()
         .id;
     assert!(matches!(
-        f.ws().release_task(id),
-        Err(WorkspaceError::InvalidTaskState { .. })
+        f.ws().release_room(id),
+        Err(WorkspaceError::InvalidRoomState { .. })
     ));
 }
 
 #[test]
 fn release_blocks_on_tracked_and_untracked_changes() {
     let mut f = Fixture::new();
-    let id = closed_task(&mut f, &["frontend"]);
+    let id = closed_room(&mut f, &["frontend"]);
     let wt = f.wt(id, "frontend");
 
     fs::write(wt.join("README.md"), "changed").unwrap();
@@ -642,37 +642,37 @@ fn release_blocks_on_tracked_and_untracked_changes() {
 
     fs::write(wt.join("notes.txt"), "untracked").unwrap();
     assert!(matches!(blockers(&mut f, id)[..], [Blocker::Changes(_)]));
-    let err = f.ws().release_task(id).unwrap_err();
+    let err = f.ws().release_room(id).unwrap_err();
     assert!(matches!(err, WorkspaceError::ReleaseBlocked(_)), "{err}");
     assert!(wt.join("notes.txt").exists(), "nothing may be removed");
-    let task = f.ws().task(id).unwrap();
-    assert_eq!(task.state, TaskState::Closed);
-    assert!(task.last_error.unwrap().contains("untracked"));
+    let room = f.ws().room(id).unwrap();
+    assert_eq!(room.state, RoomState::Closed);
+    assert!(room.last_error.unwrap().contains("untracked"));
 }
 
 #[test]
 fn release_blocks_on_lock() {
     let mut f = Fixture::new();
-    let id = closed_task(&mut f, &["frontend"]);
+    let id = closed_room(&mut f, &["frontend"]);
     let wt = f.wt(id, "frontend");
     let base = f.base_path("frontend");
     git(&base, &["worktree", "lock", wt.to_str().unwrap()]);
     assert_eq!(blockers(&mut f, id), [Blocker::Locked]);
-    assert!(f.ws().release_task(id).is_err());
+    assert!(f.ws().release_room(id).is_err());
     assert!(wt.is_dir());
 }
 
 #[test]
 fn release_blocks_on_merge_in_progress() {
     let mut f = Fixture::new();
-    let id = closed_task(&mut f, &["frontend"]);
+    let id = closed_room(&mut f, &["frontend"]);
     let wt = f.wt(id, "frontend");
     git(&wt, &["switch", "-q", "-c", "side"]);
     fs::write(wt.join("README.md"), "side\n").unwrap();
     git(&wt, &["commit", "-q", "-am", "side"]);
     git(&wt, &["switch", "-q", "feat/t"]);
-    fs::write(wt.join("README.md"), "task\n").unwrap();
-    git(&wt, &["commit", "-q", "-am", "task"]);
+    fs::write(wt.join("README.md"), "room\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "room"]);
     assert!(
         !git_ok(&wt, &["merge", "-q", "side"]),
         "merge must conflict"
@@ -688,7 +688,7 @@ fn release_blocks_on_merge_in_progress() {
 #[test]
 fn release_blocks_on_unreachable_detached_head() {
     let mut f = Fixture::new();
-    let id = closed_task(&mut f, &["frontend"]);
+    let id = closed_room(&mut f, &["frontend"]);
     let wt = f.wt(id, "frontend");
 
     // Detached at a commit that a branch contains: allowed.
@@ -707,25 +707,25 @@ fn release_blocks_on_unreachable_detached_head() {
 #[test]
 fn release_lists_ignored_files_then_removes_and_keeps_history() {
     let mut f = Fixture::new();
-    let id = closed_task(&mut f, &["frontend", "backend"]);
+    let id = closed_room(&mut f, &["frontend", "backend"]);
     let fe = f.wt(id, "frontend");
     fs::create_dir_all(fe.join("node_modules/pkg")).unwrap();
     fs::write(fe.join("node_modules/pkg/index.js"), "x").unwrap();
-    // Committed work on the task branch must survive release.
+    // Committed work on the room branch must survive release.
     fs::write(fe.join("feature.txt"), "work").unwrap();
     git(&fe, &["add", "feature.txt"]);
     git(&fe, &["commit", "-q", "-m", "feature"]);
-    let task_commit = git(&fe, &["rev-parse", "HEAD"]);
+    let room_commit = git(&fe, &["rev-parse", "HEAD"]);
 
     let plan = f.ws().plan_release(id).unwrap();
     assert!(!plan.is_blocked());
     let fe_check = &plan.worktrees[0];
     assert_eq!(fe_check.ignored, [Path::new("node_modules/")]);
 
-    let task = f.ws().release_task(id).unwrap();
-    assert_eq!(task.state, TaskState::Released);
+    let room = f.ws().release_room(id).unwrap();
+    assert_eq!(room.state, RoomState::Released);
     assert!(
-        task.members
+        room.members
             .iter()
             .all(|m| m.state == WorktreeState::Removed)
     );
@@ -733,7 +733,7 @@ fn release_lists_ignored_files_then_removes_and_keeps_history() {
         let base = f.base_path(name);
         assert!(!f.wt(id, name).exists());
         assert!(
-            !git(&base, &["worktree", "list", "--porcelain"]).contains("task-1/"),
+            !git(&base, &["worktree", "list", "--porcelain"]).contains("room-1/"),
             "{name} still lists the worktree"
         );
         assert!(git_ok(
@@ -742,35 +742,35 @@ fn release_lists_ignored_files_then_removes_and_keeps_history() {
         ));
     }
     let fe_base = f.base_path("frontend");
-    assert_eq!(git(&fe_base, &["rev-parse", "feat/t"]), task_commit);
+    assert_eq!(git(&fe_base, &["rev-parse", "feat/t"]), room_commit);
     let private = f.ws().private_dir(id);
     assert!(private.join("handoff.json").is_file(), ".atreon is kept");
 
     // Released is final.
-    assert!(f.ws().release_task(id).is_err());
-    assert!(f.ws().reopen_task(id).is_err());
+    assert!(f.ws().release_room(id).is_err());
+    assert!(f.ws().reopen_room(id).is_err());
 }
 
 #[test]
-fn provision_failed_task_can_be_released() {
+fn provision_failed_room_can_be_released() {
     let mut f = Fixture::new();
     for name in ["alpha", "bravo"] {
         f.add_repo(name);
     }
-    git(&f.base_path("bravo"), &["branch", "feat/task-1"]);
+    git(&f.base_path("bravo"), &["branch", "feat/room-1"]);
     let _ = f
         .ws()
-        .create_task("—", &[member("alpha", "main"), member("bravo", "main")]);
-    let id = TaskId::new(1).unwrap();
+        .create_room("—", &[member("alpha", "main"), member("bravo", "main")]);
+    let id = RoomId::new(1).unwrap();
     let plan = f.ws().plan_release(id).unwrap();
     assert_eq!(plan.worktrees.len(), 1, "only the created worktree");
-    let task = f.ws().release_task(id).unwrap();
-    assert_eq!(task.state, TaskState::Released);
+    let room = f.ws().release_room(id).unwrap();
+    assert_eq!(room.state, RoomState::Released);
     assert!(!f.wt(id, "alpha").exists());
     // The pre-existing branch in bravo was never touched.
     assert!(git_ok(
         &f.base_path("bravo"),
-        &["show-ref", "--verify", "refs/heads/feat/task-1"]
+        &["show-ref", "--verify", "refs/heads/feat/room-1"]
     ));
 }
 
@@ -783,7 +783,7 @@ fn reconcile_completes_interrupted_provisioning() {
     f.add_repo("backend");
     let id = f
         .ws()
-        .create_task(
+        .create_room(
             "t",
             &[member("frontend", "main"), member("backend", "main")],
         )
@@ -793,9 +793,9 @@ fn reconcile_completes_interrupted_provisioning() {
     // its success was recorded.
     let db = f.raw_db();
     db.execute_batch(
-        "UPDATE tasks SET state = 'provisioning' WHERE id = 1;
-         UPDATE task_repositories SET worktree_state = 'pending' WHERE repo_id = 'backend';
-         INSERT INTO operations (kind, task_id, state, started_at)
+        "UPDATE rooms SET state = 'provisioning' WHERE id = 1;
+         UPDATE room_repositories SET worktree_state = 'pending' WHERE repo_id = 'backend';
+         INSERT INTO operations (kind, room_id, state, started_at)
            VALUES ('provision', 1, 'running', 'x');",
     )
     .unwrap();
@@ -804,10 +804,10 @@ fn reconcile_completes_interrupted_provisioning() {
 
     let report = f.ws().reconcile().unwrap();
     assert_eq!(report.actions.len(), 1, "{:?}", report.actions);
-    let task = f.ws().task(id).unwrap();
-    assert_eq!(task.state, TaskState::Ready);
+    let room = f.ws().room(id).unwrap();
+    assert_eq!(room.state, RoomState::Ready);
     assert!(
-        task.members
+        room.members
             .iter()
             .all(|m| m.state == WorktreeState::Created)
     );
@@ -823,12 +823,12 @@ fn reconcile_fails_incomplete_provisioning() {
     let db = f.raw_db();
     let commit = git(&f.base_path("frontend"), &["rev-parse", "main"]);
     db.execute_batch(&format!(
-        "INSERT INTO tasks (id, title, state, created_at, updated_at)
+        "INSERT INTO rooms (id, title, state, created_at, updated_at)
            VALUES (1, 't', 'provisioning', 'x', 'x');
-         INSERT INTO task_repositories
-           (task_id, repo_id, position, base_ref, base_commit, branch, worktree_state)
-           VALUES (1, 'frontend', 0, 'main', '{commit}', 'ai/task-1', 'pending');
-         INSERT INTO operations (kind, task_id, state, started_at)
+         INSERT INTO room_repositories
+           (room_id, repo_id, position, base_ref, base_commit, branch, worktree_state)
+           VALUES (1, 'frontend', 0, 'main', '{commit}', 'ai/room-1', 'pending');
+         INSERT INTO operations (kind, room_id, state, started_at)
            VALUES ('provision', 1, 'running', 'x');"
     ))
     .unwrap();
@@ -836,16 +836,16 @@ fn reconcile_fails_incomplete_provisioning() {
     f.restart();
 
     f.ws().reconcile().unwrap();
-    let id = TaskId::new(1).unwrap();
-    assert_eq!(f.ws().task(id).unwrap().state, TaskState::ProvisionFailed);
-    let task = f.ws().retry_provision(id).unwrap();
-    assert_eq!(task.state, TaskState::Ready);
+    let id = RoomId::new(1).unwrap();
+    assert_eq!(f.ws().room(id).unwrap().state, RoomState::ProvisionFailed);
+    let room = f.ws().retry_provision(id).unwrap();
+    assert_eq!(room.state, RoomState::Ready);
 }
 
 #[test]
 fn reconcile_interrupted_release_then_continue() {
     let mut f = Fixture::new();
-    let id = closed_task(&mut f, &["frontend", "backend"]);
+    let id = closed_room(&mut f, &["frontend", "backend"]);
     // Simulate a crash after removing frontend, before recording it.
     let fe = f.wt(id, "frontend");
     git(
@@ -854,8 +854,8 @@ fn reconcile_interrupted_release_then_continue() {
     );
     let db = f.raw_db();
     db.execute_batch(
-        "UPDATE task_repositories SET worktree_state = 'removing' WHERE repo_id = 'frontend';
-         INSERT INTO operations (kind, task_id, state, started_at)
+        "UPDATE room_repositories SET worktree_state = 'removing' WHERE repo_id = 'frontend';
+         INSERT INTO operations (kind, room_id, state, started_at)
            VALUES ('release', 1, 'running', 'x');",
     )
     .unwrap();
@@ -863,14 +863,14 @@ fn reconcile_interrupted_release_then_continue() {
     f.restart();
 
     f.ws().reconcile().unwrap();
-    let task = f.ws().task(id).unwrap();
-    assert_eq!(task.state, TaskState::Closed, "backend still exists");
-    assert_eq!(task.members[0].state, WorktreeState::Removed);
-    assert_eq!(task.members[1].state, WorktreeState::Created);
-    assert!(task.last_error.unwrap().contains("interrupted"));
+    let room = f.ws().room(id).unwrap();
+    assert_eq!(room.state, RoomState::Closed, "backend still exists");
+    assert_eq!(room.members[0].state, WorktreeState::Removed);
+    assert_eq!(room.members[1].state, WorktreeState::Created);
+    assert!(room.last_error.unwrap().contains("interrupted"));
 
-    let task = f.ws().release_task(id).unwrap();
-    assert_eq!(task.state, TaskState::Released);
+    let room = f.ws().release_room(id).unwrap();
+    assert_eq!(room.state, RoomState::Released);
 }
 
 #[test]

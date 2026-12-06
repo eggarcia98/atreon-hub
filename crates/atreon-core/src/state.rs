@@ -1,4 +1,4 @@
-//! Task and run state machines from `docs/SESSION_DESIGN.md`.
+//! Room and run state machines from `docs/SESSION_DESIGN.md`.
 //!
 //! Guards that need external facts (for example "no active run" before Close)
 //! are checked by the caller; these types only define which transitions exist.
@@ -54,10 +54,10 @@ macro_rules! string_enum {
     };
 }
 
-/// Lifecycle state of a task.
+/// Lifecycle state of a room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TaskState {
+pub enum RoomState {
     Provisioning,
     Ready,
     Closed,
@@ -65,7 +65,7 @@ pub enum TaskState {
     ProvisionFailed,
 }
 
-string_enum!(TaskState, "task" {
+string_enum!(RoomState, "room" {
     Provisioning => "provisioning",
     Ready => "ready",
     Closed => "closed",
@@ -73,26 +73,26 @@ string_enum!(TaskState, "task" {
     ProvisionFailed => "provision_failed",
 });
 
-/// Events that move a task between states.
+/// Events that move a room between states.
 ///
-/// A failed or blocked release has no event: the task keeps its state.
+/// A failed or blocked release has no event: the room keeps its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskEvent {
+pub enum RoomEvent {
     /// All worktrees and private files were verified.
     ProvisionSucceeded,
     /// A provisioning step failed or could not be confirmed.
     ProvisionFailed,
     /// The operator retries provisioning of missing worktrees.
     RetryProvision,
-    /// The operator closes the task (caller verified: no active run).
+    /// The operator closes the room (caller verified: no active run).
     Close,
-    /// The operator reopens a closed task.
+    /// The operator reopens a closed room.
     Reopen,
     /// Every remaining worktree was removed successfully.
     ReleaseCompleted,
 }
 
-impl TaskEvent {
+impl RoomEvent {
     fn name(self) -> &'static str {
         match self {
             Self::ProvisionSucceeded => "provision_succeeded",
@@ -105,14 +105,14 @@ impl TaskEvent {
     }
 }
 
-impl TaskState {
-    /// State of a newly created task.
+impl RoomState {
+    /// State of a newly created room.
     pub const INITIAL: Self = Self::Provisioning;
 
     /// Returns the next state, or an error if the transition is not allowed.
-    pub fn apply(self, event: TaskEvent) -> Result<Self, TransitionError> {
-        use TaskEvent as E;
-        use TaskState as S;
+    pub fn apply(self, event: RoomEvent) -> Result<Self, TransitionError> {
+        use RoomEvent as E;
+        use RoomState as S;
         let next = match (self, event) {
             (S::Provisioning, E::ProvisionSucceeded) => S::Ready,
             (S::Provisioning, E::ProvisionFailed) => S::ProvisionFailed,
@@ -122,7 +122,7 @@ impl TaskState {
             (S::Closed | S::ProvisionFailed, E::ReleaseCompleted) => S::Released,
             _ => {
                 return Err(TransitionError {
-                    machine: "task",
+                    machine: "room",
                     from: self.as_str(),
                     event: event.name(),
                 });
@@ -240,7 +240,7 @@ string_enum!(RepoState, "repository" {
     CloneFailed => "clone_failed",
 });
 
-/// Progress of one task worktree. Used to resume or reconcile provisioning
+/// Progress of one room worktree. Used to resume or reconcile provisioning
 /// and release after a failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,39 +262,39 @@ string_enum!(WorktreeState, "worktree" {
     Removed => "removed",
 });
 
-/// Which task worktrees a session may use besides its anchor.
+/// Which room worktrees a session may use besides its anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionScope {
     /// Only the anchor worktree.
     Anchor,
-    /// The anchor plus every other worktree of the task.
-    Task,
+    /// The anchor plus every other worktree of the room.
+    Room,
 }
 
 string_enum!(SessionScope, "session scope" {
     Anchor => "anchor",
-    Task => "task",
+    Room => "room",
 });
 
-/// What kind of work a task is; it sets the default branch prefix.
+/// What kind of work a room is; it sets the default branch prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TaskKind {
+pub enum RoomKind {
     Feature,
     Bug,
     Task,
     Hotfix,
 }
 
-string_enum!(TaskKind, "task kind" {
+string_enum!(RoomKind, "room kind" {
     Feature => "feature",
     Bug => "bug",
     Task => "task",
     Hotfix => "hotfix",
 });
 
-impl TaskKind {
+impl RoomKind {
     /// Branch prefix (Conventional Commits types, plus `hotfix`).
     pub fn branch_prefix(self) -> &'static str {
         match self {
@@ -305,11 +305,11 @@ impl TaskKind {
         }
     }
 
-    /// The default branch of a task: `<prefix>/<title as kebab case>`, with
+    /// The default branch of a room: `<prefix>/<title as kebab case>`, with
     /// the ID in front when one is given, for example `feat/fix-login` or
     /// `feat/500-fix-login`. Without letters or digits in the title it is
-    /// `<prefix>/task-<id>`, or `None` while the ID is unknown.
-    pub fn default_branch(self, title: &str, id: Option<crate::TaskId>) -> Option<String> {
+    /// `<prefix>/room-<id>`, or `None` while the ID is unknown.
+    pub fn default_branch(self, title: &str, id: Option<crate::RoomId>) -> Option<String> {
         let slug = branch_slug(title);
         let name = match (id, slug.is_empty()) {
             (Some(id), false) => format!("{id}-{slug}"),
@@ -392,57 +392,57 @@ string_enum!(OperationState, "operation" {
 
 #[cfg(test)]
 mod tests {
-    use crate::TaskId;
+    use crate::RoomId;
 
     #[test]
-    fn task_kinds_name_their_default_branches() {
-        let id = Some(TaskId::new(7).unwrap());
-        let b = |kind: TaskKind, title: &str, id| kind.default_branch(title, id).unwrap();
+    fn room_kinds_name_their_default_branches() {
+        let id = Some(RoomId::new(7).unwrap());
+        let b = |kind: RoomKind, title: &str, id| kind.default_branch(title, id).unwrap();
         assert_eq!(
-            b(TaskKind::Feature, "Fix login timeout", None),
+            b(RoomKind::Feature, "Fix login timeout", None),
             "feat/fix-login-timeout"
         );
         assert_eq!(
-            b(TaskKind::Feature, "Fix login timeout", id),
+            b(RoomKind::Feature, "Fix login timeout", id),
             "feat/7-fix-login-timeout"
         );
         assert_eq!(
-            b(TaskKind::Bug, "  Crash on save!! ", None),
+            b(RoomKind::Bug, "  Crash on save!! ", None),
             "fix/crash-on-save"
         );
-        assert_eq!(b(TaskKind::Task, "Update deps", None), "chore/update-deps");
-        assert_eq!(b(TaskKind::Hotfix, "¿Qué pasó?", None), "hotfix/que-paso");
-        assert_eq!(b(TaskKind::Feature, "日本語", id), "feat/task-7");
-        assert_eq!(TaskKind::Feature.default_branch("日本語", None), None);
+        assert_eq!(b(RoomKind::Task, "Update deps", None), "chore/update-deps");
+        assert_eq!(b(RoomKind::Hotfix, "¿Qué pasó?", None), "hotfix/que-paso");
+        assert_eq!(b(RoomKind::Feature, "日本語", id), "feat/room-7");
+        assert_eq!(RoomKind::Feature.default_branch("日本語", None), None);
         let long = "word ".repeat(30);
-        let branch = b(TaskKind::Feature, &long, None);
+        let branch = b(RoomKind::Feature, &long, None);
         assert!(branch.len() <= "feat/".len() + 60, "{branch}");
         assert!(!branch.ends_with('-'));
-        assert_eq!("hotfix".parse::<TaskKind>().unwrap(), TaskKind::Hotfix);
+        assert_eq!("hotfix".parse::<RoomKind>().unwrap(), RoomKind::Hotfix);
     }
 
     use super::*;
 
-    const TASK_STATES: [TaskState; 5] = [
-        TaskState::Provisioning,
-        TaskState::Ready,
-        TaskState::Closed,
-        TaskState::Released,
-        TaskState::ProvisionFailed,
+    const ROOM_STATES: [RoomState; 5] = [
+        RoomState::Provisioning,
+        RoomState::Ready,
+        RoomState::Closed,
+        RoomState::Released,
+        RoomState::ProvisionFailed,
     ];
-    const TASK_EVENTS: [TaskEvent; 6] = [
-        TaskEvent::ProvisionSucceeded,
-        TaskEvent::ProvisionFailed,
-        TaskEvent::RetryProvision,
-        TaskEvent::Close,
-        TaskEvent::Reopen,
-        TaskEvent::ReleaseCompleted,
+    const ROOM_EVENTS: [RoomEvent; 6] = [
+        RoomEvent::ProvisionSucceeded,
+        RoomEvent::ProvisionFailed,
+        RoomEvent::RetryProvision,
+        RoomEvent::Close,
+        RoomEvent::Reopen,
+        RoomEvent::ReleaseCompleted,
     ];
 
-    /// The full allowed set, copied from the task state table in SESSION_DESIGN.md.
-    fn allowed_task(from: TaskState, event: TaskEvent) -> Option<TaskState> {
-        use TaskEvent as E;
-        use TaskState as S;
+    /// The full allowed set, copied from the room state table in SESSION_DESIGN.md.
+    fn allowed_room(from: RoomState, event: RoomEvent) -> Option<RoomState> {
+        use RoomEvent as E;
+        use RoomState as S;
         Some(match (from, event) {
             (S::Provisioning, E::ProvisionSucceeded) => S::Ready,
             (S::Provisioning, E::ProvisionFailed) => S::ProvisionFailed,
@@ -456,12 +456,12 @@ mod tests {
     }
 
     #[test]
-    fn task_transitions_match_design_table() {
-        for from in TASK_STATES {
-            for event in TASK_EVENTS {
+    fn room_transitions_match_design_table() {
+        for from in ROOM_STATES {
+            for event in ROOM_EVENTS {
                 assert_eq!(
                     from.apply(event).ok(),
-                    allowed_task(from, event),
+                    allowed_room(from, event),
                     "{from} + {event:?}"
                 );
             }
@@ -470,18 +470,18 @@ mod tests {
 
     #[test]
     fn released_is_final() {
-        for event in TASK_EVENTS {
-            assert!(TaskState::Released.apply(event).is_err());
+        for event in ROOM_EVENTS {
+            assert!(RoomState::Released.apply(event).is_err());
         }
     }
 
     #[test]
     fn launch_and_release_guards() {
-        assert!(TaskState::Ready.allows_launch());
-        assert!(!TaskState::Closed.allows_launch());
-        assert!(TaskState::Closed.allows_release());
-        assert!(TaskState::ProvisionFailed.allows_release());
-        assert!(!TaskState::Ready.allows_release());
+        assert!(RoomState::Ready.allows_launch());
+        assert!(!RoomState::Closed.allows_launch());
+        assert!(RoomState::Closed.allows_release());
+        assert!(RoomState::ProvisionFailed.allows_release());
+        assert!(!RoomState::Ready.allows_release());
     }
 
     #[test]
@@ -538,10 +538,10 @@ mod tests {
 
     #[test]
     fn state_strings_round_trip() {
-        for s in TASK_STATES {
-            assert_eq!(s.as_str().parse::<TaskState>(), Ok(s));
+        for s in ROOM_STATES {
+            assert_eq!(s.as_str().parse::<RoomState>(), Ok(s));
         }
-        assert!("release_blocked".parse::<TaskState>().is_err());
+        assert!("release_blocked".parse::<RoomState>().is_err());
         assert_eq!("interrupted".parse::<RunState>(), Ok(RunState::Interrupted));
         assert!("uncertain".parse::<RunState>().is_err());
     }

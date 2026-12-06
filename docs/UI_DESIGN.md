@@ -4,20 +4,20 @@ The client is a desktop workspace, not a website: one window with a left panel, 
 
 ## Scene
 
-One developer at a desk in daylight, often for hours, switching between a few tasks and their agent terminals. The interface has to be calm to look at for a long time and readable at a glance between keystrokes. The client is light for that reason; the terminals stay dark.
+One developer at a desk in daylight, often for hours, switching between a few rooms and their agent terminals. The interface has to be calm to look at for a long time and readable at a glance between keystrokes. The client is light for that reason; the terminals stay dark.
 
 ## Layout
 
 ```text
 ┌───────────────┬──────────────────────────────────────────────┐
-│ Atreon        │ [agent] Task title ×  [agent] Other task ×    │  session tabs
+│ Atreon        │ [agent] Room title ×  [agent] Other room ×    │  session tabs
 │ prod · 0.1.0  ├──────────────────────────────────────────────┤
 │               │                                              │
 │ Overview      │  Overview, a session, Repositories or Agents │
 │ Repositories  │                                              │
 │ Agents        │                                              │
 │───────────────│                                              │
-│ Tasks     ≡ + │                                              │
+│ Rooms     ≡ + │                                              │
 │ [Find  Ctrl K]│                                              │
 │ ● Title    #7 │                                              │
 │   feat/x   ⇅12│                                              │
@@ -29,10 +29,10 @@ One developer at a desk in daylight, often for hours, switching between a few ta
 └───────────────┴──────────────────────────────────────────────┘
 ```
 
-- **Left panel.** It shows the instance (a mark in the accent for `prod`, amber for any other instance, then name and version) and the three places: Overview, Repositories and Agents. Below them is every task, with the open ones first and the closed ones folded away. A task row shows the state, the title and `#ID`, then the branch and, when there is one, the newest pull request of that branch with GitHub's symbol and colour for its state (open, draft, merged, closed); the number links to it. Under it is the task's live agent session (the console is always beside it, so it is not listed), with its logo and what it appears to be doing: *Working* (writing to its terminal now), *Review* in amber (it worked after your last input, went quiet, and you have not opened or touched its session since) or *Open*. Opening the session, or moving the pointer, clicking, scrolling or typing in it, clears *Review*; a session left open on screen while you are away stays amber. *Review* covers both a finished turn and an agent stopped on a question or an approval: from terminal timing alone the two look the same. A session waiting for review also shows an amber dot on its tab, and the browser tab's title starts with how many are waiting, for example `(2) Atreon · dev`. The list button in the Tasks header hides the sessions; a hidden task keeps a small activity dot. A task row opens the task window; a session row opens its session.
-- **Tasks have no address.** New tasks and existing ones open in windows (modals) over the current view: *New task*, and the compact task window. The shell is not offered as an agent and console runs are not listed: a console is always available beside the agent. Its header carries the state, title, number, kind and branches; its tabs are Overview (start an agent, the three most recent conversations, worktrees), Conversations (newest first, three at a time with *Show all*, then a folded run log), Findings and Handoff. Lifecycle actions sit in the window's footer. Starting or resuming an agent closes the window and opens the session.
-- **Sessions are tabs.** Each opened run is a tab, remembered in this browser. Closing a tab never stops the run. The address of the work area is `#/`, `#/runs/<id>`, `#/repositories` or `#/agents`; an old `#/tasks/<id>` link opens that task's window.
-- **Overview.** It is shown when no session is in view: what is running now, the tasks active most recently, and whether agents and repositories are ready.
+- **Left panel.** It shows the instance (a mark in the accent for `prod`, amber for any other instance, then name and version) and the three places: Overview, Repositories and Agents. Below them is every room, with the open ones first and the closed ones folded away. A room row shows the state, the title and `#ID`, then the branch and, when there is one, the newest pull request of that branch with GitHub's symbol and colour for its state (open, draft, merged, closed); the number links to it. Under it is the room's live agent session (the console is always beside it, so it is not listed), with its logo and what it appears to be doing: *Working* (writing to its terminal now), *Review* in amber (it worked after your last input, went quiet, and you have not opened or touched its session since) or *Open*. Opening the session, or moving the pointer, clicking, scrolling or typing in it, clears *Review*; a session left open on screen while you are away stays amber. *Review* covers both a finished turn and an agent stopped on a question or an approval: from terminal timing alone the two look the same. A session waiting for review also shows an amber dot on its tab, and the browser tab's title starts with how many are waiting, for example `(2) Atreon · dev`. The list button in the Rooms header hides the sessions; a hidden room keeps a small activity dot. A room row opens the room window; a session row opens its session.
+- **Rooms have no address.** New rooms and existing ones open in windows (modals) over the current view: *New room*, and the compact room window. The shell is not offered as an agent and console runs are not listed: a console is always available beside the agent. Its header carries the state, title, number, kind and branches; its tabs are Overview (start an agent, the three most recent conversations, worktrees), Conversations (newest first, three at a time with *Show all*, then a folded run log), Findings and Handoff. Lifecycle actions sit in the window's footer. Starting or resuming an agent closes the window and opens the session.
+- **Sessions are tabs.** Each opened run is a tab, remembered in this browser. Closing a tab never stops the run. The address of the work area is `#/`, `#/runs/<id>`, `#/repositories` or `#/agents`; an old `#/rooms/<id>` link opens that room's window.
+- **Overview.** It is shown when no session is in view: what is running now, the rooms active most recently, and whether agents and repositories are ready.
 
 ## Tokens
 
@@ -53,7 +53,7 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 - **State.** A dot and a short sentence-case label (`StateBadge`), or the dot alone with the label as its tooltip. Live states (running, setting up, cloning) use the accent dot and breathe slowly; that motion is the only one that repeats. Failed is red, attention amber, and ready, succeeded or signed in green.
 - **Conversations.** A conversation shows its agent's logo, the title the agent gave it (see [conversation titles](AGENT_ADAPTERS.md#conversation-titles)), when it was last used and *Resume*. Runs, anchor and scope move to the tooltip.
 - **Symbols over tags.** A signed-in agent shows a check, an untested version a small warning sign with its explanation as the tooltip, and a continued conversation the resume symbol. Words appear only where action is needed ("Not signed in"). Icons come from `Icon.svelte`: one authored set on a 16 px grid with 1.5 px round strokes. Emoji and text glyphs are never used as icons.
-- **Session bar.** It shows the agent's logo, the task title (which opens the task window), the state and, when it applies, the continued-conversation symbol. On the right are icon buttons for task details, the console and the terminal colours, then Stop. The first sessions show a short hint pointing at the colour switch, until it is used or dismissed. OpenCode sessions have no colour switch.
+- **Session bar.** It shows the agent's logo, the room title (which opens the room window), the state and, when it applies, the continued-conversation symbol. On the right are icon buttons for room details, the console and the terminal colours, then Stop. The first sessions show a short hint pointing at the colour switch, until it is used or dismissed. OpenCode sessions have no colour switch.
 - **Terminal.** Terminals are dark by default, because agent TUIs pick their colours for a dark background. Claude Code, Codex and the console can be switched to a light terminal, with an ANSI palette dark enough to read on it; the choice is kept per browser. OpenCode is always dark: its full-screen theme does not work on a light terminal. Being in control shows nothing. Watching, reconnecting and ended show a small notice in the corner, with *Take control* when it applies.
 - **Windows.** Windows are centred, 14 px radius, with a soft deep shadow and a 200 ms ease-out entrance. Escape closes them while nothing is running.
 

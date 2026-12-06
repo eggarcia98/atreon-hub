@@ -1,13 +1,13 @@
 //! Pure domain types for Atreon Hub.
 //!
-//! This crate performs no I/O. It defines validated identifiers and the task
+//! This crate performs no I/O. It defines validated identifiers and the room
 //! and run state machines described in `docs/SESSION_DESIGN.md`.
 
 mod ids;
 mod state;
 
-pub use ids::{FindingId, IdError, InstanceId, InstanceName, RepoId, RunId, SessionId, TaskId};
+pub use ids::{FindingId, IdError, InstanceId, InstanceName, RepoId, RoomId, RunId, SessionId};
 pub use state::{
-    OperationKind, OperationState, RepoState, RunEvent, RunState, SessionScope, TaskEvent,
-    TaskKind, TaskState, TransitionError, UnknownState, WorktreeState, branch_slug,
+    OperationKind, OperationState, RepoState, RoomEvent, RoomKind, RoomState, RunEvent, RunState,
+    SessionScope, TransitionError, UnknownState, WorktreeState, branch_slug,
 };

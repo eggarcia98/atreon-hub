@@ -15,7 +15,7 @@ export type Repository = {
   default_base: string | null;
 };
 
-export type TaskState = 'provisioning' | 'ready' | 'closed' | 'released' | 'provision_failed';
+export type RoomState = 'provisioning' | 'ready' | 'closed' | 'released' | 'provision_failed';
 
 export type Member = {
   repo_id: string;
@@ -26,22 +26,22 @@ export type Member = {
   path: string;
 };
 
-export const TASK_KINDS = ['feature', 'bug', 'task', 'hotfix'] as const;
-export type TaskKind = (typeof TASK_KINDS)[number];
+export const ROOM_KINDS = ['feature', 'bug', 'task', 'hotfix'] as const;
+export type RoomKind = (typeof ROOM_KINDS)[number];
 
-/** Default branch prefix per task kind (mirrors `TaskKind::branch_prefix`). */
-export const BRANCH_PREFIX: Record<TaskKind, string> = {
+/** Default branch prefix per room kind (mirrors `RoomKind::branch_prefix`). */
+export const BRANCH_PREFIX: Record<RoomKind, string> = {
   feature: 'feat',
   bug: 'fix',
   task: 'chore',
   hotfix: 'hotfix',
 };
 
-export type Task = {
+export type Room = {
   id: number;
   title: string;
-  kind: TaskKind;
-  state: TaskState;
+  kind: RoomKind;
+  state: RoomState;
   last_error: string | null;
   created_at: string;
   updated_at: string;
@@ -57,7 +57,7 @@ export type RunState = 'starting' | 'running' | 'succeeded' | 'failed' | 'stoppe
 export type Run = {
   id: string;
   session_id: string;
-  task_id: number;
+  room_id: number;
   state: RunState;
   program: string;
   cwd: string;
@@ -91,8 +91,8 @@ export type PullRequest = {
 export type PullRequests = {
   available: boolean;
   problem: string | null;
-  /** By task ID. */
-  tasks: Record<string, PullRequest[]>;
+  /** By room ID. */
+  rooms: Record<string, PullRequest[]>;
 };
 
 export type Tool = {
@@ -155,7 +155,7 @@ export const AGENT_LABELS: Record<string, string> = {
   shell: 'Shell',
 };
 
-export type SessionScope = 'task' | 'anchor';
+export type SessionScope = 'room' | 'anchor';
 
 export type Session = {
   id: string;
@@ -219,7 +219,7 @@ export type HandoffEdit = {
 
 export type Handoff = HandoffEdit & {
   version: number;
-  task_id: number;
+  room_id: number;
   repositories: string[];
   updated_at: string;
 };
@@ -245,9 +245,9 @@ export type LaunchOptions = {
 };
 
 export type DeletePlan = {
-  task_id: number;
+  room_id: number;
   title: string;
-  state: TaskState;
+  state: RoomState;
   blocked: boolean;
   blockers: string[];
   worktrees: { repo_id: string; path: string; blockers: string[]; ignored: string[] }[];
@@ -258,7 +258,7 @@ export type DeletePlan = {
 };
 
 export type ReleasePlan = {
-  task_id: number;
+  room_id: number;
   blocked: boolean;
   worktrees: { repo_id: string; path: string; blockers: string[]; ignored: string[] }[];
 };
@@ -345,43 +345,43 @@ export const api = {
   removeRepository: (id: string) =>
     request<void>('DELETE', `/repositories/${encodeURIComponent(id)}`),
 
-  tasks: () => request<Task[]>('GET', '/tasks'),
-  task: (id: number) => request<Task>('GET', `/tasks/${id}`),
-  createTask: (options: {
+  rooms: () => request<Room[]>('GET', '/rooms'),
+  room: (id: number) => request<Room>('GET', `/rooms/${id}`),
+  createRoom: (options: {
     title: string;
-    kind: TaskKind;
+    kind: RoomKind;
     id: number | null;
     branch: string | null;
     repositories: { repo_id: string; base_ref: string }[];
-  }) => request<Task>('POST', '/tasks', options),
-  closeTask: (id: number) => request<Task>('POST', `/tasks/${id}/close`),
-  reopenTask: (id: number) => request<Task>('POST', `/tasks/${id}/reopen`),
-  retryTask: (id: number) => request<Task>('POST', `/tasks/${id}/retry`),
-  releasePlan: (id: number) => request<ReleasePlan>('GET', `/tasks/${id}/release-plan`),
-  releaseTask: (id: number) => request<Task>('POST', `/tasks/${id}/release`),
-  deletePlan: (id: number) => request<DeletePlan>('GET', `/tasks/${id}/delete-plan`),
-  /** `confirm` must be the task ID, as typed by the operator. */
-  deleteTask: (id: number, confirm: string) =>
-    request<void>('DELETE', `/tasks/${id}`, { confirm }),
+  }) => request<Room>('POST', '/rooms', options),
+  closeRoom: (id: number) => request<Room>('POST', `/rooms/${id}/close`),
+  reopenRoom: (id: number) => request<Room>('POST', `/rooms/${id}/reopen`),
+  retryRoom: (id: number) => request<Room>('POST', `/rooms/${id}/retry`),
+  releasePlan: (id: number) => request<ReleasePlan>('GET', `/rooms/${id}/release-plan`),
+  releaseRoom: (id: number) => request<Room>('POST', `/rooms/${id}/release`),
+  deletePlan: (id: number) => request<DeletePlan>('GET', `/rooms/${id}/delete-plan`),
+  /** `confirm` must be the room ID, as typed by the operator. */
+  deleteRoom: (id: number, confirm: string) =>
+    request<void>('DELETE', `/rooms/${id}`, { confirm }),
 
   tools: () => request<Tool[]>('GET', '/tools'),
-  runs: (task: number) => request<Run[]>('GET', `/tasks/${task}/runs`),
-  sessions: (task: number) => request<Session[]>('GET', `/tasks/${task}/sessions`),
+  runs: (room: number) => request<Run[]>('GET', `/rooms/${room}/runs`),
+  sessions: (room: number) => request<Session[]>('GET', `/rooms/${room}/sessions`),
   /** What each live run appears to be doing, by run ID. */
   activity: () => request<Record<string, Activity>>('GET', '/activity'),
-  /** The newest pull request of each task branch, read with gh. */
+  /** The newest pull request of each room branch, read with gh. */
   pullRequests: () => request<PullRequests>('GET', '/pull-requests'),
   /** Titles the agents gave their conversations, by session ID. */
-  sessionTitles: (task: number) =>
-    request<Record<string, string>>('GET', `/tasks/${task}/sessions/titles`),
+  sessionTitles: (room: number) =>
+    request<Record<string, string>>('GET', `/rooms/${room}/sessions/titles`),
   /** `handoffPrompt`: the exact previewed text the operator confirmed. */
   launch: (
-    task: number,
+    room: number,
     options: LaunchOptions,
     idempotencyKey: string,
     handoff?: { text: string; describeRepositories: boolean },
   ) =>
-    request<Run>('POST', `/tasks/${task}/runs`, {
+    request<Run>('POST', `/rooms/${room}/runs`, {
       tool: options.tool,
       anchor: options.anchor,
       scope: options.scope,
@@ -394,13 +394,13 @@ export const api = {
     }),
   /** Continue `session`; `handoff` sends the confirmed text as its next message. */
   resume: (
-    task: number,
+    room: number,
     session: Session,
     agentInstructions: boolean,
     idempotencyKey: string,
     handoff?: { text: string; describeRepositories: boolean },
   ) =>
-    request<Run>('POST', `/tasks/${task}/runs`, {
+    request<Run>('POST', `/rooms/${room}/runs`, {
       tool: session.tool,
       resume_session: session.id,
       agent_instructions: agentInstructions,
@@ -411,20 +411,20 @@ export const api = {
       cols: 120,
     }),
 
-  findings: (task: number) => request<Findings>('GET', `/tasks/${task}/findings`),
-  createFinding: (task: number, finding: NewFinding) =>
-    request<Finding>('POST', `/tasks/${task}/findings`, finding),
-  setFindingStatus: (task: number, finding: string, status: FindingStatus) =>
+  findings: (room: number) => request<Findings>('GET', `/rooms/${room}/findings`),
+  createFinding: (room: number, finding: NewFinding) =>
+    request<Finding>('POST', `/rooms/${room}/findings`, finding),
+  setFindingStatus: (room: number, finding: string, status: FindingStatus) =>
     request<Finding>(
       'POST',
-      `/tasks/${task}/findings/${encodeURIComponent(finding)}/status`,
+      `/rooms/${room}/findings/${encodeURIComponent(finding)}/status`,
       { status },
     ),
-  handoff: (task: number) => request<HandoffState>('GET', `/tasks/${task}/handoff`),
-  saveHandoff: (task: number, edit: HandoffEdit) =>
-    request<HandoffState>('PUT', `/tasks/${task}/handoff`, edit),
+  handoff: (room: number) => request<HandoffState>('GET', `/rooms/${room}/handoff`),
+  saveHandoff: (room: number, edit: HandoffEdit) =>
+    request<HandoffState>('PUT', `/rooms/${room}/handoff`, edit),
   previewHandoff: (
-    task: number,
+    room: number,
     options: {
       tool: string;
       anchor: string;
@@ -432,7 +432,7 @@ export const api = {
       describe_repositories: boolean;
       resume_session?: string;
     },
-  ) => request<HandoffPreview>('POST', `/tasks/${task}/handoff/preview`, options),
+  ) => request<HandoffPreview>('POST', `/rooms/${room}/handoff/preview`, options),
   run: (id: string) => request<Run>('GET', `/runs/${id}`),
   /** Starts the agent's native sign-in, or returns the running one. */
   startSignIn: (tool: string, rows: number, cols: number) =>
@@ -460,9 +460,9 @@ export const api = {
   stopRun: (id: string) => request<Run>('POST', `/runs/${id}/stop`),
   /** The operator opened or interacted with the run: finished work is reviewed. */
   runSeen: (id: string) => request<void>('POST', `/runs/${id}/seen`),
-  /** Opens the task's console: a shell in one worktree, beside the agent. */
-  openConsole: (taskId: number, anchor: string, idempotencyKey: string) =>
-    request<Run>('POST', `/tasks/${taskId}/console`, {
+  /** Opens the room's console: a shell in one worktree, beside the agent. */
+  openConsole: (roomId: number, anchor: string, idempotencyKey: string) =>
+    request<Run>('POST', `/rooms/${roomId}/console`, {
       anchor,
       idempotency_key: idempotencyKey,
       rows: 10,
@@ -519,11 +519,11 @@ const ACCENTS: Record<string, string> = {
 };
 
 /**
- * Preview of the branch the server generates for a task: mirrors
- * `TaskKind::default_branch` in atreon-core. The server's result is
+ * Preview of the branch the server generates for a room: mirrors
+ * `RoomKind::default_branch` in atreon-core. The server's result is
  * authoritative.
  */
-export function defaultBranch(kind: TaskKind, title: string, id: number | null): string {
+export function defaultBranch(kind: RoomKind, title: string, id: number | null): string {
   let slug = '';
   for (const raw of title.toLowerCase()) {
     const ch = ACCENTS[raw] ?? raw;
@@ -536,6 +536,6 @@ export function defaultBranch(kind: TaskKind, title: string, id: number | null):
     const cut = slug.lastIndexOf('-');
     if (cut >= 0) slug = slug.slice(0, cut);
   }
-  const name = slug ? (id ? `${id}-${slug}` : slug) : id ? `task-${id}` : 'task-<id>';
+  const name = slug ? (id ? `${id}-${slug}` : slug) : id ? `room-${id}` : 'room-<id>';
   return `${BRANCH_PREFIX[kind]}/${name}`;
 }

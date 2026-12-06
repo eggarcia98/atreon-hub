@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use atreon_core::{InstanceName, RepoId, RunId, RunState, TaskEvent, TaskId};
+use atreon_core::{InstanceName, RepoId, RoomEvent, RoomId, RunId, RunState};
 use atreon_instance::{Config, ManagedRoot};
 use atreon_runtime::{
     Event, LaunchRequest, Launched, RuntimeConfig, RuntimeError, SignInRequest, Supervisor,
     TermSize,
 };
-use atreon_store::{NewMember, NewTask, Store, StoreError};
+use atreon_store::{NewMember, NewRoom, Store, StoreError};
 use tempfile::TempDir;
 use tokio::sync::mpsc::Receiver;
 
@@ -36,7 +36,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 struct Env {
     _tmp: TempDir,
     root: ManagedRoot,
-    task: TaskId,
+    room: RoomId,
     cwd: PathBuf,
     home: PathBuf,
 }
@@ -59,9 +59,9 @@ fn setup() -> Env {
     let repo = RepoId::new("frontend").unwrap();
     let op = store.begin_clone(&repo, "u", true).unwrap();
     store.finish_clone(op, &repo, Ok(())).unwrap();
-    let (task, op) = store
-        .create_task(
-            &NewTask::titled("t"),
+    let (room, op) = store
+        .create_room(
+            &NewRoom::titled("t"),
             &[NewMember {
                 repo_id: repo,
                 base_ref: "main".into(),
@@ -70,20 +70,20 @@ fn setup() -> Env {
         )
         .unwrap();
     store
-        .apply_task_event(task, TaskEvent::ProvisionSucceeded, None)
+        .apply_room_event(room, RoomEvent::ProvisionSucceeded, None)
         .unwrap();
     store.finish_operation(op, Ok(())).unwrap();
 
-    let task_dir = root.tasks_dir().join(task.dir_name());
-    let cwd = task_dir.join("frontend");
+    let room_dir = root.rooms_dir().join(room.dir_name());
+    let cwd = room_dir.join("frontend");
     fs::create_dir_all(&cwd).unwrap();
-    fs::create_dir_all(task_dir.join(".atreon/sessions")).unwrap();
+    fs::create_dir_all(room_dir.join(".atreon/sessions")).unwrap();
     let home = tmp.path().join("home");
     fs::create_dir(&home).unwrap();
     Env {
         _tmp: tmp,
         root,
-        task,
+        room,
         cwd,
         home,
     }
@@ -105,10 +105,10 @@ fn start(env: &Env) -> (Supervisor, Vec<RunId>) {
 
 fn request(env: &Env, key: &str, script: &str) -> LaunchRequest {
     LaunchRequest {
-        task: env.task,
+        room: env.room,
         tool: "fake".into(),
         anchor: RepoId::new("frontend").unwrap(),
-        scope: atreon_core::SessionScope::Task,
+        scope: atreon_core::SessionScope::Room,
         session: None,
         native_session_id: None,
         tool_version: None,
@@ -384,7 +384,7 @@ fn stop_escalates_to_sigkill() {
 }
 
 #[test]
-fn launch_is_idempotent_and_one_run_per_task() {
+fn launch_is_idempotent_and_one_run_per_room() {
     let env = setup();
     let (sup, _) = start(&env);
     let run = launch(&sup, request(&env, "same-key", TUI));
@@ -396,18 +396,18 @@ fn launch_is_idempotent_and_one_run_per_task() {
         sup.launch(request(&env, "other-key", TUI)),
         Err(RuntimeError::Store(StoreError::ActiveRun { .. }))
     ));
-    assert_eq!(db(&env).runs_for_task(env.task).unwrap().len(), 1);
+    assert_eq!(db(&env).runs_for_room(env.room).unwrap().len(), 1);
     assert_eq!(sup.live_runs(), vec![run]);
 }
 
 #[test]
-fn launch_refuses_wrong_directory_and_closed_task() {
+fn launch_refuses_wrong_directory_and_closed_room() {
     let env = setup();
     let (sup, _) = start(&env);
-    let task_root = env.cwd.parent().unwrap().to_owned();
+    let room_root = env.cwd.parent().unwrap().to_owned();
     for cwd in [
-        task_root.clone(),
-        task_root.join(".atreon"),
+        room_root.clone(),
+        room_root.join(".atreon"),
         PathBuf::from("/tmp"),
     ] {
         let mut req = request(&env, "k", TUI);
@@ -426,13 +426,13 @@ fn launch_refuses_wrong_directory_and_closed_task() {
     ));
 
     db(&env)
-        .apply_task_event(env.task, TaskEvent::Close, None)
+        .apply_room_event(env.room, RoomEvent::Close, None)
         .unwrap();
     assert!(matches!(
         sup.launch(request(&env, "k", TUI)),
-        Err(RuntimeError::Store(StoreError::TaskNotReady { .. }))
+        Err(RuntimeError::Store(StoreError::RoomNotReady { .. }))
     ));
-    assert!(db(&env).runs_for_task(env.task).unwrap().is_empty());
+    assert!(db(&env).runs_for_room(env.room).unwrap().is_empty());
 }
 
 #[test]
@@ -459,13 +459,13 @@ fn server_restart_marks_runs_interrupted_without_rerun() {
     assert_eq!(rec.state, RunState::Interrupted);
     assert!(rec.error.unwrap().contains("server stopped"));
     assert_eq!(
-        db(&env).runs_for_task(env.task).unwrap().len(),
+        db(&env).runs_for_room(env.room).unwrap().len(),
         1,
         "no rerun"
     );
     assert!(sup.live_runs().is_empty());
     assert!(matches!(sup.attach(run), Err(RuntimeError::RunNotLive(_))));
-    // The task is free for a new, explicit launch.
+    // The room is free for a new, explicit launch.
     launch(&sup, request(&env, "k2", "true"));
 }
 
@@ -498,7 +498,7 @@ fn output_is_logged_privately_with_a_size_limit() {
 }
 
 #[test]
-fn sign_in_runs_outside_tasks_and_leaves_no_record() {
+fn sign_in_runs_outside_rooms_and_leaves_no_record() {
     let env = setup();
     let (sup, _) = start(&env);
     let sign_in = |script: &str| SignInRequest {
@@ -533,7 +533,7 @@ fn sign_in_runs_outside_tasks_and_leaves_no_record() {
 
     // Nothing in the store, and no output log anywhere under the root.
     assert!(db(&env).run(run).unwrap().is_none());
-    let logs = walk(env.root.tasks_dir().as_path());
+    let logs = walk(env.root.rooms_dir().as_path());
     assert!(logs.iter().all(|p| !p.ends_with("output.log")), "{logs:?}");
 
     // After it ended, a new sign-in starts.

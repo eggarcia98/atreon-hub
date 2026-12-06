@@ -6,15 +6,15 @@ The hub launches installed tools on the server as the instance's service user. I
 
 The **anchor** is the worktree used as the tool's working directory. It is chosen deterministically before launch:
 
-1. For a single-worktree scope, use that task worktree.
-2. For a multi-repo scope, use the operator's explicit choice if it names a task repository. An invalid choice is rejected; there is no fallback.
-3. Otherwise prefer task repositories whose ID is `frontend` or that the operator labeled as frontend in the catalog. Among those (or among all task repositories if none qualify), pick the first repository ID in ASCII order.
+1. For a single-worktree scope, use that room worktree.
+2. For a multi-repo scope, use the operator's explicit choice if it names a room repository. An invalid choice is rejected; there is no fallback.
+3. Otherwise prefer room repositories whose ID is `frontend` or that the operator labeled as frontend in the catalog. Among those (or among all room repositories if none qualify), pick the first repository ID in ASCII order.
 4. Verify the chosen path against SQLite and `git worktree list`. Show and record the anchor and the additional directories.
 
-The task root and the base checkouts under `repositories/` are never launch directories.
+The room root and the base checkouts under `repositories/` are never launch directories.
 
 ```text
-tasks/task-102/
+rooms/room-102/
   frontend/       # default anchor when both repositories are selected
   backend/        # additional directory granted to the agent
   .atreon/    # manager files; not passed to the agent
@@ -24,12 +24,12 @@ tasks/task-102/
 
 Delivery order: Claude Code first, then Codex, then OpenCode.
 
-Before native adapters exist, the server offers one built-in tool, `shell`: an interactive login shell (`/bin/bash -l`, or `/bin/sh`) started in the anchor worktree with the server's `HOME`, `USER`, `LOGNAME`, `PATH` and `LANG`. It follows the same launch rules (anchor only, ready task, one active run) and is useful for manual work in a worktree and for end-to-end testing.
+Before native adapters exist, the server offers one built-in tool, `shell`: an interactive login shell (`/bin/bash -l`, or `/bin/sh`) started in the anchor worktree with the server's `HOME`, `USER`, `LOGNAME`, `PATH` and `LANG`. It follows the same launch rules (anchor only, ready room, one active run) and is useful for manual work in a worktree and for end-to-end testing.
 
 | Adapter | Single worktree | Multi-repo | Native resume | Initial prompt |
 |---|---|---|---|---|
-| Claude Code | Start in the anchor | `--add-dir <path>` for each other task worktree | Pre-assign the ID with `--session-id <uuid>`; resume with `--resume <uuid>` | Positional prompt argument |
-| Codex | Start in the anchor | `--add-dir <dir>` for each other task worktree | `codex resume <id>`, with the ID linked from Codex's session files (see below) | Positional prompt argument |
+| Claude Code | Start in the anchor | `--add-dir <path>` for each other room worktree | Pre-assign the ID with `--session-id <uuid>`; resume with `--resume <uuid>` | Positional prompt argument |
+| Codex | Start in the anchor | `--add-dir <dir>` for each other room worktree | `codex resume <id>`, with the ID linked from Codex's session files (see below) | Positional prompt argument |
 | OpenCode | Start in the anchor | Unavailable: no option to grant other directories | `--session <id>`, with the ID linked from `opencode session list` (see below) | `--prompt <text>` |
 
 ### Claude Code (implemented)
@@ -40,12 +40,12 @@ Verified against Claude Code 2.1.332 and its [CLI reference](https://code.claude
 |---|---|
 | Executable | `~/.local/bin/claude` of the service user (native installer), else `PATH`. The symlink is resolved, and `--version` is read again before every launch; the version is stored with each run. |
 | Working directory | The anchor worktree. |
-| Scope `task` (default) | One `--add-dir <worktree>` per other task worktree. Each directory gets its own flag because `--add-dir` accepts several values, so a later argument could otherwise be read as another directory. |
+| Scope `room` (default) | One `--add-dir <worktree>` per other room worktree. Each directory gets its own flag because `--add-dir` accepts several values, so a later argument could otherwise be read as another directory. |
 | Scope `anchor` | No `--add-dir`. |
 | New session | `--session-id <uuid>`; the manager generates the UUID and stores it as the session's native ID before the process starts. |
 | Resume | `--resume <stored uuid>` in a new run of the same session, with the same anchor and scope. Never `--continue` or "latest". |
 | Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM`, `ATREON_CONFIG` (the instance config, for `atreon finding add`), plus `DISABLE_AUTOUPDATER=1` (no background self-update) and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (read `CLAUDE.md` in added worktrees). No API keys or other variables are passed. |
-| Manager instructions | `--append-system-prompt <text>` on new and resumed runs, unless the operator turns it off: how to record a finding with the absolute path of the server's `atreon` binary, and the task's repositories. |
+| Manager instructions | `--append-system-prompt <text>` on new and resumed runs, unless the operator turns it off: how to record a finding with the absolute path of the server's `atreon` binary, and the room's repositories. |
 | Readiness | Reports whether `~/.claude/.credentials.json` exists (checks presence only, never reads it) and whether the version is in the tested list. Neither blocks a launch; both are shown as warnings. |
 | Initial prompt | A confirmed handoff only, for a new session: the last argument, after every option, so it is never read as an `--add-dir` directory. The text always starts with `Handoff for`, and the adapter refuses any prompt that starts with `-`, is empty or contains NUL. Refused when resuming. |
 
@@ -53,22 +53,22 @@ Verified against Claude Code 2.1.332 and its [CLI reference](https://code.claude
 
 ### Codex (implemented)
 
-Verified end to end on the development instance with Codex CLI 0.172.0 (launch, task-wide access, findings, handoff, Stop with no leftover processes), against `codex --help` and `codex resume --help` and the [Codex configuration reference](https://developers.openai.com/codex/config-reference):
+Verified end to end on the development instance with Codex CLI 0.172.0 (launch, room-wide access, findings, handoff, Stop with no leftover processes), against `codex --help` and `codex resume --help` and the [Codex configuration reference](https://developers.openai.com/codex/config-reference):
 
 | Aspect | Behavior |
 |---|---|
 | Executable | `~/.local/bin/codex` of the service user (standalone installer), else `PATH`. Resolved and re-read with `--version` before every launch, like Claude Code. |
 | Working directory | The anchor worktree. |
-| Scope `task` (default) | `--sandbox workspace-write` plus one `--add-dir <worktree>` per other task worktree. Codex exits at startup if `--add-dir` is given under its read-only default for untrusted directories (each new task worktree is untrusted); workspace-write is the narrowest mode that allows the granted directories. Approval prompts are unchanged. Approved by the owner during the Codex slice. |
+| Scope `room` (default) | `--sandbox workspace-write` plus one `--add-dir <worktree>` per other room worktree. Codex exits at startup if `--add-dir` is given under its read-only default for untrusted directories (each new room worktree is untrusted); workspace-write is the narrowest mode that allows the granted directories. Approval prompts are unchanged. Approved by the owner during the Codex slice. |
 | Scope `anchor` | No `--add-dir` and no sandbox option: Codex applies its own default. |
 | Background server | Always `--no-daemon`. Since 0.157, Codex otherwise hands work to a shared background server that keeps running after the terminal closes and outside the run's process group, so Stop could not end it. |
 | Updates | `-c check_for_update_on_startup=false` on every launch. |
 | Manager instructions | `-c developer_instructions="<text>"` (a single-line TOML string), unless the operator turns it off. For that run it replaces any `developer_instructions` set in the service user's own Codex config. |
 | Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM` and `ATREON_CONFIG`. No API keys. |
 | Readiness | Runs `codex login status` and reports whether it succeeds; the manager never reads Codex credentials. Not logged in and untested versions are warnings, not blocks. |
-| Approvals and sandbox | No `--ask-for-approval` or bypass option is passed, and `--sandbox` only as described for scope `task`; Codex otherwise applies the service user's own configuration and prompts. Codex may ask once whether to trust a new worktree directory; the operator answers in the terminal. |
+| Approvals and sandbox | No `--ask-for-approval` or bypass option is passed, and `--sandbox` only as described for scope `room`; Codex otherwise applies the service user's own configuration and prompts. Codex may ask once whether to trust a new worktree directory; the operator answers in the terminal. |
 | Initial prompt | A confirmed handoff, for a new session, as the last argument. Same checks as Claude Code. |
-| Resume | Codex 0.172.0 cannot be given a session ID at launch, so the server links it afterwards: every few seconds it checks recent Codex sessions without a native ID and reads the first line of Codex's session files (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, a `session_meta` record with the conversation ID, start time and working directory). The earliest conversation started in the session's anchor worktree after the session was created, and not linked to another session, is recorded. One task has one active agent run at a time and each anchor is its own directory, so the match is unambiguous, unless Codex is also started by hand in the task's console in the same worktree; that conversation could then be linked instead. Codex writes the file after the first message, so a session is linked once it has been used. Resume runs `codex resume [options] <id> [prompt]`. The session-file format is internal to Codex: it is verified per version, and a file that does not match is ignored rather than guessed. Nothing is read from terminal output. |
+| Resume | Codex 0.172.0 cannot be given a session ID at launch, so the server links it afterwards: every few seconds it checks recent Codex sessions without a native ID and reads the first line of Codex's session files (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, a `session_meta` record with the conversation ID, start time and working directory). The earliest conversation started in the session's anchor worktree after the session was created, and not linked to another session, is recorded. One room has one active agent run at a time and each anchor is its own directory, so the match is unambiguous, unless Codex is also started by hand in the room's console in the same worktree; that conversation could then be linked instead. Codex writes the file after the first message, so a session is linked once it has been used. Resume runs `codex resume [options] <id> [prompt]`. The session-file format is internal to Codex: it is verified per version, and a file that does not match is ignored rather than guessed. Nothing is read from terminal output. |
 
 Every flag in the table above must be confirmed against the installed version during the adapter's slice. Anything not confirmed is shown as unavailable for that adapter, never guessed. References: [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference), [Codex CLI reference](https://developers.openai.com/codex/cli/reference), [OpenCode CLI](https://opencode.ai/docs/cli/).
 
@@ -80,7 +80,7 @@ Verified end to end on the development instance with OpenCode 1.19.6 (launch, ha
 |---|---|
 | Executable | `~/.opencode/bin/opencode` (installer location), then `~/.local/bin/opencode`, then `PATH`. Resolved and re-read with `--version` before every launch. |
 | Working directory | The anchor worktree. |
-| Scope | Anchor only. OpenCode has no option to grant other directories, and its documentation treats each Git repository (with its worktrees) as one project. A task-wide launch over several repositories is refused, not silently narrowed; the UI always sends anchor-only access for this tool. |
+| Scope | Anchor only. OpenCode has no option to grant other directories, and its documentation treats each Git repository (with its worktrees) as one project. A room-wide launch over several repositories is refused, not silently narrowed; the UI always sends anchor-only access for this tool. |
 | Initial prompt | A confirmed handoff, for a new session, with `--prompt <text>`. Same checks as the other adapters. |
 | Manager instructions | Not passed. OpenCode documents instruction files and config files, but no per-launch option or variable for inline text. `ATREON_CONFIG` is still set, so the agent can run `atreon finding add` when the operator asks for it by name. |
 | Environment | `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG` from the server, `TERM` and `ATREON_CONFIG`. No API keys. |
@@ -91,7 +91,7 @@ Verified end to end on the development instance with OpenCode 1.19.6 (launch, ha
 
 ## Conversation titles
 
-The task window lists conversations by the title the agent gave them. Titles are read on request from each agent's own records, never from terminal output, and are shown only: control characters are removed and they are cut to one line of at most 80 characters. A conversation without a title shows its agent and start time.
+The room window lists conversations by the title the agent gave them. Titles are read on request from each agent's own records, never from terminal output, and are shown only: control characters are removed and they are cut to one line of at most 80 characters. A conversation without a title shows its agent and start time.
 
 | Agent | Source | Verified |
 |---|---|---|
@@ -148,7 +148,7 @@ The **Sign in** button on each agent card runs that agent's own login command as
 | Codex | `codex login --device-auth` | Shows a code to enter in the browser. Plain `codex login` waits for a redirect to `localhost` on the server, which a browser on the client cannot reach through the SSH tunnel. The option is listed by `codex login --help` of 0.172.0; the full sign-in is not yet verified. |
 | OpenCode | `opencode auth login` | Asks for a provider, then signs in to it. Verified with 1.19.6 (OpenCode provider, API key). |
 
-The sign-in terminal belongs to no task: it is not recorded in the database and has no output log, because its screen can show sign-in codes. Each agent has at most one; asking again attaches to it, and closing the dialog stops it. It ends when the server stops. The agent writes its credentials itself; the hub never reads, copies or stores them. Signing in from a shell (`sudo -iu ai-manager-dev claude auth login`) still works.
+The sign-in terminal belongs to no room: it is not recorded in the database and has no output log, because its screen can show sign-in codes. Each agent has at most one; asking again attaches to it, and closing the dialog stops it. It ends when the server stops. The agent writes its credentials itself; the hub never reads, copies or stores them. Signing in from a shell (`sudo -iu ai-manager-dev claude auth login`) still works.
 
 ## Future hardening
 

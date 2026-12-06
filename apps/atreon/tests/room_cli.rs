@@ -1,4 +1,4 @@
-//! End-to-end CLI flow for repositories and tasks.
+//! End-to-end CLI flow for repositories and rooms.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -90,7 +90,7 @@ fn clone_create_close_release_flow() {
     let out = ok(run(
         &config,
         &[
-            "task",
+            "room",
             "create",
             "--title",
             "Fix login",
@@ -98,49 +98,49 @@ fn clone_create_close_release_flow() {
             "frontend",
         ],
     ));
-    assert!(out.contains("Task 1: Fix login"), "{out}");
+    assert!(out.contains("Room 1: Fix login"), "{out}");
     assert!(
         out.contains("base origin/main"),
         "the default branch is used: {out}"
     );
     assert!(out.contains("state:   ready"), "{out}");
-    let wt = root.join("tasks/task-1/frontend");
+    let wt = root.join("rooms/room-1/frontend");
     assert!(wt.join(".git").is_file());
 
-    // Release is refused while the task is ready.
+    // Release is refused while the room is ready.
     assert!(
-        !run(&config, &["task", "release", "--id", "1"])
+        !run(&config, &["room", "release", "--id", "1"])
             .status
             .success()
     );
-    ok(run(&config, &["task", "close", "--id", "1"]));
+    ok(run(&config, &["room", "close", "--id", "1"]));
 
     fs::create_dir(wt.join("node_modules")).unwrap();
     fs::write(wt.join("node_modules/x.js"), "x").unwrap();
-    let plan = ok(run(&config, &["task", "release", "--id", "1"]));
+    let plan = ok(run(&config, &["room", "release", "--id", "1"]));
     assert!(plan.contains("node_modules/"), "{plan}");
     assert!(plan.contains("--confirm"), "{plan}");
     assert!(wt.exists(), "a plan never removes anything");
 
     fs::write(wt.join("draft.txt"), "unsaved").unwrap();
-    let blocked = run(&config, &["task", "release", "--id", "1", "--confirm"]);
+    let blocked = run(&config, &["room", "release", "--id", "1", "--confirm"]);
     assert!(!blocked.status.success());
     assert!(String::from_utf8_lossy(&blocked.stdout).contains("BLOCKED"));
     assert!(wt.join("draft.txt").exists());
     fs::remove_file(wt.join("draft.txt")).unwrap();
 
-    let done = ok(run(&config, &["task", "release", "--id", "1", "--confirm"]));
+    let done = ok(run(&config, &["room", "release", "--id", "1", "--confirm"]));
     assert!(done.contains("released"), "{done}");
     assert!(!wt.exists());
-    assert!(root.join("tasks/task-1/.atreon/handoff.json").is_file());
-    assert!(ok(run(&config, &["task", "list"])).contains("released"));
+    assert!(root.join("rooms/room-1/.atreon/handoff.json").is_file());
+    assert!(ok(run(&config, &["room", "list"])).contains("released"));
 }
 
 #[test]
 fn missing_config_is_reported() {
     let out = Command::new(env!("CARGO_BIN_EXE_atreon"))
         .env_remove("ATREON_CONFIG")
-        .args(["task", "list"])
+        .args(["room", "list"])
         .output()
         .unwrap();
     assert!(!out.status.success());

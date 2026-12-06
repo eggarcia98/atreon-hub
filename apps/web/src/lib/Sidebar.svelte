@@ -1,12 +1,12 @@
 <script lang="ts">
   // The app's left panel: instance, the three places (overview,
-  // repositories, agents) and every task. A task opens in the task window;
+  // repositories, agents) and every room. A room opens in the room window;
   // its live agent or console opens as a session tab.
-  import { AGENT_LABELS, type Activity, type Instance, type PullRequest, type Task } from './api';
+  import { AGENT_LABELS, type Activity, type Instance, type PullRequest, type Room } from './api';
   import AgentIcon from './AgentIcon.svelte';
   import { data, ensureRun, isOpen } from './data.svelte';
   import Icon, { type IconName } from './Icon.svelte';
-  import { go, openSession, openTask, ui } from './router.svelte';
+  import { go, openSession, openRoom, ui } from './router.svelte';
   import StateBadge from './StateBadge.svelte';
 
   let { instance, ondisconnect }: { instance: Instance; ondisconnect: () => void } = $props();
@@ -16,7 +16,7 @@
 
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
-  // Ctrl+K (Cmd+K on macOS) jumps to the task search, as in desktop apps.
+  // Ctrl+K (Cmd+K on macOS) jumps to the room search, as in desktop apps.
   function onkey(event: KeyboardEvent) {
     if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
@@ -29,7 +29,7 @@
   }
   let showClosed = $state(false);
 
-  // Sessions under each task can be hidden; the choice is kept per browser.
+  // Sessions under each room can be hidden; the choice is kept per browser.
   const SESSIONS_KEY = 'atreon.sidebarSessions';
   let showSessions = $state(readShowSessions());
   function readShowSessions(): boolean {
@@ -61,12 +61,12 @@
     closed: 'Closed',
   };
 
-  function pullsOf(t: Task): PullRequest[] {
-    return data.pulls?.tasks[String(t.id)] ?? [];
+  function pullsOf(t: Room): PullRequest[] {
+    return data.pulls?.rooms[String(t.id)] ?? [];
   }
 
-  /** Branch names of the task, without repeats (multi-repo tasks share one). */
-  function branchesOf(t: Task): string[] {
+  /** Branch names of the room, without repeats (multi-repo rooms share one). */
+  function branchesOf(t: Room): string[] {
     return [...new Set(t.members.map((m) => m.branch))];
   }
 
@@ -78,18 +78,18 @@
 
   const matches = $derived.by(() => {
     const q = filter.trim().toLowerCase().replace(/^#/, '');
-    const all = [...data.tasks].sort((a, b) => b.id - a.id);
+    const all = [...data.rooms].sort((a, b) => b.id - a.id);
     return q ? all.filter((t) => t.title.toLowerCase().includes(q) || String(t.id) === q) : all;
   });
   const open = $derived(matches.filter(isOpen));
   const closed = $derived(matches.filter((t) => !isOpen(t)));
 
-  // The task in view: the one inspected, else the one whose session is shown.
+  // The room in view: the one inspected, else the one whose session is shown.
   const current = $derived.by(() => {
     if (ui.inspect !== null) return ui.inspect;
     if (ui.view.kind === 'session') {
       const run = ui.view.run;
-      return data.runs[run]?.task_id ?? data.tasks.find((t) => t.active_run === run || t.active_console === run)?.id;
+      return data.runs[run]?.room_id ?? data.rooms.find((t) => t.active_run === run || t.active_console === run)?.id;
     }
     return undefined;
   });
@@ -115,12 +115,12 @@
   </button>
 {/snippet}
 
-{#snippet taskRow(t: Task)}
+{#snippet roomRow(t: Room)}
   {@const branches = branchesOf(t)}
   {@const pulls = pullsOf(t)}
   {@const live = isOpen(t) && !!t.active_run}
   <li class:current={t.id === current} class:dim={!isOpen(t)}>
-    <button class="task" onclick={() => openTask(t.id)} title="Open task #{t.id}">
+    <button class="room" onclick={() => openRoom(t.id)} title="Open room #{t.id}">
       <span class="line1">
         <StateBadge state={t.state} dot />
         <span class="title">{t.title}</span>
@@ -191,19 +191,19 @@
   </nav>
 
   <div class="section">
-    <span>Tasks</span>
+    <span>Rooms</span>
     <span class="tools">
       <button
         class="icon"
         class:off={!showSessions}
-        title={showSessions ? 'Hide sessions under tasks' : 'Show sessions under tasks'}
-        aria-label="Show sessions under tasks"
+        title={showSessions ? 'Hide sessions under rooms' : 'Show sessions under rooms'}
+        aria-label="Show sessions under rooms"
         aria-pressed={showSessions}
         onclick={toggleSessions}
       >
         <Icon name="list" />
       </button>
-      <button class="icon" title="New task" aria-label="New task" onclick={() => (ui.newTask = true)}>
+      <button class="icon" title="New room" aria-label="New room" onclick={() => (ui.newRoom = true)}>
         <Icon name="plus" />
       </button>
     </span>
@@ -213,9 +213,9 @@
     <input
       bind:this={search}
       bind:value={filter}
-      placeholder="Find a task"
-      aria-label="Find a task"
-      title="Find a task ({shortcut})"
+      placeholder="Find a room"
+      aria-label="Find a room"
+      title="Find a room ({shortcut})"
     />
     <kbd aria-hidden="true">{shortcut}</kbd>
   </label>
@@ -225,12 +225,12 @@
     {#if data.pulls?.available && data.pulls.problem}<p class="note small" title={data.pulls.problem}>Pull requests unavailable: {data.pulls.problem}</p>{/if}
     <ul>
       {#each open as t (t.id)}
-        {@render taskRow(t)}
+        {@render roomRow(t)}
       {:else}
         {#if data.loaded && closed.length === 0}
           <li class="note">
-            {#if data.tasks.length}No task matches.{:else}No tasks yet.
-              <button class="link" onclick={() => (ui.newTask = true)}>Create one</button>{/if}
+            {#if data.rooms.length}No room matches.{:else}No rooms yet.
+              <button class="link" onclick={() => (ui.newRoom = true)}>Create one</button>{/if}
           </li>
         {/if}
       {/each}
@@ -243,7 +243,7 @@
       </button>
       {#if showClosed || filter.trim()}
         <ul>
-          {#each closed as t (t.id)}{@render taskRow(t)}{/each}
+          {#each closed as t (t.id)}{@render roomRow(t)}{/each}
         </ul>
       {/if}
     {/if}
@@ -441,7 +441,7 @@
     color: var(--ink-3);
   }
 
-  .task {
+  .room {
     min-width: 0;
     flex-direction: column;
     align-items: stretch;

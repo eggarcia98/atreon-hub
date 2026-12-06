@@ -1,20 +1,20 @@
 //! Sessions and runs.
 
-use atreon_core::{RepoId, RunEvent, RunId, RunState, SessionId, SessionScope, TaskId, TaskState};
+use atreon_core::{RepoId, RoomId, RoomState, RunEvent, RunId, RunState, SessionId, SessionScope};
 use rusqlite::{OptionalExtension, Row, params};
 
-use crate::catalog::{NOW, parse, task_id, task_param};
+use crate::catalog::{NOW, parse, room_id, room_param};
 use crate::{Store, StoreError};
 
 /// Input for recording a new run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewRun {
-    pub task: TaskId,
+    pub room: RoomId,
     pub tool: String,
     pub anchor_repo: RepoId,
     pub scope: SessionScope,
     /// `None` starts a new session; `Some` adds a run to that existing
-    /// session (native resume), which must match task, tool, anchor and
+    /// session (native resume), which must match room, tool, anchor and
     /// scope.
     pub session: Option<SessionId>,
     /// Provider-native conversation ID for a new session, if the tool
@@ -25,7 +25,7 @@ pub struct NewRun {
     pub idempotency_key: String,
     pub program: String,
     pub cwd: String,
-    /// A console: the manual shell beside the agent. A task may have one
+    /// A console: the manual shell beside the agent. A room may have one
     /// unfinished agent run and one unfinished console at the same time.
     pub console: bool,
 }
@@ -34,7 +34,7 @@ pub struct NewRun {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRecord {
     pub id: SessionId,
-    pub task_id: TaskId,
+    pub room_id: RoomId,
     pub tool: String,
     pub anchor_repo: RepoId,
     pub scope: SessionScope,
@@ -56,7 +56,7 @@ pub enum BeginRun {
 pub struct RunRecord {
     pub id: RunId,
     pub session_id: SessionId,
-    pub task_id: TaskId,
+    pub room_id: RoomId,
     pub idempotency_key: String,
     pub state: RunState,
     pub program: String,
@@ -72,7 +72,7 @@ pub struct RunRecord {
     pub console: bool,
 }
 
-const RUN_COLUMNS: &str = "id, session_id, task_id, idempotency_key, state, program, cwd, pid, \
+const RUN_COLUMNS: &str = "id, session_id, room_id, idempotency_key, state, program, cwd, pid, \
      exit_code, exit_signal, error, log_truncated, started_at, ended_at, tool_version, console";
 
 type RawRun = (
@@ -119,7 +119,7 @@ fn run_record(raw: RawRun) -> Result<RunRecord, StoreError> {
     let (
         id,
         session_id,
-        task,
+        room,
         idempotency_key,
         state,
         program,
@@ -137,7 +137,7 @@ fn run_record(raw: RawRun) -> Result<RunRecord, StoreError> {
     Ok(RunRecord {
         id: parse(id)?,
         session_id: parse(session_id)?,
-        task_id: task_id(task)?,
+        room_id: room_id(room)?,
         idempotency_key,
         state: parse(state)?,
         program,
@@ -155,7 +155,7 @@ fn run_record(raw: RawRun) -> Result<RunRecord, StoreError> {
 }
 
 const SESSION_COLUMNS: &str =
-    "id, task_id, tool, anchor_repo, scope, native_session_id, created_at";
+    "id, room_id, tool, anchor_repo, scope, native_session_id, created_at";
 
 type RawSession = (String, i64, String, String, String, Option<String>, String);
 
@@ -172,10 +172,10 @@ fn raw_session(r: &Row<'_>) -> rusqlite::Result<RawSession> {
 }
 
 fn session_record(raw: RawSession) -> Result<SessionRecord, StoreError> {
-    let (id, task, tool, anchor, scope, native_session_id, created_at) = raw;
+    let (id, room, tool, anchor, scope, native_session_id, created_at) = raw;
     Ok(SessionRecord {
         id: parse(id)?,
-        task_id: task_id(task)?,
+        room_id: room_id(room)?,
         tool,
         anchor_repo: parse(anchor)?,
         scope: parse(scope)?,
@@ -195,18 +195,18 @@ pub struct RunEnd {
 
 impl Store {
     /// Records a new session and run in state `starting`, or returns the
-    /// existing run for the same task and idempotency key.
+    /// existing run for the same room and idempotency key.
     ///
-    /// In the same transaction it requires the task to be `ready` and to
+    /// In the same transaction it requires the room to be `ready` and to
     /// have no other unfinished run of the same kind (agent or console).
     pub fn begin_run(&mut self, new: &NewRun) -> Result<BeginRun, StoreError> {
         let tx = self.conn.transaction()?;
         let existing = tx
             .query_row(
                 &format!(
-                    "SELECT {RUN_COLUMNS} FROM runs WHERE task_id = ?1 AND idempotency_key = ?2"
+                    "SELECT {RUN_COLUMNS} FROM runs WHERE room_id = ?1 AND idempotency_key = ?2"
                 ),
-                params![task_param(new.task), new.idempotency_key],
+                params![room_param(new.room), new.idempotency_key],
                 raw_run,
             )
             .optional()?;
@@ -215,30 +215,30 @@ impl Store {
         }
         let state: String = tx
             .query_row(
-                "SELECT state FROM tasks WHERE id = ?1",
-                [task_param(new.task)],
+                "SELECT state FROM rooms WHERE id = ?1",
+                [room_param(new.room)],
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or(StoreError::TaskNotFound(new.task))?;
-        let state: TaskState = parse(state)?;
+            .ok_or(StoreError::RoomNotFound(new.room))?;
+        let state: RoomState = parse(state)?;
         if !state.allows_launch() {
-            return Err(StoreError::TaskNotReady {
-                task: new.task,
+            return Err(StoreError::RoomNotReady {
+                room: new.room,
                 state,
             });
         }
         let active: Option<String> = tx
             .query_row(
-                "SELECT id FROM runs WHERE task_id = ?1 AND console = ?2 \
+                "SELECT id FROM runs WHERE room_id = ?1 AND console = ?2 \
                  AND state IN ('starting', 'running')",
-                params![task_param(new.task), new.console],
+                params![room_param(new.room), new.console],
                 |r| r.get(0),
             )
             .optional()?;
         if let Some(run) = active {
             return Err(StoreError::ActiveRun {
-                task: new.task,
+                room: new.room,
                 run: parse(run)?,
             });
         }
@@ -253,7 +253,7 @@ impl Store {
                     .optional()?
                     .ok_or(StoreError::SessionNotFound(id))?;
                 let existing = session_record(existing)?;
-                if existing.task_id != new.task
+                if existing.room_id != new.room
                     || existing.tool != new.tool
                     || existing.anchor_repo != new.anchor_repo
                     || existing.scope != new.scope
@@ -266,12 +266,12 @@ impl Store {
                 let id = SessionId::generate();
                 tx.execute(
                     &format!(
-                        "INSERT INTO sessions (id, task_id, tool, anchor_repo, scope, \
+                        "INSERT INTO sessions (id, room_id, tool, anchor_repo, scope, \
                          native_session_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, {NOW})"
                     ),
                     params![
                         id.to_string(),
-                        task_param(new.task),
+                        room_param(new.room),
                         new.tool,
                         new.anchor_repo.as_str(),
                         new.scope.as_str(),
@@ -284,14 +284,14 @@ impl Store {
         let run = RunId::generate();
         tx.execute(
             &format!(
-                "INSERT INTO runs (id, session_id, task_id, idempotency_key, state, program, cwd, \
+                "INSERT INTO runs (id, session_id, room_id, idempotency_key, state, program, cwd, \
                  tool_version, console, started_at) \
                  VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, ?7, ?8, {NOW})"
             ),
             params![
                 run.to_string(),
                 session.to_string(),
-                task_param(new.task),
+                room_param(new.room),
                 new.idempotency_key,
                 new.program,
                 new.cwd,
@@ -316,13 +316,13 @@ impl Store {
             .transpose()
     }
 
-    /// Sessions of a task, newest first.
-    pub fn sessions_for_task(&self, task: TaskId) -> Result<Vec<SessionRecord>, StoreError> {
+    /// Sessions of a room, newest first.
+    pub fn sessions_for_room(&self, room: RoomId) -> Result<Vec<SessionRecord>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {SESSION_COLUMNS} FROM sessions WHERE task_id = ?1 \
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE room_id = ?1 \
              ORDER BY created_at DESC, id"
         ))?;
-        let rows = stmt.query_map([task_param(task)], raw_session)?;
+        let rows = stmt.query_map([room_param(room)], raw_session)?;
         rows.map(|r| session_record(r?)).collect()
     }
 
@@ -398,39 +398,39 @@ impl Store {
             .optional()?)
     }
 
-    /// Runs of a task, newest first.
-    pub fn runs_for_task(&self, task: TaskId) -> Result<Vec<RunRecord>, StoreError> {
+    /// Runs of a room, newest first.
+    pub fn runs_for_room(&self, room: RoomId) -> Result<Vec<RunRecord>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {RUN_COLUMNS} FROM runs WHERE task_id = ?1 ORDER BY started_at DESC, id"
+            "SELECT {RUN_COLUMNS} FROM runs WHERE room_id = ?1 ORDER BY started_at DESC, id"
         ))?;
-        let rows = stmt.query_map([task_param(task)], raw_run)?;
+        let rows = stmt.query_map([room_param(room)], raw_run)?;
         rows.map(|r| run_record(r?)).collect()
     }
 
-    /// The task's unfinished agent run, if any.
-    pub fn active_run(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
-        self.active(task, "AND console = 0")
+    /// The room's unfinished agent run, if any.
+    pub fn active_run(&self, room: RoomId) -> Result<Option<RunId>, StoreError> {
+        self.active(room, "AND console = 0")
     }
 
-    /// The task's unfinished console, if any.
-    pub fn active_console(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
-        self.active(task, "AND console = 1")
+    /// The room's unfinished console, if any.
+    pub fn active_console(&self, room: RoomId) -> Result<Option<RunId>, StoreError> {
+        self.active(room, "AND console = 1")
     }
 
-    /// Any unfinished run of the task, agent or console. Closing or
-    /// deleting a task waits for every one of them.
-    pub fn any_active_run(&self, task: TaskId) -> Result<Option<RunId>, StoreError> {
-        self.active(task, "")
+    /// Any unfinished run of the room, agent or console. Closing or
+    /// deleting a room waits for every one of them.
+    pub fn any_active_run(&self, room: RoomId) -> Result<Option<RunId>, StoreError> {
+        self.active(room, "")
     }
 
-    fn active(&self, task: TaskId, filter: &str) -> Result<Option<RunId>, StoreError> {
+    fn active(&self, room: RoomId, filter: &str) -> Result<Option<RunId>, StoreError> {
         self.conn
             .query_row(
                 &format!(
-                    "SELECT id FROM runs WHERE task_id = ?1 {filter} \
+                    "SELECT id FROM runs WHERE room_id = ?1 {filter} \
                      AND state IN ('starting', 'running') ORDER BY console LIMIT 1"
                 ),
-                [task_param(task)],
+                [room_param(room)],
                 |r| r.get::<_, String>(0),
             )
             .optional()?
@@ -509,16 +509,16 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NewMember, NewTask};
-    use atreon_core::TaskEvent;
+    use crate::{NewMember, NewRoom};
+    use atreon_core::RoomEvent;
 
-    fn ready_task(store: &mut Store) -> TaskId {
+    fn ready_room(store: &mut Store) -> RoomId {
         let repo = RepoId::new("frontend").unwrap();
         let op = store.begin_clone(&repo, "u", true).unwrap();
         store.finish_clone(op, &repo, Ok(())).unwrap();
-        let (task, op) = store
-            .create_task(
-                &NewTask::titled("t"),
+        let (room, op) = store
+            .create_room(
+                &NewRoom::titled("t"),
                 &[NewMember {
                     repo_id: repo,
                     base_ref: "main".into(),
@@ -527,18 +527,18 @@ mod tests {
             )
             .unwrap();
         store
-            .apply_task_event(task, TaskEvent::ProvisionSucceeded, None)
+            .apply_room_event(room, RoomEvent::ProvisionSucceeded, None)
             .unwrap();
         store.finish_operation(op, Ok(())).unwrap();
-        task
+        room
     }
 
-    fn new_run(task: TaskId, key: &str) -> NewRun {
+    fn new_run(room: RoomId, key: &str) -> NewRun {
         NewRun {
-            task,
+            room,
             tool: "fake".into(),
             anchor_repo: RepoId::new("frontend").unwrap(),
-            scope: SessionScope::Task,
+            scope: SessionScope::Room,
             session: None,
             native_session_id: Some("native-1".into()),
             tool_version: Some("1.2.3".into()),
@@ -559,31 +559,31 @@ mod tests {
     #[test]
     fn idempotent_begin_and_single_active_run() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = ready_task(&mut store);
-        let run = created(store.begin_run(&new_run(task, "k1")).unwrap());
-        match store.begin_run(&new_run(task, "k1")).unwrap() {
+        let room = ready_room(&mut store);
+        let run = created(store.begin_run(&new_run(room, "k1")).unwrap());
+        match store.begin_run(&new_run(room, "k1")).unwrap() {
             BeginRun::Existing(r) => assert_eq!(r.id, run),
             other => panic!("{other:?}"),
         }
         assert!(matches!(
-            store.begin_run(&new_run(task, "k2")),
+            store.begin_run(&new_run(room, "k2")),
             Err(StoreError::ActiveRun { .. })
         ));
-        assert_eq!(store.active_run(task).unwrap(), Some(run));
+        assert_eq!(store.active_run(room).unwrap(), Some(run));
 
         // One console may run beside the agent, but only one.
         let console = |key: &str| NewRun {
             tool: "shell".into(),
             console: true,
-            ..new_run(task, key)
+            ..new_run(room, key)
         };
         let shell = created(store.begin_run(&console("c1")).unwrap());
         assert!(matches!(
             store.begin_run(&console("c2")),
             Err(StoreError::ActiveRun { .. })
         ));
-        assert_eq!(store.active_console(task).unwrap(), Some(shell));
-        assert_eq!(store.active_run(task).unwrap(), Some(run));
+        assert_eq!(store.active_console(room).unwrap(), Some(shell));
+        assert_eq!(store.active_run(room).unwrap(), Some(run));
         assert!(store.run(shell).unwrap().unwrap().console);
         store
             .apply_run_event(shell, RunEvent::Spawned, Some(43), &RunEnd::default())
@@ -596,7 +596,7 @@ mod tests {
                 &RunEnd::default(),
             )
             .unwrap();
-        assert_eq!(store.active_console(task).unwrap(), None);
+        assert_eq!(store.active_console(room).unwrap(), None);
 
         store
             .apply_run_event(run, RunEvent::Spawned, Some(42), &RunEnd::default())
@@ -615,21 +615,21 @@ mod tests {
         assert_eq!(rec.pid, Some(42));
         assert_eq!(rec.exit_code, Some(0));
         assert!(rec.ended_at.is_some());
-        assert_eq!(store.active_run(task).unwrap(), None);
-        created(store.begin_run(&new_run(task, "k2")).unwrap());
+        assert_eq!(store.active_run(room).unwrap(), None);
+        created(store.begin_run(&new_run(room, "k2")).unwrap());
     }
 
     #[test]
     fn resume_reuses_a_matching_session_only() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = ready_task(&mut store);
-        let BeginRun::Created { run, session } = store.begin_run(&new_run(task, "k1")).unwrap()
+        let room = ready_room(&mut store);
+        let BeginRun::Created { run, session } = store.begin_run(&new_run(room, "k1")).unwrap()
         else {
             panic!("expected a new run");
         };
         let rec = store.session(session).unwrap().unwrap();
         assert_eq!(rec.native_session_id.as_deref(), Some("native-1"));
-        assert_eq!(rec.scope, SessionScope::Task);
+        assert_eq!(rec.scope, SessionScope::Room);
         assert_eq!(
             store.run(run).unwrap().unwrap().tool_version.as_deref(),
             Some("1.2.3")
@@ -639,28 +639,28 @@ mod tests {
             .unwrap();
 
         // Same session, new run.
-        let mut resume = new_run(task, "k2");
+        let mut resume = new_run(room, "k2");
         resume.session = Some(session);
         let BeginRun::Created { session: again, .. } = store.begin_run(&resume).unwrap() else {
             panic!("expected a new run");
         };
         assert_eq!(again, session);
-        assert_eq!(store.sessions_for_task(task).unwrap().len(), 1);
-        assert_eq!(store.runs_for_task(task).unwrap().len(), 2);
+        assert_eq!(store.sessions_for_room(room).unwrap().len(), 1);
+        assert_eq!(store.runs_for_room(room).unwrap().len(), 2);
 
         // A different scope, tool or anchor is refused.
-        let active = store.active_run(task).unwrap().unwrap();
+        let active = store.active_run(room).unwrap().unwrap();
         store
             .apply_run_event(active, RunEvent::SpawnFailed, None, &RunEnd::default())
             .unwrap();
-        let mut wrong = new_run(task, "k3");
+        let mut wrong = new_run(room, "k3");
         wrong.session = Some(session);
         wrong.scope = SessionScope::Anchor;
         assert!(matches!(
             store.begin_run(&wrong),
             Err(StoreError::SessionMismatch(_))
         ));
-        let mut missing = new_run(task, "k4");
+        let mut missing = new_run(room, "k4");
         missing.session = Some(SessionId::generate());
         assert!(matches!(
             store.begin_run(&missing),
@@ -669,23 +669,23 @@ mod tests {
     }
 
     #[test]
-    fn launch_requires_ready_task() {
+    fn launch_requires_ready_room() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = ready_task(&mut store);
+        let room = ready_room(&mut store);
         store
-            .apply_task_event(task, TaskEvent::Close, None)
+            .apply_room_event(room, RoomEvent::Close, None)
             .unwrap();
         assert!(matches!(
-            store.begin_run(&new_run(task, "k")),
-            Err(StoreError::TaskNotReady { .. })
+            store.begin_run(&new_run(room, "k")),
+            Err(StoreError::RoomNotReady { .. })
         ));
     }
 
     #[test]
     fn unfinished_runs_become_interrupted() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = ready_task(&mut store);
-        let run = created(store.begin_run(&new_run(task, "k")).unwrap());
+        let room = ready_room(&mut store);
+        let run = created(store.begin_run(&new_run(room, "k")).unwrap());
         store
             .apply_run_event(run, RunEvent::Spawned, Some(1), &RunEnd::default())
             .unwrap();

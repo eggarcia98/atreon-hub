@@ -79,16 +79,16 @@ impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
         let message = e.to_string();
         match e {
-            StoreError::TaskNotFound(_)
+            StoreError::RoomNotFound(_)
             | StoreError::RunNotFound(_)
             | StoreError::RepositoryNotFound(_) => Self::not_found(message),
             StoreError::RepositoryState { .. } | StoreError::RepositoryInUse { .. } => {
                 Self::conflict(message)
             }
             StoreError::RepositoryExists(_)
-            | StoreError::TaskExists(_)
+            | StoreError::RoomExists(_)
             | StoreError::ActiveRun { .. }
-            | StoreError::TaskNotReady { .. }
+            | StoreError::RoomNotReady { .. }
             | StoreError::ConcurrentChange(_)
             | StoreError::Transition(_) => Self::conflict(message),
             _ => Self::internal(message),
@@ -102,7 +102,7 @@ impl From<WorkspaceError> for ApiError {
         match e {
             WorkspaceError::Store(inner) => inner.into(),
             WorkspaceError::Files(inner) => inner.into(),
-            WorkspaceError::TaskNotFound(_) | WorkspaceError::RepositoryNotFound(_) => {
+            WorkspaceError::RoomNotFound(_) | WorkspaceError::RepositoryNotFound(_) => {
                 Self::not_found(message)
             }
             WorkspaceError::InvalidInput(_) | WorkspaceError::BaseRefNotFound { .. } => {
@@ -117,7 +117,7 @@ impl From<WorkspaceError> for ApiError {
             WorkspaceError::Git(_) => {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "git_error", message)
             }
-            WorkspaceError::InvalidTaskState { .. }
+            WorkspaceError::InvalidRoomState { .. }
             | WorkspaceError::RepositoryNotReady { .. }
             | WorkspaceError::PathExists(_)
             | WorkspaceError::BranchExists { .. }

@@ -6,7 +6,7 @@
 //! - A confirmed handoff is passed with `--prompt <text>`.
 //! - Only the anchor is offered. OpenCode has no option to grant other
 //!   directories, and its documentation treats each Git repository as its
-//!   own project, so task-wide access is unavailable until a supported
+//!   own project, so room-wide access is unavailable until a supported
 //!   mechanism is verified.
 //! - Manager instructions are not passed: OpenCode documents instruction
 //!   files and config files, but no per-launch option or variable for inline
@@ -188,7 +188,7 @@ impl OpenCode {
         if !extra_dirs.is_empty() {
             return Err(AdapterError::Unsupported {
                 tool: OPENCODE,
-                mode: "access to other task worktrees (choose anchor-only access)",
+                mode: "access to other room worktrees (choose anchor-only access)",
             });
         }
         if let Some(initial) = &prompts.initial {
@@ -406,11 +406,11 @@ mod tests {
         };
         let prompts = Prompts {
             append_system: Some("ignored".into()),
-            initial: Some("Handoff for task-3: x".into()),
+            initial: Some("Handoff for room-3: x".into()),
         };
         let cmd = oc.command(&new, &[], &prompts).unwrap();
         let args: Vec<_> = cmd.args.iter().map(|a| a.to_str().unwrap()).collect();
-        assert_eq!(args, ["--prompt", "Handoff for task-3: x"]);
+        assert_eq!(args, ["--prompt", "Handoff for room-3: x"]);
         assert!(
             oc.command(&new, &[], &Prompts::default())
                 .unwrap()
@@ -441,7 +441,7 @@ mod tests {
                 "atreon-opencode-handoff",
                 program.as_str(),
                 "ses_dcfb5d021ffeVS3gzFmVaYE9Yd",
-                "Handoff for task-3: x"
+                "Handoff for room-3: x"
             ]
         );
         assert_eq!(
@@ -474,7 +474,7 @@ mod tests {
     fn lists_sessions_created_in_a_directory() {
         let tmp = tempfile::tempdir().unwrap();
         let oc = OpenCode::at(fake_opencode(tmp.path()), tmp.path()).unwrap();
-        let wt = tmp.path().join("tasks/task-4/app");
+        let wt = tmp.path().join("rooms/room-4/app");
         fs::create_dir_all(&wt).unwrap();
         let since = OffsetDateTime::from_unix_timestamp(1_796_106_000).unwrap();
         let ms = |s: i64| (since.unix_timestamp() + s) * 1000;

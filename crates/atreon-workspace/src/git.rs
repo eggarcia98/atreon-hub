@@ -44,7 +44,7 @@ pub enum GitError {
 pub struct WorktreeEntry {
     pub path: PathBuf,
     pub head: Option<String>,
-    /// Full ref name, for example `refs/heads/ai/task-1`.
+    /// Full ref name, for example `refs/heads/ai/room-1`.
     pub branch: Option<String>,
     pub detached: bool,
     pub locked: bool,
@@ -343,14 +343,14 @@ mod tests {
     #[test]
     fn parses_worktree_list() {
         let raw = b"worktree /r/base\0HEAD aaa\0branch refs/heads/main\0\0\
-worktree /r/tasks/task-1/frontend\0HEAD bbb\0branch refs/heads/ai/task-1\0locked reason here\0\0\
+worktree /r/rooms/room-1/frontend\0HEAD bbb\0branch refs/heads/ai/room-1\0locked reason here\0\0\
 worktree /r/other\0HEAD ccc\0detached\0prunable gitdir file points to non-existent location\0\0";
         let entries = parse_worktree_list(raw);
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].path, PathBuf::from("/r/base"));
         assert_eq!(entries[0].branch.as_deref(), Some("refs/heads/main"));
         assert!(!entries[0].locked);
-        assert_eq!(entries[1].branch.as_deref(), Some("refs/heads/ai/task-1"));
+        assert_eq!(entries[1].branch.as_deref(), Some("refs/heads/ai/room-1"));
         assert!(entries[1].locked);
         assert!(entries[2].detached && entries[2].prunable);
         assert_eq!(entries[2].head.as_deref(), Some("ccc"));

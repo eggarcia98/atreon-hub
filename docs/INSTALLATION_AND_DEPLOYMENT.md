@@ -28,7 +28,7 @@ Instances stay separate in everything the hub controls: managed root, database, 
   .config/atreon/prod.toml                      # production config (0600)
   .local/share/atreon/prod/                     # production managed root
     repositories/
-    tasks/
+    rooms/
     data/manager.db
   .local/state/atreon/prod/backups/             # backups
 /home/atreon-dev/
@@ -36,8 +36,8 @@ Instances stay separate in everything the hub controls: managed root, database, 
   .config/atreon/config.toml
   .local/share/atreon/                          # development managed root
     repositories/frontend/                      # fixture repository
-    tasks/task-101/frontend/
-    tasks/task-101/.atreon/
+    rooms/room-101/frontend/
+    rooms/room-101/.atreon/
     data/manager.db
 /etc/systemd/system/
   atreon@.service                               # shared unit template
@@ -90,7 +90,7 @@ sudo target/release/atreon install --instance prod --web-dir apps/web/dist \
 
 It is idempotent: a rerun keeps the existing binary, web UI, config and data, and only re-enables the service. Print the token with `atreon --config ~/.config/atreon/prod.toml instance token`; follow the service with `systemctl status atreon@prod` and `journalctl -u atreon@prod`. To add environment variables or paths, use `sudo systemctl edit atreon@prod` (a later drop-in overrides this one).
 
-**Backup.** `atreon --config <config> backup` creates a new directory under `~/.local/state/atreon/<instance>/backups/<UTC time>/` with `manager.db` (copied with SQLite's online backup API, consistent while the server runs) and `config.toml`, both `0600`. Back up repositories and task directories with your usual file backup.
+**Backup.** `atreon --config <config> backup` creates a new directory under `~/.local/state/atreon/<instance>/backups/<UTC time>/` with `manager.db` (copied with SQLite's online backup API, consistent while the server runs) and `config.toml`, both `0600`. Back up repositories and room directories with your usual file backup.
 
 **Upgrade.** Build the new version, then run `sudo target/release/atreon upgrade --instance prod [--web-dir apps/web/dist]`. It stages the new binary as `atreon.new` and, as the instance user:
 
@@ -100,7 +100,7 @@ It is idempotent: a rerun keeps the existing binary, web UI, config and data, an
 
 A run started between the check and the stop is ended by the stop and shown as interrupted afterwards. Rollback: stop the service, restore the backup's `manager.db` and `config.toml`, move `atreon.prev` back to `atreon`, and start it again.
 
-**Uninstall.** `sudo atreon uninstall --instance prod` disables the service and removes its drop-in, the shared template when no other instance uses it, the binary and the web UI. It never removes the config, managed root (repositories, tasks, findings, database), backups or native agent state.
+**Uninstall.** `sudo atreon uninstall --instance prod` disables the service and removes its drop-in, the shared template when no other instance uses it, the binary and the web UI. It never removes the config, managed root (repositories, rooms, findings, database), backups or native agent state.
 
 GitHub release artifacts are deferred.
 
@@ -133,7 +133,7 @@ Any machine with a modern browser and an SSH client can connect: Windows 10 and 
 
 On the Ubuntu host with both service users:
 
-- Run both instances at once and create a task with the same ID (for example `task-101`) in each. Show separate paths, databases, Git clones and native session files.
+- Run both instances at once and create a room with the same ID (for example `room-101`) in each. Show separate paths, databases, Git clones and native session files.
 - Show that each instance rejects the other's token.
 - Show that overlapping roots and a mismatched instance ID stop startup.
 - Show that a development rebuild, restart or migration leaves production files unchanged (compare checksums or timestamps).
@@ -148,10 +148,10 @@ On the Ubuntu host with both service users:
 | Separate state | Managed roots do not overlap and each config excludes the other's root; the databases are different files; native agent state lives in different homes. | Nothing |
 | Startup refusals | A temporary instance of the development user passes `instance check`; the server then refuses to start with a copy of its config whose root lies inside an excluded path, and with one whose instance ID differs from the database's. | A temporary directory under `/tmp`, deleted |
 | Development rebuild | Hashes the production binary, web UI, config and systemd files, lists the managed root and hashes the database; runs `scripts/deploy-dev.sh`; you restart the development server; compares again. | The development install |
-| Same task ID | Creates repository `acceptance-fixture` (a local fixture) and task 101 in both instances, shows the separate worktrees, then deletes both. | Asks first; production gets the fixture briefly |
-| Installer and upgrade | Installs a throwaway instance `evidence` for user `atreon-evidence` on port 7409, creates a task, reruns the installer and upgrades; the config, instance ID and tasks stay the same, a backup is taken and `atreon.prev` kept. It is uninstalled at the end. | Asks first; the user and its data are kept until `sudo userdel -r atreon-evidence` |
+| Same room ID | Creates repository `acceptance-fixture` (a local fixture) and room 101 in both instances, shows the separate worktrees, then deletes both. | Asks first; production gets the fixture briefly |
+| Installer and upgrade | Installs a throwaway instance `evidence` for user `atreon-evidence` on port 7409, creates a room, reruns the installer and upgrades; the config, instance ID and rooms stay the same, a backup is taken and `atreon.prev` kept. It is uninstalled at the end. | Asks first; the user and its data are kept until `sudo userdel -r atreon-evidence` |
 
-Settings such as `ATREON_DEV_USER`, `ATREON_EVIDENCE_TASK_ID` and `ATREON_EVIDENCE_SKIP` (`build`, `task`, `install`) are listed at the top of the script. Production changes in managed-root entries or in the database are reported, not failed, because production may be in use while the script runs. Limitations: native session files are shown as separate homes only, since no agent is launched; migrations are applied when the development server restarts, but the script does not check that the build had any.
+Settings such as `ATREON_DEV_USER`, `ATREON_EVIDENCE_ROOM_ID` and `ATREON_EVIDENCE_SKIP` (`build`, `room`, `install`) are listed at the top of the script. Production changes in managed-root entries or in the database are reported, not failed, because production may be in use while the script runs. Limitations: native session files are shown as separate homes only, since no agent is launched; migrations are applied when the development server restarts, but the script does not check that the build had any.
 
 ## Future hardening
 

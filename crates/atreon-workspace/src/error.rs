@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use atreon_core::{RepoId, RepoState, RunId, TaskId, TaskState};
+use atreon_core::{RepoId, RepoState, RoomId, RoomState, RunId};
 use atreon_store::StoreError;
 
 use crate::{GitError, ReleasePlan};
@@ -33,26 +33,26 @@ pub enum WorkspaceError {
     PathExists(PathBuf),
     #[error("branch {branch} already exists in repository {repo}; it will not be reused")]
     BranchExists { repo: RepoId, branch: String },
-    #[error("task {0} does not exist")]
-    TaskNotFound(TaskId),
-    #[error("task {task} is {state}; cannot {action}")]
-    InvalidTaskState {
-        task: TaskId,
-        state: TaskState,
+    #[error("room {0} does not exist")]
+    RoomNotFound(RoomId),
+    #[error("room {room} is {state}; cannot {action}")]
+    InvalidRoomState {
+        room: RoomId,
+        state: RoomState,
         action: &'static str,
     },
-    #[error("task {task} has an active run ({run}); stop it first")]
-    ActiveRun { task: TaskId, run: RunId },
+    #[error("room {room} has an active run ({run}); stop it first")]
+    ActiveRun { room: RoomId, run: RunId },
     #[error("{0}")]
     Unexpected(String),
-    #[error("provisioning task {task} failed: {message}")]
-    ProvisionFailed { task: TaskId, message: String },
-    #[error("release of task {} is blocked:\n{}", .0.task, .0.describe_blockers())]
+    #[error("provisioning room {room} failed: {message}")]
+    ProvisionFailed { room: RoomId, message: String },
+    #[error("release of room {} is blocked:\n{}", .0.room, .0.describe_blockers())]
     ReleaseBlocked(Box<ReleasePlan>),
-    #[error("deleting task {task} is blocked:\n{reasons}")]
-    DeleteBlocked { task: TaskId, reasons: String },
-    #[error("releasing task {task} failed: {message}")]
-    ReleaseFailed { task: TaskId, message: String },
+    #[error("deleting room {room} is blocked:\n{reasons}")]
+    DeleteBlocked { room: RoomId, reasons: String },
+    #[error("releasing room {room} failed: {message}")]
+    ReleaseFailed { room: RoomId, message: String },
 }
 
 impl WorkspaceError {

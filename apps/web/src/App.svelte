@@ -2,11 +2,11 @@
   import { onMount, untrack } from 'svelte';
   import { ApiError, api, clearToken, errorMessage, getToken, type Instance } from './lib/api';
   import { data, startPolling } from './lib/data.svelte';
-  import NewTaskModal from './lib/NewTaskModal.svelte';
+  import NewRoomModal from './lib/NewRoomModal.svelte';
   import { ui } from './lib/router.svelte';
   import SessionTabs from './lib/SessionTabs.svelte';
   import Sidebar from './lib/Sidebar.svelte';
-  import TaskInspector from './lib/TaskInspector.svelte';
+  import RoomInspector from './lib/RoomInspector.svelte';
   import Agents from './routes/Agents.svelte';
   import Home from './routes/Home.svelte';
   import Login from './routes/Login.svelte';
@@ -82,12 +82,12 @@
     </section>
   </div>
 
-  {#if ui.newTask}
-    <NewTaskModal onclose={() => (ui.newTask = false)} />
+  {#if ui.newRoom}
+    <NewRoomModal onclose={() => (ui.newRoom = false)} />
   {/if}
   {#if ui.inspect !== null}
     {#key ui.inspect}
-      <TaskInspector id={ui.inspect} onclose={() => (ui.inspect = null)} />
+      <RoomInspector id={ui.inspect} onclose={() => (ui.inspect = null)} />
     {/key}
   {/if}
 {/if}

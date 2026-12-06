@@ -527,7 +527,7 @@ pub(crate) fn plan_uninstall(
         }
     }
     steps.push(Step::Note(format!(
-        "kept: {} (config), {} (repositories, tasks, findings, database), {} (backups), \
+        "kept: {} (config), {} (repositories, rooms, findings, database), {} (backups), \
          and native agent state in {}",
         l.config.display(),
         l.root.display(),

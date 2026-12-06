@@ -1,6 +1,6 @@
 [package]
 name = "atreon-workspace"
-description = "Git clones, task worktrees, release checks and startup reconciliation"
+description = "Git clones, room worktrees, release checks and startup reconciliation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

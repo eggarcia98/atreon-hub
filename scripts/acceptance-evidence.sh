@@ -11,11 +11,11 @@
 # - development: a temporary instance under /tmp (deleted), a rebuild and
 #   reinstall with scripts/deploy-dev.sh, and a restart you do yourself;
 # - development and production: a fixture repository `acceptance-fixture`
-#   and a task with the same ID, both deleted again (asks first);
+#   and a room with the same ID, both deleted again (asks first);
 # - a throwaway instance `evidence` installed for a new user (asks first);
 #   it is uninstalled at the end, and its user and data are kept until you
 #   remove them.
-# Production files are only read, except for the fixture task above.
+# Production files are only read, except for the fixture room above.
 #
 # Usage: scripts/acceptance-evidence.sh
 #
@@ -29,11 +29,11 @@
 #   ATREON_DEV_BIN          default ~dev/.local/bin/atreon
 #   ATREON_DEV_RESTART      command that restarts the development server
 #                           (default: you restart it and press Enter)
-#   ATREON_EVIDENCE_TASK_ID task ID created in both instances (default 101)
+#   ATREON_EVIDENCE_ROOM_ID room ID created in both instances (default 101)
 #   ATREON_EVIDENCE_USER    throwaway install user (default atreon-evidence)
 #   ATREON_EVIDENCE_PORT    throwaway install port (default 7409)
 #   ATREON_EVIDENCE_SKIP    space-separated sections to skip:
-#                           build, task, install
+#                           build, room, install
 #   ATREON_EVIDENCE_YES=1   do not ask before the changes listed above
 #   ATREON_EVIDENCE_DIR     report directory (default
 #                           ~/.local/state/atreon-evidence/<UTC time>)
@@ -54,7 +54,7 @@ DEV_HOME=$(home_of "$DEV_USER")
 DEV_CONFIG=${ATREON_DEV_CONFIG:-$DEV_HOME/.config/atreon/config.toml}
 DEV_BIN=${ATREON_DEV_BIN:-$DEV_HOME/.local/bin/atreon}
 DEV_RESTART=${ATREON_DEV_RESTART:-}
-TASK_ID=${ATREON_EVIDENCE_TASK_ID:-101}
+ROOM_ID=${ATREON_EVIDENCE_ROOM_ID:-101}
 EV_USER=${ATREON_EVIDENCE_USER:-atreon-evidence}
 EV_PORT=${ATREON_EVIDENCE_PORT:-7409}
 EV_INSTANCE=evidence
@@ -377,7 +377,7 @@ else
     fail "production files changed; see $OUT/prod-files.diff"
 fi
 if diff -u "$OUT/prod-before.tree" "$OUT/prod-after.tree" >"$OUT/prod-tree.diff"; then
-    pass "production managed root (repositories, tasks, findings, logs) is unchanged"
+    pass "production managed root (repositories, rooms, findings, logs) is unchanged"
 else
     info "production managed root changed; see $OUT/prod-tree.diff (expected only if production was in use meanwhile)"
 fi
@@ -390,11 +390,11 @@ api_as prod GET /instance
 [ "$STATUS" = 200 ] && [ "$(json 'd["id"]')" = "${ID[prod]}" ] &&
     pass "production still answers with instance ${ID[prod]}" || fail "production no longer answers (HTTP $STATUS)"
 
-# ----- 6. the same task ID in both instances ---------------------------------
+# ----- 6. the same room ID in both instances ---------------------------------
 
-section "6. A task with the same ID in each instance"
+section "6. A room with the same ID in each instance"
 # Creates a fixture repository (a local Git repository of the instance user)
-# in the catalog, then task <id> on it. Echoes the fixture directory.
+# in the catalog, then room <id> on it. Echoes the fixture directory.
 make_fixture() { # <user>
     as_user "$1" sh -c '
         set -e
@@ -403,7 +403,7 @@ make_fixture() { # <user>
         git -C "$d" -c user.name=Atreon -c user.email=evidence@localhost commit -q --allow-empty -m fixture
         echo "$d"'
 }
-add_fixture_task() { # <instance> <fixture dir>; sets MEMBER_PATH
+add_fixture_room() { # <instance> <fixture dir>; sets MEMBER_PATH
     local i=$1 base
     api_as "$i" POST /repositories "{\"id\":\"$FIXTURE_REPO\",\"url\":\"$2\"}"
     if [ "$STATUS" != 201 ]; then
@@ -413,36 +413,36 @@ add_fixture_task() { # <instance> <fixture dir>; sets MEMBER_PATH
     ADDED[$i]=1
     CLEANUPS+=("undo_api $i DELETE /repositories/$FIXTURE_REPO")
     base=$(json 'd.get("default_base") or "main"')
-    api_as "$i" POST /tasks "{\"id\":$TASK_ID,\"title\":\"Acceptance evidence\",\"kind\":\"task\",\"branch\":\"chore/acceptance-evidence\",\"repositories\":[{\"repo_id\":\"$FIXTURE_REPO\",\"base_ref\":\"$base\"}]}"
+    api_as "$i" POST /rooms "{\"id\":$ROOM_ID,\"title\":\"Acceptance evidence\",\"kind\":\"task\",\"branch\":\"chore/acceptance-evidence\",\"repositories\":[{\"repo_id\":\"$FIXTURE_REPO\",\"base_ref\":\"$base\"}]}"
     if [ "$STATUS" != 201 ]; then
-        fail "$i: could not create task $TASK_ID (HTTP $STATUS): $(cat "$TMP/resp")"
+        fail "$i: could not create room $ROOM_ID (HTTP $STATUS): $(cat "$TMP/resp")"
         grep -q 'unknown field `id`' "$TMP/resp" &&
-            info "$i runs a build older than explicit task IDs; upgrade it (atreon upgrade) and run again"
+            info "$i runs a build older than explicit room IDs; upgrade it (atreon upgrade) and run again"
         return 1
     fi
     CREATED[$i]=1
-    CLEANUPS+=("undo_api $i DELETE /tasks/$TASK_ID '{\"confirm\":\"$TASK_ID\"}'")
+    CLEANUPS+=("undo_api $i DELETE /rooms/$ROOM_ID '{\"confirm\":\"$ROOM_ID\"}'")
     MEMBER_PATH=$(json 'd["members"][0]["path"]')
-    pass "$i: task $TASK_ID is $(json 'd["state"]') with worktree $MEMBER_PATH"
+    pass "$i: room $ROOM_ID is $(json 'd["state"]') with worktree $MEMBER_PATH"
     info "$i: git worktree list of the base checkout:"
     as_user "${USER_OF[$i]}" git -C "${ROOT[$i]}/repositories/$FIXTURE_REPO" worktree list | sed 's/^/          /'
 }
 declare -A ADDED CREATED
-if skipped task; then
-    skip "task (ATREON_EVIDENCE_SKIP contains task)"
+if skipped room; then
+    skip "room (ATREON_EVIDENCE_SKIP contains room)"
 else
     free=1
     for i in prod dev; do
-        api_as "$i" GET "/tasks/$TASK_ID"
-        [ "$STATUS" = 404 ] || { free=0; info "$i already has task $TASK_ID (HTTP $STATUS)"; }
+        api_as "$i" GET "/rooms/$ROOM_ID"
+        [ "$STATUS" = 404 ] || { free=0; info "$i already has room $ROOM_ID (HTTP $STATUS)"; }
         api_as "$i" GET /repositories
         [ "$(json "any(r['id'] == '$FIXTURE_REPO' for r in d)")" = False ] ||
             { free=0; info "$i already has a repository $FIXTURE_REPO"; }
     done
     if [ "$free" = 0 ]; then
-        skip "task $TASK_ID or $FIXTURE_REPO is in use; set ATREON_EVIDENCE_TASK_ID to a free ID"
-    elif ! confirm "Create repository $FIXTURE_REPO and task $TASK_ID in production and development (both deleted at the end)?"; then
-        skip "task (not confirmed)"
+        skip "room $ROOM_ID or $FIXTURE_REPO is in use; set ATREON_EVIDENCE_ROOM_ID to a free ID"
+    elif ! confirm "Create repository $FIXTURE_REPO and room $ROOM_ID in production and development (both deleted at the end)?"; then
+        skip "room (not confirmed)"
     else
         declare -A PATHS
         for i in prod dev; do
@@ -452,18 +452,18 @@ else
                 continue
             fi
             CLEANUPS+=("as_user '${USER_OF[$i]}' rm -rf -- '$fixture'")
-            add_fixture_task "$i" "$fixture" && PATHS[$i]=$MEMBER_PATH
+            add_fixture_room "$i" "$fixture" && PATHS[$i]=$MEMBER_PATH
         done
         if [ -n "${PATHS[prod]:-}" ] && [ -n "${PATHS[dev]:-}" ]; then
             [ "${PATHS[prod]}" != "${PATHS[dev]}" ] && ! overlaps "${PATHS[prod]}" "${PATHS[dev]}" &&
-                pass "task $TASK_ID has separate worktrees (${PATHS[prod]}, ${PATHS[dev]}), Git clones and databases" ||
-                fail "task $TASK_ID worktrees are not separate"
+                pass "room $ROOM_ID has separate worktrees (${PATHS[prod]}, ${PATHS[dev]}), Git clones and databases" ||
+                fail "room $ROOM_ID worktrees are not separate"
         fi
         for i in prod dev; do
             if [ -n "${CREATED[$i]:-}" ]; then
-                api_as "$i" DELETE "/tasks/$TASK_ID" "{\"confirm\":\"$TASK_ID\"}"
-                [ "$STATUS" = 204 ] && pass "$i: task $TASK_ID deleted after the release checks" ||
-                    fail "$i: could not delete task $TASK_ID (HTTP $STATUS): $(cat "$TMP/resp")"
+                api_as "$i" DELETE "/rooms/$ROOM_ID" "{\"confirm\":\"$ROOM_ID\"}"
+                [ "$STATUS" = 204 ] && pass "$i: room $ROOM_ID deleted after the release checks" ||
+                    fail "$i: could not delete room $ROOM_ID (HTTP $STATUS): $(cat "$TMP/resp")"
             fi
             [ -n "${ADDED[$i]:-}" ] || continue
             api_as "$i" DELETE "/repositories/$FIXTURE_REPO"
@@ -494,9 +494,9 @@ else
         sudo "$NEW_BIN" install --instance "$EV_INSTANCE" --user "$EV_USER" --port "$EV_PORT" \
             --web-dir "$NEW_WEB" --exclude "${ROOT[prod]}" --exclude "${ROOT[dev]}" --exclude "$REPO_ROOT"
     }
-    ev_state() { # prints the instance ID and the tasks, for comparison
+    ev_state() { # prints the instance ID and the rooms, for comparison
         api_as ev GET /instance && json 'd["id"]'
-        api_as ev GET /tasks && json '"\n".join(" ".join([str(t["id"]), t["title"], t["state"], t["members"][0]["branch"]]) for t in d)'
+        api_as ev GET /rooms && json '"\n".join(" ".join([str(t["id"]), t["title"], t["state"], t["members"][0]["branch"]]) for t in d)'
     }
     if install_ev >"$OUT/install-1.txt" 2>&1; then
         pass "installed (plan and output in $OUT/install-1.txt)"
@@ -508,9 +508,9 @@ else
             CLEANUPS+=("as_user '$EV_USER' rm -rf -- '$fixture'")
             api_as ev POST /repositories "{\"id\":\"$FIXTURE_REPO\",\"url\":\"$fixture\"}"
             base=$(json 'd.get("default_base") or "main"')
-            api_as ev POST /tasks "{\"title\":\"Data to keep\",\"repositories\":[{\"repo_id\":\"$FIXTURE_REPO\",\"base_ref\":\"$base\"}]}"
-            [ "$STATUS" = 201 ] && pass "created data to keep: task $(json 'd["id"]') on $FIXTURE_REPO" ||
-                fail "could not create a task (HTTP $STATUS)"
+            api_as ev POST /rooms "{\"title\":\"Data to keep\",\"repositories\":[{\"repo_id\":\"$FIXTURE_REPO\",\"base_ref\":\"$base\"}]}"
+            [ "$STATUS" = 201 ] && pass "created data to keep: room $(json 'd["id"]') on $FIXTURE_REPO" ||
+                fail "could not create a room (HTTP $STATUS)"
             ev_state >"$OUT/evidence-1.txt"
             cfg_1=$(sudo sha256sum -- "$EV_CONFIG" | cut -d' ' -f1)
 
@@ -523,7 +523,7 @@ else
             fi
             ev_state >"$OUT/evidence-2.txt"
             cmp -s "$OUT/evidence-1.txt" "$OUT/evidence-2.txt" && [ "$(sudo sha256sum -- "$EV_CONFIG" | cut -d' ' -f1)" = "$cfg_1" ] &&
-                pass "after the rerun: same config, instance ID and tasks" ||
+                pass "after the rerun: same config, instance ID and rooms" ||
                 fail "the rerun changed the instance (see $OUT/evidence-1.txt and evidence-2.txt)"
 
             backups_before=$(sudo find "$EV_HOME/.local/state/atreon/$EV_INSTANCE/backups" -mindepth 1 -maxdepth 1 -type d | wc -l)
@@ -543,7 +543,7 @@ else
                 fail "no atreon.prev after the upgrade"
             ev_state >"$OUT/evidence-3.txt"
             cmp -s "$OUT/evidence-1.txt" "$OUT/evidence-3.txt" &&
-                pass "after the upgrade: same instance ID and tasks" ||
+                pass "after the upgrade: same instance ID and rooms" ||
                 fail "the upgrade changed the instance (see $OUT/evidence-1.txt and evidence-3.txt)"
             info "remove the throwaway user and its data afterwards with: sudo userdel -r $EV_USER"
         else

@@ -6,19 +6,19 @@ The backend is Rust: Axum for HTTP/WebSocket and Tokio for asynchronous I/O and 
 
 The MVP ships one versioned binary, `atreon`, with these subcommands:
 
-- `serve`: the long-running server. It contains the HTTP API, the run supervisor, task and storage services, and the native adapters. It also serves the built web UI.
-- `finding add`: a short-lived command used by operators or agents to record a finding (see [storage design](STORAGE_DESIGN.md#task-local-findings)).
+- `serve`: the long-running server. It contains the HTTP API, the run supervisor, room and storage services, and the native adapters. It also serves the built web UI.
+- `finding add`: a short-lived command used by operators or agents to record a finding (see [storage design](STORAGE_DESIGN.md#room-local-findings)).
 - `instance init` / `instance check`: create and validate an instance configuration and managed root.
 
 The API and the supervisor are separate **modules** with a narrow internal interface, so they can later be split into separate processes without redesign. In the MVP they share one process: closing the client or the SSH tunnel never stops an agent, but restarting or crashing `serve` ends its agents, and their runs are marked `interrupted`. This is the same trade-off a desktop daemon makes and is acceptable for the first version.
 
 | Module | Owns | Does not own |
 |---|---|---|
-| Web client | Task UI, terminal rendering (xterm.js), user intent, connection profile and token | Ubuntu paths, agent credentials, authoritative state |
+| Web client | Room UI, terminal rendering (xterm.js), user intent, connection profile and token | Ubuntu paths, agent credentials, authoritative state |
 | API | Token authentication, validation, queries, mutations, terminal WebSocket | Process lifetime, provider decisions |
 | Supervisor | Runs, PTYs, process groups, terminal emulator state, output logs, exit status | Model calls, approval decisions |
-| Workspace and storage | Git clones and worktrees, SQLite, task-private files, startup reconciliation | Agent-authored state transitions |
-| Native adapters | Launch argument vectors, anchor and extra directories, native session IDs, version reporting | Task allocation, Git cleanup |
+| Workspace and storage | Git clones and worktrees, SQLite, room-private files, startup reconciliation | Agent-authored state transitions |
+| Native adapters | Launch argument vectors, anchor and extra directories, native session IDs, version reporting | Room allocation, Git cleanup |
 
 A **PTY** (pseudo-terminal) is the virtual terminal device that makes a program like Claude Code believe it runs in a real terminal window. The supervisor owns one PTY per run.
 
@@ -36,7 +36,7 @@ The pre-exec step that makes the PTY the controlling terminal requires `unsafe` 
 - Every API request carries the instance's **bearer token**: a long random secret stored in the instance `config.toml`, sent in the `Authorization` header. Browsers cannot set headers on WebSocket connections, so the terminal WebSocket authenticates with the token in its first message and is closed if that message is missing or wrong. Static UI assets need no token.
 - The browser UI keeps the token in `localStorage`. Browser storage is separated by origin, and the origin includes the port, so the production (`127.0.0.1:17400`) and development (`127.0.0.1:17401`) profiles never see each other's token. No cookies are used. That removes the need for CSRF protection: CSRF is an attack in which another website open in the browser triggers requests that automatically carry the user's cookies.
 - Run the server and agents as the instance's non-root service user. Keep provider credentials on the server, out of API payloads, logs and handoff text. Never transmit client credentials to an agent.
-- Launch tools by absolute executable path with an explicit argument vector and a controlled environment. Never build shell command strings from task names, refs, paths or prompts.
+- Launch tools by absolute executable path with an explicit argument vector and a controlled environment. Never build shell command strings from room names, refs, paths or prompts.
 - Treat repository content, terminal escape sequences and agent output as untrusted data. Do not expose the managed root as a general file server.
 - See the [trust model](PROJECT_SPEC.md#trust-model): agents can reach the server and use the service user's files. This is accepted for the MVP.
 
@@ -47,26 +47,26 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | Endpoint | Purpose |
 |---|---|
 | `GET /instance` | Instance name, ID and version; the client shows it and confirms the profile |
-| `GET, POST /repositories`, `DELETE /repositories/{id}`, `POST /repositories/{id}/fetch`, `POST /repositories/{id}/retry` | Catalog: list, clone, remove (refused while a task uses it), explicit fetch, retry a failed clone with an optional new URL |
-| `GET, POST /tasks`, `GET /tasks/{id}` | List, create (provision) and inspect tasks |
-| `POST /tasks/{id}/close`, `/reopen`, `/retry` | Lifecycle transitions |
-| `GET /tasks/{id}/delete-plan`, `DELETE /tasks/{id}` | What deleting a task removes, keeps and is blocked by; then deletion, confirmed with the task ID |
-| `GET /tasks/{id}/release-plan`, `POST /tasks/{id}/release` | Release checks (read-only), then removal |
+| `GET, POST /repositories`, `DELETE /repositories/{id}`, `POST /repositories/{id}/fetch`, `POST /repositories/{id}/retry` | Catalog: list, clone, remove (refused while a room uses it), explicit fetch, retry a failed clone with an optional new URL |
+| `GET, POST /rooms`, `GET /rooms/{id}` | List, create (provision) and inspect rooms |
+| `POST /rooms/{id}/close`, `/reopen`, `/retry` | Lifecycle transitions |
+| `GET /rooms/{id}/delete-plan`, `DELETE /rooms/{id}` | What deleting a room removes, keeps and is blocked by; then deletion, confirmed with the room ID |
+| `GET /rooms/{id}/release-plan`, `POST /rooms/{id}/release` | Release checks (read-only), then removal |
 | `GET /tools` | Available tools with version, tested status, credentials presence and supported modes |
-| `GET, POST /tools/{name}/sign-in`, `POST /tools/{name}/sign-in/stop` | An agent's native sign-in in a terminal outside any task: not recorded and not logged; attach with the terminal WebSocket of its run ID |
+| `GET, POST /tools/{name}/sign-in`, `POST /tools/{name}/sign-in/stop` | An agent's native sign-in in a terminal outside any room: not recorded and not logged; attach with the terminal WebSocket of its run ID |
 | `GET, POST /skills` | Global skill folders per agent, and each skill with its description, locations and the agents that see it; add a skill (`name`, `description`, `body`, `tools`) to the chosen agents' folders, never replacing one |
 | `GET, PUT, DELETE /skills/{name}` | A skill with every copy and a version; save its description and instructions to every copy and set which agents have it; delete every copy in the service user's home (both refused if a copy changed since) |
-| `GET, POST /tasks/{id}/runs` | List runs; launch a tool (`tool`, `anchor`, `scope`, `agent_instructions`, optional confirmed `handoff_prompt`) or resume a session (`resume_session`), with an idempotency key |
-| `GET /tasks/{id}/sessions` | Sessions with tool, anchor, scope, native ID and last run |
-| `GET /tasks/{id}/sessions/titles` | The title each agent gave its conversations, by session ID (display only) |
+| `GET, POST /rooms/{id}/runs` | List runs; launch a tool (`tool`, `anchor`, `scope`, `agent_instructions`, optional confirmed `handoff_prompt`) or resume a session (`resume_session`), with an idempotency key |
+| `GET /rooms/{id}/sessions` | Sessions with tool, anchor, scope, native ID and last run |
+| `GET /rooms/{id}/sessions/titles` | The title each agent gave its conversations, by session ID (display only) |
 | `GET /activity` | What each live run appears to be doing (`working`, `waiting`, `idle`), by run ID, from terminal timing only |
 | `POST /runs/{id}/seen` | The operator opened or interacted with the run's view; finished work stops waiting for review |
-| `GET /pull-requests` | The newest pull request of each task branch, read with `gh` (cached for a minute; read-only) |
-| `POST /tasks/{id}/console` | Open the task's console (a shell in the worktree `anchor`, beside the agent run), with an idempotency key; one per task |
-| `GET, POST /tasks/{id}/findings` | Valid findings plus invalid files with reasons; create a finding (`origin: operator`) |
-| `POST /tasks/{id}/findings/{finding}/status` | Change a finding's status |
-| `GET, PUT /tasks/{id}/handoff` | Read (or report as invalid) and replace `handoff.json` |
-| `POST /tasks/{id}/handoff/preview` | The exact first message a new session would receive for a tool, anchor and scope |
+| `GET /pull-requests` | The newest pull request of each room branch, read with `gh` (cached for a minute; read-only) |
+| `POST /rooms/{id}/console` | Open the room's console (a shell in the worktree `anchor`, beside the agent run), with an idempotency key; one per room |
+| `GET, POST /rooms/{id}/findings` | Valid findings plus invalid files with reasons; create a finding (`origin: operator`) |
+| `POST /rooms/{id}/findings/{finding}/status` | Change a finding's status |
+| `GET, PUT /rooms/{id}/handoff` | Read (or report as invalid) and replace `handoff.json` |
+| `POST /rooms/{id}/handoff/preview` | The exact first message a new session would receive for a tool, anchor and scope |
 | `GET /runs/{id}`, `POST /runs/{id}/stop` | Inspect and stop a run |
 | `GET /runs/{id}/terminal` | Terminal WebSocket (protocol documented in `crates/atreon-api/src/terminal.rs`) |
 
@@ -82,7 +82,7 @@ ssh -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:13000:127.0.0.1:3000 user@server-host
 ```
 
-Open the hub at `http://127.0.0.1:17400` and the dev service at `http://127.0.0.1:13000` on the client. On a tailnet, replace `server-host` with the Tailscale name or address. Tailscale is an alternative network path, not a reason to bind either service publicly. Keep SSH host-key checking enabled. A successful forward does not prove that the remote service is listening; the UI checks reachability separately. The manager stores forward definitions per task and shows the matching `ssh` command; it does not run tunnels or change firewalls in the MVP.
+Open the hub at `http://127.0.0.1:17400` and the dev service at `http://127.0.0.1:13000` on the client. On a tailnet, replace `server-host` with the Tailscale name or address. Tailscale is an alternative network path, not a reason to bind either service publicly. Keep SSH host-key checking enabled. A successful forward does not prove that the remote service is listening; the UI checks reachability separately. The manager stores forward definitions per room and shows the matching `ssh` command; it does not run tunnels or change firewalls in the MVP.
 
 See [OpenSSH local forwarding](https://man.openbsd.org/ssh#L) and [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh).
 
@@ -98,7 +98,7 @@ These items are planned after the first functional UI ↔ server version. They a
 |---|---|
 | Split `serve` into `api` and `runtime` processes | Restarting or upgrading the API no longer interrupts agents. Requires a Unix socket between the two, peer-credential checks (`SO_PEERCRED`, a Linux socket option that reports which user is on the other end) and a protocol version check. |
 | systemd `KillMode=control-group` for the runtime | A *cgroup* is a kernel group that contains a process and all its descendants. systemd can then stop every agent process and confirm it, replacing the best-effort `PR_SET_PDEATHSIG` approach. |
-| Agent confinement with Landlock | Landlock is a Linux kernel feature that lets a process restrict, without root, which directories it and its children can access. Limit agents to the anchor, the selected worktrees and their native state, excluding `.atreon/`, other tasks and the database. |
+| Agent confinement with Landlock | Landlock is a Linux kernel feature that lets a process restrict, without root, which directories it and its children can access. Limit agents to the anchor, the selected worktrees and their native state, excluding `.atreon/`, other rooms and the database. |
 | Per-client revocable tokens, OS credential-store storage | Revoke one device without rotating the instance token. |
 | Origin and `Host` header checks | Defense against DNS-rebinding style access from a browser. |
 | Hardened Git invocation by the manager | Run Git with hooks disabled and risky repository config overridden, so content written by an agent into `.git/` cannot run code through the manager. |

@@ -1,9 +1,9 @@
-//! Repository catalog, tasks, task worktrees and the operation journal.
+//! Repository catalog, rooms, room worktrees and the operation journal.
 
 use std::str::FromStr;
 
 use atreon_core::{
-    OperationKind, OperationState, RepoId, RepoState, TaskEvent, TaskId, TaskKind, TaskState,
+    OperationKind, OperationState, RepoId, RepoState, RoomEvent, RoomId, RoomKind, RoomState,
     WorktreeState,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
@@ -27,20 +27,20 @@ pub struct RepositoryRecord {
     pub created_at: String,
 }
 
-/// A task and its repositories, ordered by position.
+/// A room and its repositories, ordered by position.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskRecord {
-    pub id: TaskId,
+pub struct RoomRecord {
+    pub id: RoomId,
     pub title: String,
-    pub kind: TaskKind,
-    pub state: TaskState,
+    pub kind: RoomKind,
+    pub state: RoomState,
     pub last_error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     pub members: Vec<MemberRecord>,
 }
 
-/// One repository of a task and the progress of its worktree.
+/// One repository of a room and the progress of its worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberRecord {
     pub repo_id: RepoId,
@@ -51,31 +51,31 @@ pub struct MemberRecord {
     pub state: WorktreeState,
 }
 
-/// Input for creating a task.
+/// Input for creating a room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NewTask<'a> {
+pub struct NewRoom<'a> {
     /// An explicit ID; the next free one in the sequence when `None`.
-    pub id: Option<TaskId>,
+    pub id: Option<RoomId>,
     pub title: &'a str,
-    pub kind: TaskKind,
+    pub kind: RoomKind,
     /// The branch every worktree gets; `kind.default_branch(title, id)`
     /// when `None`.
     pub branch: Option<&'a str>,
 }
 
-impl<'a> NewTask<'a> {
-    /// A feature task with the next free ID and the default branch.
+impl<'a> NewRoom<'a> {
+    /// A feature room with the next free ID and the default branch.
     pub fn titled(title: &'a str) -> Self {
         Self {
             id: None,
             title,
-            kind: TaskKind::Feature,
+            kind: RoomKind::Feature,
             branch: None,
         }
     }
 }
 
-/// A repository of a task being created.
+/// A repository of a room being created.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMember {
     pub repo_id: RepoId,
@@ -88,7 +88,7 @@ pub struct NewMember {
 pub struct OperationRecord {
     pub id: OperationId,
     pub kind: OperationKind,
-    pub task_id: Option<TaskId>,
+    pub room_id: Option<RoomId>,
     pub repo_id: Option<RepoId>,
     pub state: OperationState,
     pub error: Option<String>,
@@ -106,31 +106,31 @@ where
     value.parse().map_err(invalid)
 }
 
-pub(crate) fn task_id(value: i64) -> Result<TaskId, StoreError> {
+pub(crate) fn room_id(value: i64) -> Result<RoomId, StoreError> {
     u64::try_from(value)
         .map_err(invalid)
-        .and_then(|v| TaskId::new(v).map_err(invalid))
+        .and_then(|v| RoomId::new(v).map_err(invalid))
 }
 
-pub(crate) fn task_param(id: TaskId) -> i64 {
-    // Task IDs come from SQLite INTEGER values, so they always fit.
+pub(crate) fn room_param(id: RoomId) -> i64 {
+    // Room IDs come from SQLite INTEGER values, so they always fit.
     i64::try_from(id.get()).unwrap_or(i64::MAX)
 }
 
 fn insert_operation(
     tx: &Transaction<'_>,
     kind: OperationKind,
-    task: Option<TaskId>,
+    room: Option<RoomId>,
     repo: Option<&RepoId>,
 ) -> Result<OperationId, StoreError> {
     tx.execute(
         &format!(
-            "INSERT INTO operations (kind, task_id, repo_id, state, started_at) \
+            "INSERT INTO operations (kind, room_id, repo_id, state, started_at) \
              VALUES (?1, ?2, ?3, 'running', {NOW})"
         ),
         params![
             kind.as_str(),
-            task.map(task_param),
+            room.map(room_param),
             repo.map(RepoId::as_str)
         ],
     )?;
@@ -246,7 +246,7 @@ impl Store {
     }
 
     /// Removes a repository from the catalog. Refused while it is cloning or
-    /// while any task (in any state) or session refers to it. Journal
+    /// while any room (in any state) or session refers to it. Journal
     /// entries keep their history without the reference.
     pub fn remove_repository(&mut self, id: &RepoId) -> Result<(), StoreError> {
         let tx = self.conn.transaction()?;
@@ -268,19 +268,19 @@ impl Store {
                 action: "wait for the clone to finish",
             });
         }
-        let task: Option<i64> = tx
+        let room: Option<i64> = tx
             .query_row(
-                "SELECT task_id FROM task_repositories WHERE repo_id = ?1 \
-                 UNION SELECT task_id FROM sessions WHERE anchor_repo = ?1 LIMIT 1",
+                "SELECT room_id FROM room_repositories WHERE repo_id = ?1 \
+                 UNION SELECT room_id FROM sessions WHERE anchor_repo = ?1 LIMIT 1",
                 [id.as_str()],
                 |r| r.get(0),
             )
             .optional()?;
-        if let Some(task) = task {
-            let task = task_id(task)?;
+        if let Some(room) = room {
+            let room = room_id(room)?;
             return Err(StoreError::RepositoryInUse {
                 id: id.to_string(),
-                task,
+                room,
             });
         }
         tx.execute(
@@ -334,56 +334,56 @@ impl Store {
         })
     }
 
-    // ----- tasks ----------------------------------------------------------
+    // ----- rooms ----------------------------------------------------------
 
-    /// Creates a task in state `provisioning` with its members in state
+    /// Creates a room in state `provisioning` with its members in state
     /// `pending`, and journals the provisioning, in one transaction.
-    pub fn create_task(
+    pub fn create_room(
         &mut self,
-        task: &NewTask<'_>,
+        room: &NewRoom<'_>,
         members: &[NewMember],
-    ) -> Result<(TaskId, OperationId), StoreError> {
+    ) -> Result<(RoomId, OperationId), StoreError> {
         let tx = self.conn.transaction()?;
-        if let Some(id) = task.id {
+        if let Some(id) = room.id {
             let exists: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1)",
-                [task_param(id)],
+                "SELECT EXISTS (SELECT 1 FROM rooms WHERE id = ?1)",
+                [room_param(id)],
                 |r| r.get(0),
             )?;
             if exists {
-                return Err(StoreError::TaskExists(id));
+                return Err(StoreError::RoomExists(id));
             }
         }
         tx.execute(
             &format!(
-                "INSERT INTO tasks (id, title, kind, state, created_at, updated_at) \
+                "INSERT INTO rooms (id, title, kind, state, created_at, updated_at) \
                  VALUES (?1, ?2, ?3, ?4, {NOW}, {NOW})"
             ),
             params![
-                task.id.map(task_param),
-                task.title,
-                task.kind.as_str(),
-                TaskState::INITIAL.as_str()
+                room.id.map(room_param),
+                room.title,
+                room.kind.as_str(),
+                RoomState::INITIAL.as_str()
             ],
         )?;
-        let id = task_id(tx.last_insert_rowid())?;
-        let branch = match task.branch {
+        let id = room_id(tx.last_insert_rowid())?;
+        let branch = match room.branch {
             Some(branch) => branch.to_owned(),
             // The ID is part of the name only when it was chosen, or when
             // the title gives no name at all.
-            None => task
+            None => room
                 .kind
-                .default_branch(task.title, task.id)
-                .or_else(|| task.kind.default_branch(task.title, Some(id)))
+                .default_branch(room.title, room.id)
+                .or_else(|| room.kind.default_branch(room.title, Some(id)))
                 .expect("a known ID always yields a branch"),
         };
         for (position, member) in members.iter().enumerate() {
             tx.execute(
-                "INSERT INTO task_repositories \
-                 (task_id, repo_id, position, base_ref, base_commit, branch, worktree_state) \
+                "INSERT INTO room_repositories \
+                 (room_id, repo_id, position, base_ref, base_commit, branch, worktree_state) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')",
                 params![
-                    task_param(id),
+                    room_param(id),
                     member.repo_id.as_str(),
                     position as i64,
                     member.base_ref,
@@ -397,59 +397,59 @@ impl Store {
         Ok((id, op))
     }
 
-    /// Deletes a task and its history: sessions, runs and worktree records.
-    /// Refused while a run is unfinished or an operation on the task is
+    /// Deletes a room and its history: sessions, runs and worktree records.
+    /// Refused while a run is unfinished or an operation on the room is
     /// running. Journal entries keep their history without the reference.
-    /// The task's ID becomes free to use again.
-    pub fn delete_task(&mut self, id: TaskId) -> Result<(), StoreError> {
+    /// The room's ID becomes free to use again.
+    pub fn delete_room(&mut self, id: RoomId) -> Result<(), StoreError> {
         let tx = self.conn.transaction()?;
         let busy: Option<String> = tx
             .query_row(
-                "SELECT id FROM runs WHERE task_id = ?1 AND state IN ('starting', 'running')",
-                [task_param(id)],
+                "SELECT id FROM runs WHERE room_id = ?1 AND state IN ('starting', 'running')",
+                [room_param(id)],
                 |r| r.get(0),
             )
             .optional()?;
         if let Some(run) = busy {
             return Err(StoreError::ActiveRun {
-                task: id,
+                room: id,
                 run: parse(run)?,
             });
         }
         let running_op: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM operations WHERE task_id = ?1 AND state = 'running')",
-            [task_param(id)],
+            "SELECT EXISTS (SELECT 1 FROM operations WHERE room_id = ?1 AND state = 'running')",
+            [room_param(id)],
             |r| r.get(0),
         )?;
         if running_op {
             return Err(StoreError::ConcurrentChange(id));
         }
-        tx.execute("DELETE FROM runs WHERE task_id = ?1", [task_param(id)])?;
-        tx.execute("DELETE FROM sessions WHERE task_id = ?1", [task_param(id)])?;
+        tx.execute("DELETE FROM runs WHERE room_id = ?1", [room_param(id)])?;
+        tx.execute("DELETE FROM sessions WHERE room_id = ?1", [room_param(id)])?;
         tx.execute(
-            "DELETE FROM task_repositories WHERE task_id = ?1",
-            [task_param(id)],
+            "DELETE FROM room_repositories WHERE room_id = ?1",
+            [room_param(id)],
         )?;
         tx.execute(
-            "UPDATE operations SET task_id = NULL WHERE task_id = ?1",
-            [task_param(id)],
+            "UPDATE operations SET room_id = NULL WHERE room_id = ?1",
+            [room_param(id)],
         )?;
-        let deleted = tx.execute("DELETE FROM tasks WHERE id = ?1", [task_param(id)])?;
+        let deleted = tx.execute("DELETE FROM rooms WHERE id = ?1", [room_param(id)])?;
         if deleted == 0 {
-            return Err(StoreError::TaskNotFound(id));
+            return Err(StoreError::RoomNotFound(id));
         }
         tx.commit()?;
         Ok(())
     }
 
-    /// Returns one task with its members.
-    pub fn task(&self, id: TaskId) -> Result<Option<TaskRecord>, StoreError> {
+    /// Returns one room with its members.
+    pub fn room(&self, id: RoomId) -> Result<Option<RoomRecord>, StoreError> {
         let raw = self
             .conn
             .query_row(
                 "SELECT id, title, state, last_error, created_at, updated_at, kind \
-                 FROM tasks WHERE id = ?1",
-                [task_param(id)],
+                 FROM rooms WHERE id = ?1",
+                [room_param(id)],
                 |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
@@ -466,8 +466,8 @@ impl Store {
         let Some((id, title, state, last_error, created_at, updated_at, kind)) = raw else {
             return Ok(None);
         };
-        let id = task_id(id)?;
-        Ok(Some(TaskRecord {
+        let id = room_id(id)?;
+        Ok(Some(RoomRecord {
             id,
             title,
             kind: parse(kind)?,
@@ -479,27 +479,27 @@ impl Store {
         }))
     }
 
-    /// Returns all tasks, newest first.
-    pub fn tasks(&self) -> Result<Vec<TaskRecord>, StoreError> {
-        let mut stmt = self.conn.prepare("SELECT id FROM tasks ORDER BY id DESC")?;
+    /// Returns all rooms, newest first.
+    pub fn rooms(&self) -> Result<Vec<RoomRecord>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT id FROM rooms ORDER BY id DESC")?;
         let ids: Vec<i64> = stmt
             .query_map([], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
-            if let Some(task) = self.task(task_id(id)?)? {
-                out.push(task);
+            if let Some(room) = self.room(room_id(id)?)? {
+                out.push(room);
             }
         }
         Ok(out)
     }
 
-    fn members(&self, id: TaskId) -> Result<Vec<MemberRecord>, StoreError> {
+    fn members(&self, id: RoomId) -> Result<Vec<MemberRecord>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT repo_id, position, base_ref, base_commit, branch, worktree_state \
-             FROM task_repositories WHERE task_id = ?1 ORDER BY position",
+             FROM room_repositories WHERE room_id = ?1 ORDER BY position",
         )?;
-        let rows = stmt.query_map([task_param(id)], |r| {
+        let rows = stmt.query_map([room_param(id)], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, u32>(1)?,
@@ -523,32 +523,32 @@ impl Store {
         .collect()
     }
 
-    /// Applies a task state-machine event. The update only succeeds if the
+    /// Applies a room state-machine event. The update only succeeds if the
     /// stored state still equals the state the event was validated against.
-    /// `error` replaces the task's last error (use `None` to clear it).
-    pub fn apply_task_event(
+    /// `error` replaces the room's last error (use `None` to clear it).
+    pub fn apply_room_event(
         &mut self,
-        id: TaskId,
-        event: TaskEvent,
+        id: RoomId,
+        event: RoomEvent,
         error: Option<&str>,
-    ) -> Result<TaskState, StoreError> {
+    ) -> Result<RoomState, StoreError> {
         let tx = self.conn.transaction()?;
         let current: String = tx
             .query_row(
-                "SELECT state FROM tasks WHERE id = ?1",
-                [task_param(id)],
+                "SELECT state FROM rooms WHERE id = ?1",
+                [room_param(id)],
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or(StoreError::TaskNotFound(id))?;
-        let current: TaskState = parse(current)?;
+            .ok_or(StoreError::RoomNotFound(id))?;
+        let current: RoomState = parse(current)?;
         let next = current.apply(event)?;
         let changed = tx.execute(
             &format!(
-                "UPDATE tasks SET state = ?2, last_error = ?4, updated_at = {NOW} \
+                "UPDATE rooms SET state = ?2, last_error = ?4, updated_at = {NOW} \
                  WHERE id = ?1 AND state = ?3"
             ),
-            params![task_param(id), next.as_str(), current.as_str(), error],
+            params![room_param(id), next.as_str(), current.as_str(), error],
         )?;
         if changed != 1 {
             return Err(StoreError::ConcurrentChange(id));
@@ -557,35 +557,35 @@ impl Store {
         Ok(next)
     }
 
-    /// Records a diagnostic on a task without changing its state, for
+    /// Records a diagnostic on a room without changing its state, for
     /// example why a release was blocked.
-    pub fn set_task_error(&mut self, id: TaskId, error: Option<&str>) -> Result<(), StoreError> {
+    pub fn set_room_error(&mut self, id: RoomId, error: Option<&str>) -> Result<(), StoreError> {
         let changed = self.conn.execute(
-            &format!("UPDATE tasks SET last_error = ?2, updated_at = {NOW} WHERE id = ?1"),
-            params![task_param(id), error],
+            &format!("UPDATE rooms SET last_error = ?2, updated_at = {NOW} WHERE id = ?1"),
+            params![room_param(id), error],
         )?;
         if changed == 1 {
             Ok(())
         } else {
-            Err(StoreError::TaskNotFound(id))
+            Err(StoreError::RoomNotFound(id))
         }
     }
 
-    /// Updates the progress of one task worktree.
+    /// Updates the progress of one room worktree.
     pub fn set_worktree_state(
         &mut self,
-        task: TaskId,
+        room: RoomId,
         repo: &RepoId,
         state: WorktreeState,
     ) -> Result<(), StoreError> {
         let changed = self.conn.execute(
-            "UPDATE task_repositories SET worktree_state = ?3 WHERE task_id = ?1 AND repo_id = ?2",
-            params![task_param(task), repo.as_str(), state.as_str()],
+            "UPDATE room_repositories SET worktree_state = ?3 WHERE room_id = ?1 AND repo_id = ?2",
+            params![room_param(room), repo.as_str(), state.as_str()],
         )?;
         if changed == 1 {
             Ok(())
         } else {
-            Err(StoreError::TaskNotFound(task))
+            Err(StoreError::RoomNotFound(room))
         }
     }
 
@@ -595,11 +595,11 @@ impl Store {
     pub fn begin_operation(
         &mut self,
         kind: OperationKind,
-        task: Option<TaskId>,
+        room: Option<RoomId>,
         repo: Option<&RepoId>,
     ) -> Result<OperationId, StoreError> {
         let tx = self.conn.transaction()?;
-        let op = insert_operation(&tx, kind, task, repo)?;
+        let op = insert_operation(&tx, kind, room, repo)?;
         tx.commit()?;
         Ok(op)
     }
@@ -619,7 +619,7 @@ impl Store {
     /// Operations that were started and never finished, oldest first.
     pub fn running_operations(&self) -> Result<Vec<OperationRecord>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, task_id, repo_id, state, error, started_at \
+            "SELECT id, kind, room_id, repo_id, state, error, started_at \
              FROM operations WHERE state = 'running' ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -634,11 +634,11 @@ impl Store {
             ))
         })?;
         rows.map(|row| {
-            let (id, kind, task, repo, state, error, started_at) = row?;
+            let (id, kind, room, repo, state, error, started_at) = row?;
             Ok(OperationRecord {
                 id,
                 kind: parse(kind)?,
-                task_id: task.map(task_id).transpose()?,
+                room_id: room.map(room_id).transpose()?,
                 repo_id: repo.map(parse).transpose()?,
                 state: parse(state)?,
                 error,
@@ -711,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn task_creation_orders_members_and_names_branches() {
+    fn room_creation_orders_members_and_names_branches() {
         let mut store = store_with_repos(&["backend", "frontend"]);
         let members = [
             NewMember {
@@ -726,27 +726,27 @@ mod tests {
             },
         ];
         let (id, _op) = store
-            .create_task(&NewTask::titled("Fix login"), &members)
+            .create_room(&NewRoom::titled("Fix login"), &members)
             .unwrap();
-        let task = store.task(id).unwrap().unwrap();
-        assert_eq!(task.state, TaskState::Provisioning);
-        assert_eq!(task.members[0].repo_id, repo("frontend"));
-        assert_eq!(task.members[1].repo_id, repo("backend"));
-        assert!(task.members.iter().all(|m| m.branch == "feat/fix-login"));
+        let room = store.room(id).unwrap().unwrap();
+        assert_eq!(room.state, RoomState::Provisioning);
+        assert_eq!(room.members[0].repo_id, repo("frontend"));
+        assert_eq!(room.members[1].repo_id, repo("backend"));
+        assert!(room.members.iter().all(|m| m.branch == "feat/fix-login"));
         assert!(
-            task.members
+            room.members
                 .iter()
                 .all(|m| m.state == WorktreeState::Pending)
         );
-        assert_eq!(store.tasks().unwrap().len(), 1);
+        assert_eq!(store.rooms().unwrap().len(), 1);
     }
 
     #[test]
-    fn task_events_follow_state_machine() {
+    fn room_events_follow_state_machine() {
         let mut store = store_with_repos(&["frontend"]);
         let (id, op) = store
-            .create_task(
-                &NewTask::titled("t"),
+            .create_room(
+                &NewRoom::titled("t"),
                 &[NewMember {
                     repo_id: repo("frontend"),
                     base_ref: "main".into(),
@@ -755,53 +755,53 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(
-            store.apply_task_event(id, TaskEvent::Close, None),
+            store.apply_room_event(id, RoomEvent::Close, None),
             Err(StoreError::Transition(_))
         ));
         assert_eq!(
             store
-                .apply_task_event(id, TaskEvent::ProvisionSucceeded, None)
+                .apply_room_event(id, RoomEvent::ProvisionSucceeded, None)
                 .unwrap(),
-            TaskState::Ready
+            RoomState::Ready
         );
         store.finish_operation(op, Ok(())).unwrap();
-        store.set_task_error(id, Some("note")).unwrap();
+        store.set_room_error(id, Some("note")).unwrap();
         assert_eq!(
-            store.task(id).unwrap().unwrap().last_error.as_deref(),
+            store.room(id).unwrap().unwrap().last_error.as_deref(),
             Some("note")
         );
-        let missing = TaskId::new(999).unwrap();
+        let missing = RoomId::new(999).unwrap();
         assert!(matches!(
-            store.apply_task_event(missing, TaskEvent::Close, None),
-            Err(StoreError::TaskNotFound(_))
+            store.apply_room_event(missing, RoomEvent::Close, None),
+            Err(StoreError::RoomNotFound(_))
         ));
     }
 
     #[test]
-    fn task_ids_are_never_reused() {
+    fn room_ids_are_never_reused() {
         let mut store = store_with_repos(&["frontend"]);
         let member = [NewMember {
             repo_id: repo("frontend"),
             base_ref: "main".into(),
             base_commit: "c".repeat(40),
         }];
-        let (a, _) = store.create_task(&NewTask::titled("a"), &member).unwrap();
+        let (a, _) = store.create_room(&NewRoom::titled("a"), &member).unwrap();
         store
             .conn
-            .execute("DELETE FROM operations WHERE task_id = ?1", [task_param(a)])
+            .execute("DELETE FROM operations WHERE room_id = ?1", [room_param(a)])
             .unwrap();
         store
             .conn
             .execute(
-                "DELETE FROM task_repositories WHERE task_id = ?1",
-                [task_param(a)],
+                "DELETE FROM room_repositories WHERE room_id = ?1",
+                [room_param(a)],
             )
             .unwrap();
         store
             .conn
-            .execute("DELETE FROM tasks WHERE id = ?1", [task_param(a)])
+            .execute("DELETE FROM rooms WHERE id = ?1", [room_param(a)])
             .unwrap();
-        let (b, _) = store.create_task(&NewTask::titled("b"), &member).unwrap();
+        let (b, _) = store.create_room(&NewRoom::titled("b"), &member).unwrap();
         assert!(b.get() > a.get());
     }
 }

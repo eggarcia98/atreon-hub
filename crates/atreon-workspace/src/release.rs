@@ -1,10 +1,10 @@
-//! Release checks: decide whether a task worktree can be removed safely.
+//! Release checks: decide whether a room worktree can be removed safely.
 //! See "Release checks" in `docs/SESSION_DESIGN.md`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use atreon_core::{RepoId, TaskId};
+use atreon_core::{RepoId, RoomId};
 
 use crate::fsops;
 use crate::{Git, WorkspaceError, WorktreeEntry};
@@ -25,9 +25,9 @@ const IN_PROGRESS_MARKERS: &[(&str, &str)] = &[
 /// A reason a worktree cannot be removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Blocker {
-    /// The path exists but is not a worktree this task created.
+    /// The path exists but is not a worktree this room created.
     UnexpectedPath,
-    /// The task expects a worktree here, but Git does not list it.
+    /// The room expects a worktree here, but Git does not list it.
     NotRegistered,
     /// Git lists the worktree but its directory is missing.
     Prunable,
@@ -44,7 +44,7 @@ pub enum Blocker {
 impl fmt::Display for Blocker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnexpectedPath => f.write_str("path exists but is not a worktree of this task"),
+            Self::UnexpectedPath => f.write_str("path exists but is not a worktree of this room"),
             Self::NotRegistered => f.write_str("Git does not list this worktree"),
             Self::Prunable => f.write_str("worktree directory is missing (Git marks it prunable)"),
             Self::Locked => f.write_str("worktree is locked (git worktree lock)"),
@@ -64,7 +64,7 @@ impl fmt::Display for Blocker {
     }
 }
 
-/// Result of checking one task worktree.
+/// Result of checking one room worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeCheck {
     pub repo_id: RepoId,
@@ -77,21 +77,21 @@ pub struct WorktreeCheck {
 /// Checks for every worktree a release would remove.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleasePlan {
-    pub task: TaskId,
+    pub room: RoomId,
     pub worktrees: Vec<WorktreeCheck>,
 }
 
-/// What deleting a task would do, and what blocks it.
+/// What deleting a room would do, and what blocks it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletePlan {
-    pub task: TaskId,
+    pub room: RoomId,
     /// Worktrees that would be removed first, with their checks.
     pub release: ReleasePlan,
-    /// The task's unfinished run, which must be stopped first.
+    /// The room's unfinished run, which must be stopped first.
     pub active_run: Option<atreon_core::RunId>,
-    /// Entries in the task directory the hub did not create.
+    /// Entries in the room directory the hub did not create.
     pub unexpected: Vec<std::path::PathBuf>,
-    /// The task is still being created.
+    /// The room is still being created.
     pub provisioning: bool,
 }
 
@@ -107,14 +107,14 @@ impl DeletePlan {
     pub fn describe_blockers(&self) -> String {
         let mut lines = Vec::new();
         if self.provisioning {
-            lines.push("- the task is still being created".to_owned());
+            lines.push("- the room is still being created".to_owned());
         }
         if let Some(run) = self.active_run {
             lines.push(format!("- run {run} is still active; stop it first"));
         }
         for path in &self.unexpected {
             lines.push(format!(
-                "- {} was not created by the hub; move it out of the task directory",
+                "- {} was not created by the hub; move it out of the room directory",
                 path.display()
             ));
         }
@@ -131,7 +131,7 @@ impl ReleasePlan {
         self.worktrees.iter().any(|w| !w.blockers.is_empty())
     }
 
-    /// One line per blocker, for messages and the task's last error.
+    /// One line per blocker, for messages and the room's last error.
     pub fn describe_blockers(&self) -> String {
         self.worktrees
             .iter()
@@ -148,7 +148,7 @@ impl ReleasePlan {
 /// Inspects one worktree.
 ///
 /// `registered` is Git's entry for `path`, if any. `expected` says whether
-/// the task records this worktree as created.
+/// the room records this worktree as created.
 pub(crate) fn check_worktree(
     git: &Git,
     repo_id: &RepoId,

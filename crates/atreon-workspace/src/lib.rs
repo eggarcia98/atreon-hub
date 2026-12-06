@@ -1,4 +1,4 @@
-//! Git clones, task worktrees, release checks and startup reconciliation.
+//! Git clones, room worktrees, release checks and startup reconciliation.
 //!
 //! All Git work runs through the system `git` binary with explicit argument
 //! vectors (see [`Git`]). Every multi-step operation records its intent in
@@ -14,4 +14,4 @@ mod workspace;
 pub use error::WorkspaceError;
 pub use git::{Git, GitError, WorktreeEntry};
 pub use release::{Blocker, DeletePlan, ReleasePlan, WorktreeCheck};
-pub use workspace::{MemberRequest, ReconcileReport, TaskRequest, Workspace};
+pub use workspace::{MemberRequest, ReconcileReport, RoomRequest, Workspace};

@@ -8,7 +8,7 @@ use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use atreon_core::{InstanceId, InstanceName, TaskId, TransitionError};
+use atreon_core::{InstanceId, InstanceName, RoomId, TransitionError};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 mod catalog;
@@ -16,21 +16,14 @@ mod maintenance;
 mod runs;
 
 pub use catalog::{
-    MemberRecord, NewMember, NewTask, OperationId, OperationRecord, RepositoryRecord, TaskRecord,
+    MemberRecord, NewMember, NewRoom, OperationId, OperationRecord, RepositoryRecord, RoomRecord,
 };
 pub use maintenance::{backup_database, unfinished_runs};
 pub use runs::{BeginRun, NewRun, RunEnd, RunRecord, SessionRecord};
 
 /// Ordered schema migrations. Never edit or reorder an applied entry; append
 /// a new file instead.
-const MIGRATIONS: &[&str] = &[
-    include_str!("../migrations/0001_instance.sql"),
-    include_str!("../migrations/0002_catalog_tasks.sql"),
-    include_str!("../migrations/0003_sessions_runs.sql"),
-    include_str!("../migrations/0004_session_scope_tool_version.sql"),
-    include_str!("../migrations/0005_task_kind.sql"),
-    include_str!("../migrations/0006_run_console.sql"),
-];
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_schema.sql")];
 
 /// Errors raised by the store.
 #[derive(Debug, thiserror::Error)]
@@ -77,33 +70,33 @@ pub enum StoreError {
         state: atreon_core::RepoState,
         action: &'static str,
     },
-    #[error("repository {id} is used by task {task}; delete or release that task first")]
-    RepositoryInUse { id: String, task: TaskId },
-    #[error("task {0} does not exist")]
-    TaskNotFound(TaskId),
-    #[error("task {0} already exists; choose another ID or leave it empty")]
-    TaskExists(TaskId),
-    #[error("task {0} was changed concurrently; retry the operation")]
-    ConcurrentChange(TaskId),
+    #[error("repository {id} is used by room {room}; delete or release that room first")]
+    RepositoryInUse { id: String, room: RoomId },
+    #[error("room {0} does not exist")]
+    RoomNotFound(RoomId),
+    #[error("room {0} already exists; choose another ID or leave it empty")]
+    RoomExists(RoomId),
+    #[error("room {0} was changed concurrently; retry the operation")]
+    ConcurrentChange(RoomId),
     #[error(transparent)]
     Transition(#[from] TransitionError),
     #[error("database contains an invalid record: {0}")]
     InvalidRecord(String),
-    #[error("task {task} is {state}; agents can only be launched in a ready task")]
-    TaskNotReady {
-        task: TaskId,
-        state: atreon_core::TaskState,
+    #[error("room {room} is {state}; agents can only be launched in a ready room")]
+    RoomNotReady {
+        room: RoomId,
+        state: atreon_core::RoomState,
     },
-    #[error("task {task} already has an active run ({run})")]
+    #[error("room {room} already has an active run ({run})")]
     ActiveRun {
-        task: TaskId,
+        room: RoomId,
         run: atreon_core::RunId,
     },
     #[error("run {0} does not exist")]
     RunNotFound(atreon_core::RunId),
     #[error("session {0} does not exist")]
     SessionNotFound(atreon_core::SessionId),
-    #[error("session {0} cannot be resumed with a different task, tool, anchor or scope")]
+    #[error("session {0} cannot be resumed with a different room, tool, anchor or scope")]
     SessionMismatch(atreon_core::SessionId),
 }
 

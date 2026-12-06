@@ -1,14 +1,14 @@
 <script lang="ts">
-  // Confirmation for deleting a task: shows exactly what goes and what
-  // stays, the reasons it is blocked if any, and asks for the task ID.
+  // Confirmation for deleting a room: shows exactly what goes and what
+  // stays, the reasons it is blocked if any, and asks for the room ID.
   import { onMount } from 'svelte';
   import { api, errorMessage, type DeletePlan } from './api';
 
   let {
-    taskId,
+    roomId,
     ondeleted,
     oncancel,
-  }: { taskId: number; ondeleted: () => void; oncancel: () => void } = $props();
+  }: { roomId: number; ondeleted: () => void; oncancel: () => void } = $props();
 
   let plan = $state<DeletePlan | null>(null);
   let error = $state('');
@@ -18,7 +18,7 @@
   async function load() {
     error = '';
     try {
-      plan = await api.deletePlan(taskId);
+      plan = await api.deletePlan(roomId);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -28,7 +28,7 @@
     busy = true;
     error = '';
     try {
-      await api.deleteTask(taskId, typed.trim());
+      await api.deleteRoom(roomId, typed.trim());
       ondeleted();
     } catch (e) {
       error = errorMessage(e);
@@ -44,13 +44,13 @@
 
 <div class="backdrop" role="presentation" onclick={oncancel}></div>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
-  <h2 id="delete-title">Delete task {taskId}{plan ? `: ${plan.title}` : ''}</h2>
+  <h2 id="delete-title">Delete room {roomId}{plan ? `: ${plan.title}` : ''}</h2>
   {#if error}<p class="error">{error}</p>{/if}
 
   {#if !plan}
-    <p class="muted">Checking the task…</p>
+    <p class="muted">Checking the room…</p>
   {:else if plan.blocked}
-    <p class="error">This task cannot be deleted yet:</p>
+    <p class="error">This room cannot be deleted yet:</p>
     <ul class="error">
       {#each plan.blockers as b, i (i)}<li>{b}</li>{/each}
     </ul>
@@ -83,18 +83,18 @@
       {/each}
       <li>The agents' own conversation history</li>
     </ul>
-    <p class="muted">This cannot be undone. Task ID {taskId} becomes free to use again.</p>
+    <p class="muted">This cannot be undone. Room ID {roomId} becomes free to use again.</p>
     <label>
-      Type <strong class="mono">{taskId}</strong> to confirm
+      Type <strong class="mono">{roomId}</strong> to confirm
       <input bind:value={typed} autocomplete="off" />
     </label>
     <div class="row">
       <button
         class="danger"
-        disabled={busy || typed.trim() !== String(taskId)}
+        disabled={busy || typed.trim() !== String(roomId)}
         onclick={confirmDelete}
       >
-        {busy ? 'Deleting…' : 'Delete task'}
+        {busy ? 'Deleting…' : 'Delete room'}
       </button>
       <button disabled={busy} onclick={oncancel}>Cancel</button>
     </div>

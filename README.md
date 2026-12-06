@@ -4,20 +4,20 @@
 
 Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in its own Git worktree, and gathers what they touch in one place: live terminals, repositories, findings and the context to pick work back up. Connect from any computer with a browser, leave whenever you like, and come back to find every agent exactly where it was.
 
-> **Status:** MVP in active development. Tasks, worktrees, live terminals, the three agent adapters, findings, handoff and the production installer work end to end. A desktop app and agent management are next; see the [roadmap](#roadmap).
+> **Status:** MVP in active development. Rooms, worktrees, live terminals, the three agent adapters, findings, handoff and the production installer work end to end. A desktop app and agent management are next; see the [roadmap](#roadmap).
 
 ## Features
 
-- **Tasks over real worktrees.** A task groups one or more repositories. Each gets its own linked Git worktree and branch, created from an explicit base, so agents never work in your main checkout.
+- **Rooms over real worktrees.** A room groups one or more repositories. Each gets its own linked Git worktree and branch, created from an explicit base, so agents never work in your main checkout.
 - **Agents that keep running.** Every agent runs on the server in its own terminal. Close the browser or lose the connection; reattach later to the same screen and keep typing.
-- **A console beside the agent.** The agent's terminal shares the screen with a shell in the same task, for running tests, Git or anything by hand while the agent works.
-- **A desktop-style workspace.** A left panel lists every task and what is running in it; tasks open in their own window, open sessions sit in tabs, and an overview shows what is running when no session is open. See [UI design](docs/UI_DESIGN.md).
+- **A console beside the agent.** The agent's terminal shares the screen with a shell in the same room, for running tests, Git or anything by hand while the agent works.
+- **A desktop-style workspace.** A left panel lists every room and what is running in it; rooms open in their own window, open sessions sit in tabs, and an overview shows what is running when no session is open. See [UI design](docs/UI_DESIGN.md).
 - **Native tools, launched precisely.** Claude Code, Codex and OpenCode run as themselves, with their own approval prompts. Atreon decides only where they start, which worktrees they may use, and how a session is resumed.
-- **Multi-repository work.** Grant an agent every worktree of a task, or describe the related repositories in its first message when the tool cannot be granted them.
+- **Multi-repository work.** Grant an agent every worktree of a room, or describe the related repositories in its first message when the tool cannot be granted them.
 - **Agents and skills.** See which agents are installed and signed in, sign them in from the browser, and manage the global skills each agent can see.
-- **Findings.** Record bugs, security notes and improvements per task, from the UI or by asking an agent, as plain Markdown files next to the work.
+- **Findings.** Record bugs, security notes and improvements per room, from the UI or by asking an agent, as plain Markdown files next to the work.
 - **Handoff.** Write the context for a fresh session (goal, progress, decisions, next steps) and review the exact first message before any agent receives it.
-- **Safe cleanup.** Removing worktrees, or deleting a whole task, is checked first: uncommitted changes, unfinished merges and locked worktrees block it, and branches are always kept.
+- **Safe cleanup.** Removing worktrees, or deleting a whole room, is checked first: uncommitted changes, unfinished merges and locked worktrees block it, and branches are always kept.
 - **Isolated instances.** Run production and development side by side, each with its own data, port, token and service.
 
 ## How it works
@@ -26,10 +26,10 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
  Any client                        Your server (Linux, systemd)
 ┌──────────────────┐  SSH tunnel  ┌──────────────────────────────────────────────┐
 │ Browser          │ ───────────▶ │ atreon serve   HTTP API + terminal WebSocket │
-│ (desktop app     │  127.0.0.1   │  ├─ tasks and worktrees (Git)                │
+│ (desktop app     │  127.0.0.1   │  ├─ rooms and worktrees (Git)                │
 │  coming next)    │              │  ├─ run supervisor: terminals, reconnect     │
 └──────────────────┘              │  ├─ agents: Claude Code · Codex · OpenCode   │
-                                  │  └─ SQLite catalog + per-task files          │
+                                  │  └─ SQLite catalog + per-room files          │
                                   └──────────────────────────────────────────────┘
 ```
 
@@ -73,12 +73,12 @@ atreon --config ~/.config/atreon/prod.toml instance token
 ## Usage at a glance
 
 1. **Repositories:** clone the repositories you work on into the catalog.
-2. **Tasks:** create a task, pick its repositories and base branches; Atreon creates one worktree per repository.
-3. **Agents:** start Claude Code, Codex or OpenCode in the task and work in the live terminal. Leave and come back at any time.
+2. **Rooms:** create a room, pick its repositories and base branches; Atreon creates one worktree per repository.
+3. **Agents:** start Claude Code, Codex or OpenCode in the room and work in the live terminal. Leave and come back at any time.
 4. **Findings and handoff:** record what you find, and prepare the context for the next session.
-5. **Close and release:** close the task when done, then remove its worktrees after the safety checks.
+5. **Close and release:** close the room when done, then remove its worktrees after the safety checks.
 
-The `atreon` command line covers the same operations (`atreon repo`, `atreon task`, `atreon finding`) for scripting.
+The `atreon` command line covers the same operations (`atreon repo`, `atreon room`, `atreon finding`) for scripting.
 
 ## Roadmap
 
@@ -95,10 +95,10 @@ pnpm web:dev                    # UI dev server, proxied to a development instan
 
 | Path | Contents |
 |---|---|
-| `crates/atreon-core` | IDs and task/run state machines (no I/O) |
+| `crates/atreon-core` | IDs and room/run state machines (no I/O) |
 | `crates/atreon-instance` | Instance config, root validation, instance lock |
 | `crates/atreon-store` | SQLite schema, migrations, operation journal, backup |
-| `crates/atreon-workspace` | Git clones, task worktrees, release checks, reconciliation |
+| `crates/atreon-workspace` | Git clones, room worktrees, release checks, reconciliation |
 | `crates/atreon-findings` | Finding files and `handoff.json` |
 | `crates/atreon-runtime` | Terminal supervisor, terminal emulator, control lease |
 | `crates/atreon-adapters` | Claude Code, Codex, OpenCode and shell launch rules |

@@ -2,14 +2,14 @@
 //!
 //! Launch rules (verified against `codex --help` of Codex CLI 0.172.0 and
 //! the Codex configuration reference):
-//! - The process starts in the anchor worktree; other task worktrees are
+//! - The process starts in the anchor worktree; other room worktrees are
 //!   granted with one `--add-dir <DIR>` each.
 //! - `--no-daemon` keeps the agent and its tools in the run's own process
 //!   group. By default Codex (0.157 and later) hands work to a shared
 //!   background server that outlives the terminal, which Stop could not end.
 //! - `-c check_for_update_on_startup=false` keeps the version stable
 //!   between launches.
-//! - With extra directories (task scope over several repositories) the run
+//! - With extra directories (room scope over several repositories) the run
 //!   uses `--sandbox workspace-write`: Codex refuses to start with
 //!   `--add-dir` under its read-only default for untrusted directories, and
 //!   workspace-write is the narrowest mode that allows the granted
@@ -471,7 +471,7 @@ mod tests {
         };
         let prompts = Prompts {
             append_system: Some("Use \"atreon\".\nThanks\u{1}\\".into()),
-            initial: Some("Handoff for task-2: x".into()),
+            initial: Some("Handoff for room-2: x".into()),
         };
         let cmd = codex
             .command(
@@ -495,7 +495,7 @@ mod tests {
                 "/r/a",
                 "--add-dir",
                 "/r/b",
-                "Handoff for task-2: x"
+                "Handoff for room-2: x"
             ]
         );
         // The value parses back to the exact text.
@@ -518,7 +518,7 @@ mod tests {
             native_id: id.into(),
         };
         let handoff = Prompts {
-            initial: Some("Handoff for task-2: x".into()),
+            initial: Some("Handoff for room-2: x".into()),
             append_system: None,
         };
         let args: Vec<_> = codex
@@ -530,7 +530,7 @@ mod tests {
             .collect();
         assert_eq!(args[0], "resume");
         assert_eq!(args[args.len() - 2], id);
-        assert_eq!(args[args.len() - 1], "Handoff for task-2: x");
+        assert_eq!(args[args.len() - 1], "Handoff for room-2: x");
         assert!(args.contains(&"--add-dir".to_owned()));
         let bad = SessionMode::Resume {
             native_id: "--last".into(),
@@ -560,7 +560,7 @@ mod tests {
                 "{{\"timestamp\":\"{at}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"session_id\":\"{id}\",\"timestamp\":\"{at}\",\"cwd\":\"{cwd}\",\"instructions\":\"x\"}}}}\n{{\"type\":\"event\"}}\n"
             )
         };
-        let wt = "/r/tasks/task-2/frontend";
+        let wt = "/r/rooms/room-2/frontend";
         let a = "01a22f6a-a85f-7a20-af57-7a62e4f3d7ca";
         let b = "01a22f6a-a85f-7a20-af57-7a62e4f3d7cb";
         fs::write(

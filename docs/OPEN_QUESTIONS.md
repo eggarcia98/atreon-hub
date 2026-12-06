@@ -1,6 +1,6 @@
 # Decisions and open questions
 
-The stack, directory layout, task-local findings, three native adapters, functionality-first priority and the implementation approval gate are settled.
+The stack, directory layout, room-local findings, three native adapters, functionality-first priority and the implementation approval gate are settled.
 
 ## Decisions
 
@@ -13,7 +13,7 @@ The stack, directory layout, task-local findings, three native adapters, functio
 | Trust model | Agents run as the service user and may reach the server and modify any branch. Native approval prompts are the control. |
 | Agent confinement | Landlock, deferred to hardening. |
 | Findings | Created from the UI or by `atreon finding add`; no review step in the MVP. |
-| Task states | `provisioning`, `ready`, `closed`, `released`, `provision_failed`. No `release_blocked`; a failed release leaves the task unchanged and can be retried. |
+| Room states | `provisioning`, `ready`, `closed`, `released`, `provision_failed`. No `release_blocked`; a failed release leaves the room unchanged and can be retried. |
 | Run states | `starting`, `running`, `succeeded`, `failed`, `stopped`, `interrupted`. No `uncertain` in the MVP. |
 | Release safety | Block on active runs, changes, untracked files, locks, in-progress operations and detached unreachable HEAD; list ignored files before confirmation; never force; keep branches. |
 | Repository catalog | Managed clone from an explicit URL; fetch only on request; no external checkout adoption. |
@@ -26,11 +26,11 @@ The stack, directory layout, task-local findings, three native adapters, functio
 | Which exact flags do the installed Codex and OpenCode versions support for working directory, extra directories, exact-ID resume and initial prompt? | Unconfirmed modes are shown as unavailable. | Each adapter's phase |
 | What output size limits and retention are acceptable? | Cap each run's log (for example 50 MB) and keep logs after close and release. | P3 |
 | How do service users turn off tool self-updates? | Record the resolved executable and version on every run. | P5 |
-| What does a backup and restore procedure look like for a whole instance? | SQLite online backup plus `config.toml`; Git clones and task directories copied while the server is stopped. | P7 |
+| What does a backup and restore procedure look like for a whole instance? | SQLite online backup plus `config.toml`; Git clones and room directories copied while the server is stopped. | P7 |
 
 ## Explicitly deferred
 
-Repository-global findings and cross-task aggregation; ticket promotion, creation or synchronization; external checkout adoption; automatic model coordination; portable native session migration; every item listed under "Future hardening" in the design documents.
+Repository-global findings and cross-room aggregation; ticket promotion, creation or synchronization; external checkout adoption; automatic model coordination; portable native session migration; every item listed under "Future hardening" in the design documents.
 
 ## Approval
 

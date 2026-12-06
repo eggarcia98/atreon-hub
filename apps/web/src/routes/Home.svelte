@@ -1,12 +1,12 @@
 <script lang="ts">
   // The overview, shown when no session is in view: what is running, the
-  // tasks touched last, and whether agents and repositories are ready.
+  // rooms touched last, and whether agents and repositories are ready.
   import { onMount } from 'svelte';
   import { AGENT_LABELS, AGENTS, api, type Instance, type Repository, type Tool } from '../lib/api';
   import AgentIcon from '../lib/AgentIcon.svelte';
   import { ago, data, ensureRun, isOpen } from '../lib/data.svelte';
   import Icon from '../lib/Icon.svelte';
-  import { go, openSession, openTask, ui } from '../lib/router.svelte';
+  import { go, openSession, openRoom, ui } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
 
   let { instance }: { instance: Instance } = $props();
@@ -15,15 +15,15 @@
   let repos = $state<Repository[]>([]);
   let loaded = $state(false);
 
-  const running = $derived(data.tasks.filter((t) => t.active_run || t.active_console));
-  const open = $derived(data.tasks.filter(isOpen));
+  const running = $derived(data.rooms.filter((t) => t.active_run || t.active_console));
+  const open = $derived(data.rooms.filter(isOpen));
   const recent = $derived(
     [...open].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 6),
   );
   const agents = $derived(
     AGENTS.map((n) => tools.find((t) => t.name === n)).filter((t): t is Tool => !!t),
   );
-  const agentsRunning = $derived(data.tasks.filter((t) => t.active_run).length);
+  const agentsRunning = $derived(data.rooms.filter((t) => t.active_run).length);
 
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -43,7 +43,7 @@
     <h1>Overview</h1>
     <p class="summary">
       {#if data.loaded}
-        {plural(open.length, 'open task')}, {agentsRunning === 0
+        {plural(open.length, 'open room')}, {agentsRunning === 0
           ? 'no agent running'
           : `${plural(agentsRunning, 'agent')} running`} on <strong>{instance.name}</strong>.
       {:else}
@@ -85,21 +85,21 @@
           </ul>
         {:else}
           <div class="empty">
-            <p>Nothing is running. Open a task from the sidebar to start an agent in its worktrees.</p>
-            <button onclick={() => (ui.newTask = true)}><Icon name="plus" size={14} />New task</button>
+            <p>Nothing is running. Open a room from the sidebar to start an agent in its worktrees.</p>
+            <button onclick={() => (ui.newRoom = true)}><Icon name="plus" size={14} />New room</button>
           </div>
         {/if}
       </section>
 
       <section class="panel">
         <div class="panel-head">
-          <h2>Recently active tasks</h2>
+          <h2>Recently active rooms</h2>
         </div>
         {#if recent.length}
           <ul class="rows">
             {#each recent as t (t.id)}
               <li>
-                <button class="row-button" onclick={() => openTask(t.id)}>
+                <button class="row-button" onclick={() => openRoom(t.id)}>
                   <StateBadge state={t.state} dot />
                   <span class="main">
                     <span class="title">{t.title}</span>
@@ -112,7 +112,7 @@
           </ul>
         {:else if data.loaded}
           <div class="empty">
-            <p>No open tasks. A task gives each repository its own worktree and branch.</p>
+            <p>No open rooms. A room gives each repository its own worktree and branch.</p>
           </div>
         {/if}
       </section>
@@ -164,7 +164,7 @@
           {/if}
         {:else if loaded}
           <div class="empty">
-            <p>Clone a repository to create tasks on it.</p>
+            <p>Clone a repository to create rooms on it.</p>
             <button onclick={() => go('/repositories')}>Add repository</button>
           </div>
         {/if}

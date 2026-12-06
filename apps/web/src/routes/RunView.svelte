@@ -1,14 +1,14 @@
 <script lang="ts">
-  // One run's terminal. An agent run shares the screen with the task's
+  // One run's terminal. An agent run shares the screen with the room's
   // console: the agent on top, a manual shell below, split by a draggable
   // divider. A console run opened on its own fills the screen.
   import { onMount } from 'svelte';
-  import { api, errorMessage, type Run, type Task } from '../lib/api';
+  import { api, errorMessage, type Run, type Room } from '../lib/api';
   import AgentIcon from '../lib/AgentIcon.svelte';
   import ConsolePane from '../lib/ConsolePane.svelte';
-  import { data, refreshTasks } from '../lib/data.svelte';
+  import { data, refreshRooms } from '../lib/data.svelte';
   import Icon from '../lib/Icon.svelte';
-  import { openTask } from '../lib/router.svelte';
+  import { openRoom } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
   import {
     canBeLight,
@@ -21,7 +21,7 @@
   let { id }: { id: string } = $props();
 
   let run = $state<Run | null>(null);
-  let task = $state<Task | null>(null);
+  let room = $state<Room | null>(null);
   let error = $state('');
   let stopping = $state(false);
 
@@ -73,16 +73,16 @@
   }
 
   // The console opens in the agent's worktree: the run's directory is
-  // `<task>/<repository>`.
+  // `<room>/<repository>`.
   const anchor = $derived.by(() => {
     const dir = run?.cwd.split('/').filter(Boolean).pop() ?? '';
-    return task?.members.some((m) => m.repo_id === dir) ? dir : (task?.members[0]?.repo_id ?? '');
+    return room?.members.some((m) => m.repo_id === dir) ? dir : (room?.members[0]?.repo_id ?? '');
   });
 
-  async function loadTask() {
+  async function loadRoom() {
     if (!run) return;
     try {
-      task = await api.task(run.task_id);
+      room = await api.room(run.room_id);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -128,8 +128,8 @@
     try {
       run = await api.run(id);
       data.runs[id] = run;
-      void refreshTasks();
-      await loadTask();
+      void refreshRooms();
+      await loadRoom();
     } catch (e) {
       error = errorMessage(e);
     }
@@ -149,14 +149,14 @@
     }
   }
 
-  // Finished work waits for review (amber in the task list) until the
+  // Finished work waits for review (amber in the room list) until the
   // operator opens the session or interacts with it: pointer, wheel or keys.
   // Only runs shown as waiting are reported, at most once a second.
   let lastSeen = 0;
   function seen(force = false) {
     const now = Date.now();
     if (!force && now - lastSeen < 1000) return;
-    const shown = [id, task?.active_console].filter((r): r is string => !!r);
+    const shown = [id, room?.active_console].filter((r): r is string => !!r);
     for (const r of shown) {
       if (!force && data.activity[r] !== 'waiting') continue;
       lastSeen = now;
@@ -172,7 +172,7 @@
     void load();
   });
 
-  const withConsole = $derived(!!run && !run.console && !!task && layout.console);
+  const withConsole = $derived(!!run && !run.console && !!room && layout.console);
 </script>
 
 {#if run}
@@ -191,10 +191,10 @@
         {:else if run.tool}
           <AgentIcon tool={run.tool} size={18} />
         {/if}
-        <button class="title" onclick={() => openTask(run!.task_id)} title="Open task {run.task_id} · {run.cwd}">
-          {task?.title ?? `Task ${run.task_id}`}
+        <button class="title" onclick={() => openRoom(run!.room_id)} title="Open room {run.room_id} · {run.cwd}">
+          {room?.title ?? `Room ${run.room_id}`}
         </button>
-        <span class="id">#{run.task_id}</span>
+        <span class="id">#{run.room_id}</span>
         <StateBadge state={run.state} />
         {#if run.console}
           <span class="muted small">Console</span>
@@ -205,10 +205,10 @@
         {/if}
       </div>
       <div class="actions">
-        <button class="icon" title="Task details" aria-label="Task details" onclick={() => openTask(run!.task_id)}>
+        <button class="icon" title="Room details" aria-label="Room details" onclick={() => openRoom(run!.room_id)}>
           <Icon name="list" />
         </button>
-        {#if !run.console && task}
+        {#if !run.console && room}
           <button
             class="icon"
             class:on={layout.console}
@@ -263,19 +263,19 @@
             <Icon name="alert-circle" size={18} />
             <p>
               {run.error ?? 'This run was interrupted.'} Its process no longer exists; start a new one
-              from the task.
+              from the room.
             </p>
-            <button onclick={() => openTask(run!.task_id)}>Open task</button>
+            <button onclick={() => openRoom(run!.room_id)}>Open room</button>
           </div>
         {:else}
           <TerminalView runId={id} onexit={load} edge={withConsole ? 'top' : 'all'} {theme} />
         {/if}
       </div>
-      {#if withConsole && task}
+      {#if withConsole && room}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="divider" title="Drag to resize" onpointerdown={drag}></div>
         <div class="pane">
-          <ConsolePane {task} {anchor} {theme} onchange={loadTask} />
+          <ConsolePane {room} {anchor} {theme} onchange={loadRoom} />
         </div>
       {/if}
     </div>

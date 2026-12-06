@@ -1,10 +1,10 @@
-//! Task-private documents under `tasks/task-<id>/.atreon/`: finding
+//! Room-private documents under `rooms/room-<id>/.atreon/`: finding
 //! files and `handoff.json`.
 //!
 //! Files are the canonical record (there is no copy in SQLite). Every
 //! write is atomic and owner-only; files that fail validation, for example
 //! after a hand edit, are reported as invalid and never deleted. See
-//! `docs/STORAGE_DESIGN.md` ("Task-local findings").
+//! `docs/STORAGE_DESIGN.md` ("Room-local findings").
 
 mod finding;
 mod fsx;
@@ -14,7 +14,7 @@ mod text;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use atreon_core::{FindingId, RepoId, TaskId};
+use atreon_core::{FindingId, RepoId, RoomId};
 
 pub use finding::{
     Finding, FindingStatus, FindingType, MAX_BODY_CHARS, MAX_LOCATION_CHARS, MAX_TITLE_CHARS,
@@ -30,7 +30,7 @@ const MAX_FINDING_BYTES: u64 = 256 * 1024;
 /// Largest `handoff.json` read, in bytes.
 const MAX_HANDOFF_BYTES: u64 = 1024 * 1024;
 
-/// Errors raised while reading or writing task files.
+/// Errors raised while reading or writing room files.
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
     #[error("{path}: {source}")]
@@ -43,7 +43,7 @@ pub enum FilesError {
     Exists(PathBuf),
     #[error("invalid input: {0}")]
     Invalid(String),
-    #[error("finding {0} does not exist in this task")]
+    #[error("finding {0} does not exist in this room")]
     FindingNotFound(FindingId),
     #[error("finding file {file} is invalid: {error}")]
     InvalidFinding { file: String, error: String },
@@ -83,18 +83,18 @@ pub fn now_utc() -> String {
         .unwrap_or_default()
 }
 
-/// The private files of one task.
+/// The private files of one room.
 #[derive(Debug, Clone)]
-pub struct TaskFiles {
-    task: TaskId,
+pub struct RoomFiles {
+    room: RoomId,
     dir: PathBuf,
 }
 
-impl TaskFiles {
-    /// `private_dir` is the task's `.atreon/` directory.
-    pub fn new(task: TaskId, private_dir: PathBuf) -> Self {
+impl RoomFiles {
+    /// `private_dir` is the room's `.atreon/` directory.
+    pub fn new(room: RoomId, private_dir: PathBuf) -> Self {
         Self {
-            task,
+            room,
             dir: private_dir,
         }
     }
@@ -146,7 +146,7 @@ impl TaskFiles {
         }
         if !members.contains(&finding.repository) {
             return Ok(invalid(format!(
-                "repository {} is not part of this task",
+                "repository {} is not part of this room",
                 finding.repository
             )));
         }
@@ -196,13 +196,13 @@ impl TaskFiles {
     }
 
     /// Validates and writes a new finding. Its repository must belong to
-    /// the task (`members`).
+    /// the room (`members`).
     pub fn add_finding(&self, new: NewFinding, members: &[RepoId]) -> Result<Finding, FilesError> {
         if !members.contains(&new.repository) {
             return Err(FilesError::Invalid(format!(
-                "repository {} is not part of task {} (task repositories: {})",
+                "repository {} is not part of room {} (room repositories: {})",
                 new.repository,
-                self.task,
+                self.room,
                 join(members)
             )));
         }
@@ -228,7 +228,7 @@ impl TaskFiles {
 
     /// Writes the initial, empty `handoff.json` unless one exists.
     pub fn init_handoff(&self, repositories: Vec<RepoId>) -> Result<(), FilesError> {
-        let handoff = Handoff::empty(self.task, repositories, now_utc());
+        let handoff = Handoff::empty(self.room, repositories, now_utc());
         match fsx::create_atomic(&self.handoff_path(), &handoff.to_json()) {
             Ok(()) | Err(FilesError::Exists(_)) => Ok(()),
             Err(e) => Err(e),
@@ -252,11 +252,11 @@ impl TaskFiles {
                 return Err(FilesError::InvalidHandoff("not UTF-8 text".into()));
             }
         };
-        Handoff::parse(&text, self.task).map_err(FilesError::InvalidHandoff)
+        Handoff::parse(&text, self.room).map_err(FilesError::InvalidHandoff)
     }
 
     /// Replaces `handoff.json` with `edit`. Every referenced finding must
-    /// be a valid finding of this task. An invalid existing file is
+    /// be a valid finding of this room. An invalid existing file is
     /// replaced too: the operator saw it flagged and chose to save.
     pub fn save_handoff(
         &self,
@@ -269,7 +269,7 @@ impl TaskFiles {
         }
         let handoff = Handoff {
             version: HANDOFF_VERSION,
-            task_id: self.task.get(),
+            room_id: self.room.get(),
             repositories: members.to_vec(),
             goal: edit.goal,
             progress: edit.progress,
@@ -280,7 +280,7 @@ impl TaskFiles {
             source_run_id: edit.source_run_id,
             updated_at: now_utc(),
         };
-        handoff.validate(self.task).map_err(FilesError::Invalid)?;
+        handoff.validate(self.room).map_err(FilesError::Invalid)?;
         fsx::write_atomic(&self.handoff_path(), &handoff.to_json())?;
         Ok(handoff)
     }
@@ -298,21 +298,21 @@ fn join(repos: &[RepoId]) -> String {
 /// finding when the operator asks. `program` is the absolute path of the
 /// `atreon` binary; the instance config reaches the agent through
 /// `ATREON_CONFIG`.
-pub fn agent_instructions(program: &Path, task: TaskId, repositories: &[RepoId]) -> String {
+pub fn agent_instructions(program: &Path, room: RoomId, repositories: &[RepoId]) -> String {
     format!(
-        "This session runs inside Atreon Hub, {task_dir}, with repositories: {repos}.\n\
+        "This session runs inside Atreon Hub, {room_dir}, with repositories: {repos}.\n\
          When the operator asks you to record a finding (a bug, security, performance, \
-         refactor or improvement note for this task), record it with this command from inside \
-         one of the task's repositories, instead of writing files yourself:\n\
+         refactor or improvement note for this room), record it with this command from inside \
+         one of the room's repositories, instead of writing files yourself:\n\
          \n\
          {program} finding add --type <bug|security|performance|refactor|improvement> \
          --severity <low|medium|high|critical> --title \"<one line>\" --body \"<description>\" \
          [--repo <repository>] [--location <path:line>] [--action \"<suggested fix>\"]\n\
          \n\
          --repo defaults to the repository of the current directory. The command prints the new \
-         finding ID. Run `{program} finding list` to see the task's findings. Only record \
+         finding ID. Run `{program} finding list` to see the room's findings. Only record \
          findings when the operator asks; never edit or delete files under .atreon/.",
-        task_dir = task.dir_name(),
+        room_dir = room.dir_name(),
         repos = join(repositories),
         program = program.display(),
     )
@@ -328,11 +328,11 @@ mod tests {
         RepoId::new(s).unwrap()
     }
 
-    fn setup() -> (tempfile::TempDir, TaskFiles, Vec<RepoId>) {
+    fn setup() -> (tempfile::TempDir, RoomFiles, Vec<RepoId>) {
         let tmp = tempfile::tempdir().unwrap();
         let private = tmp.path().join(".atreon");
         fs::create_dir_all(private.join("findings")).unwrap();
-        let files = TaskFiles::new(TaskId::new(3).unwrap(), private);
+        let files = RoomFiles::new(RoomId::new(3).unwrap(), private);
         (tmp, files, vec![repo("frontend"), repo("backend")])
     }
 
@@ -360,7 +360,7 @@ mod tests {
         let err = files
             .add_finding(new_finding("other"), &members)
             .unwrap_err();
-        assert!(err.to_string().contains("not part of task 3"), "{err}");
+        assert!(err.to_string().contains("not part of room 3"), "{err}");
 
         let updated = files
             .set_status(first.id, FindingStatus::Resolved, &members)
@@ -409,7 +409,7 @@ mod tests {
         assert!(all.contains("not a regular file"), "{all}");
         assert!(dir.join("notes.txt").exists(), "invalid files are kept");
 
-        // A finding of a repository no longer in the task is flagged.
+        // A finding of a repository no longer in the room is flagged.
         let only_backend = [repo("backend")];
         assert!(matches!(
             files.findings(&only_backend).unwrap()[..],
@@ -467,10 +467,10 @@ mod tests {
     fn agent_instructions_name_the_command_and_repositories() {
         let text = agent_instructions(
             Path::new("/home/svc/.local/bin/atreon"),
-            TaskId::new(4).unwrap(),
+            RoomId::new(4).unwrap(),
             &[repo("frontend"), repo("backend")],
         );
-        assert!(text.contains("task-4, with repositories: frontend, backend"));
+        assert!(text.contains("room-4, with repositories: frontend, backend"));
         assert!(text.contains("/home/svc/.local/bin/atreon finding add --type"));
     }
 }

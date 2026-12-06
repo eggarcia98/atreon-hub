@@ -6,7 +6,7 @@
 //! that session's anchor worktree since it started (Codex: its session
 //! files; OpenCode: `opencode session list --format json` in that
 //! directory). The earliest one not
-//! already linked to another session is recorded. One task has at most one
+//! already linked to another session is recorded. One room has at most one
 //! active run and every anchor is a distinct directory, so the match is
 //! unambiguous in practice. Nothing is read from terminal output.
 
@@ -98,7 +98,7 @@ fn link_tool(
             .into_iter()
             .filter_map(|s| {
                 let started = OffsetDateTime::parse(&s.created_at, &Rfc3339).ok()?;
-                Some((s.id, ws.worktree_path(s.task_id, &s.anchor_repo), started))
+                Some((s.id, ws.worktree_path(s.room_id, &s.anchor_repo), started))
             })
             .collect()
     };

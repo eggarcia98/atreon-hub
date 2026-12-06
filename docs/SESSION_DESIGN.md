@@ -1,30 +1,30 @@
 # Reattach to live work; recover history after interruption
 
-All task, session and run identities belong to one instance.
+All room, session and run identities belong to one instance.
 
-- A **task** owns worktrees and private artifacts.
+- A **room** owns worktrees and private artifacts.
 - A **session** is one logical conversation with one tool, with a fixed anchor and scope.
 - A **run** is one process execution within a session.
 
-A task has at most one active agent run at a time, to avoid overlapping edits. Beside it, the task may have one **console**: a manual login shell in one of its worktrees, shown under the agent's terminal. The run view opens it by itself in the agent's anchor worktree; a console left running in another worktree is shown with an offer to move it, which ends it and opens a new one. A console is recorded like any run (its own session with the `shell` tool, flagged as a console), follows the same launch rules (ready task, verified worktree, idempotency key), and counts as an active run for closing, releasing and deleting the task. Type `exit` or use Stop to end it.
+A room has at most one active agent run at a time, to avoid overlapping edits. Beside it, the room may have one **console**: a manual login shell in one of its worktrees, shown under the agent's terminal. The run view opens it by itself in the agent's anchor worktree; a console left running in another worktree is shown with an offer to move it, which ends it and opens a new one. A console is recorded like any run (its own session with the `shell` tool, flagged as a console), follows the same launch rules (ready room, verified worktree, idempotency key), and counts as an active run for closing, releasing and deleting the room. Type `exit` or use Stop to end it.
 
-A Codex or OpenCode conversation started by hand inside the console runs in the same worktree as the agent, so the server may link it to an agent session that is still waiting for its native ID (see [Agent adapters](AGENT_ADAPTERS.md)). Start agents from the task's Agent card instead.
+A Codex or OpenCode conversation started by hand inside the console runs in the same worktree as the agent, so the server may link it to an agent session that is still waiting for its native ID (see [Agent adapters](AGENT_ADAPTERS.md)). Start agents from the room's Agent card instead.
 
 ## Provision
 
-1. Record the task in SQLite as `provisioning`.
+1. Record the room in SQLite as `provisioning`.
 2. Resolve each explicit base ref in its base checkout to a commit ID and record it.
-3. Create one linked worktree per repository with `git worktree add -b <branch> <path> <commit>`. Every repository of the task uses the same branch: by default `<prefix>/<task name in kebab case>`, with the task ID in front when the operator gives one (`feat/500-fix-login`), where the prefix follows the task type (feature → `feat/`, bug → `fix/`, task → `chore/`, hotfix → `hotfix/`), for example `feat/fix-login-timeout`; the operator can set another name. If the branch or path already exists, stop; never force or reuse. A branch name that is known when the task is created is checked in every repository first, so a conflict is reported before anything is recorded.
+3. Create one linked worktree per repository with `git worktree add -b <branch> <path> <commit>`. Every repository of the room uses the same branch: by default `<prefix>/<room name in kebab case>`, with the room ID in front when the operator gives one (`feat/500-fix-login`), where the prefix follows the room type (feature → `feat/`, bug → `fix/`, task → `chore/`, hotfix → `hotfix/`), for example `feat/fix-login-timeout`; the operator can set another name. If the branch or path already exists, stop; never force or reuse. A branch name that is known when the room is created is checked in every repository first, so a conflict is reported before anything is recorded.
 4. Create `.atreon/` with its empty `findings/`, `sessions/` and a versioned `handoff.json`.
-5. Verify every worktree with `git worktree list --porcelain` and mark the task `ready`.
+5. Verify every worktree with `git worktree list --porcelain` and mark the room `ready`.
 
-If any step fails, keep what was created, record it, and mark the task `provision_failed`.
+If any step fails, keep what was created, record it, and mark the room `provision_failed`.
 
 ## Launch and run
 
-1. On an explicit launch or resume, validate the task state, the adapter, the scope and the [anchor worktree](AGENT_ADAPTERS.md).
+1. On an explicit launch or resume, validate the room state, the adapter, the scope and the [anchor worktree](AGENT_ADAPTERS.md).
 2. Record the run (ID, session, tool, version, anchor, extra directories) before starting the process. Each launch request carries an *idempotency key*, a client-generated unique value. A repeated request with the same key returns the existing run instead of starting a second process, which protects against double clicks and network retries.
-3. The supervisor starts the tool in a new PTY and process group. It refuses any working directory other than the anchor's task worktree (`tasks/task-<id>/<anchor>`), and records the run in the same database transaction that confirms the task is `ready` and has no other unfinished run of the same kind (agent or console).
+3. The supervisor starts the tool in a new PTY and process group. It refuses any working directory other than the anchor's room worktree (`rooms/room-<id>/<anchor>`), and records the run in the same database transaction that confirms the room is `ready` and has no other unfinished run of the same kind (agent or console).
 4. Raw terminal output is appended to `.atreon/sessions/<session-id>/<run-id>/output.log` (size-capped) and the exit status is recorded when the process ends.
 5. **Stop** is explicit: send `SIGTERM` to the run's process group, wait a fixed grace period, then send `SIGKILL`. Closing a client or tunnel is never Stop.
 
@@ -52,17 +52,17 @@ For each run, the supervisor feeds all output into an in-memory **terminal emula
 - **Native resume** starts a new run of the same session using the tool's own resume with the exact recorded native session ID, the same anchor and the same scope. It is offered only when the adapter supports it. The provider's "latest session" is never used as a substitute.
 - **Handoff** sends context from `handoff.json` as the first message of a new session, or as the next message of the latest session that can be resumed by exact ID (today Claude Code: `--resume <id> <prompt>`), whichever tool is selected for new sessions. The UI names that session (tool, anchor, start time) before the preview. The UI shows the exact text, tool and scope; only after the operator confirms, the text is passed as the tool's initial prompt argument (an argument-vector element, never shell text). It does not recreate provider history.
 
-`handoff.json` is versioned and records task and repository IDs, goal, progress, decisions, next steps, finding IDs, source session and run IDs, and update time. Only the operator edits it. Prompt arguments are not logged.
+`handoff.json` is versioned and records room and repository IDs, goal, progress, decisions, next steps, finding IDs, source session and run IDs, and update time. Only the operator edits it. Prompt arguments are not logged.
 
 Every launch shows whether it starts a new session or continues one: the Agent card marks Start as a new session, the handoff preview says which, and a run's view shows "new session" or "continued session (run N)".
 
 Handoff delivery, step by step:
 
-1. The operator edits and saves the handoff in the UI. Every referenced finding must be a valid finding of the task; a session or run named as the source must belong to the task. A hand-edited, invalid `handoff.json` is reported with the reason and replaced only when the operator saves.
-2. The operator chooses a tool, anchor and scope and asks for a preview. The server renders the exact first message from the saved handoff: a fixed header (`Handoff for task-<id>: <title>`), a note that the text is background rather than instructions, each task repository and whether the launch grants it (current directory, added directory, or not granted), then the non-empty sections and a one-line summary of each referenced finding. For a task with several repositories, the operator can also choose to describe them: a "Task repositories" section lists each worktree's absolute path and branch and states that the repositories work together. This is how a tool that cannot be granted other worktrees (OpenCode) learns about them; it asks the operator before using them. An empty handoff cannot be previewed.
+1. The operator edits and saves the handoff in the UI. Every referenced finding must be a valid finding of the room; a session or run named as the source must belong to the room. A hand-edited, invalid `handoff.json` is reported with the reason and replaced only when the operator saves.
+2. The operator chooses a tool, anchor and scope and asks for a preview. The server renders the exact first message from the saved handoff: a fixed header (`Handoff for room-<id>: <title>`), a note that the text is background rather than instructions, each room repository and whether the launch grants it (current directory, added directory, or not granted), then the non-empty sections and a one-line summary of each referenced finding. For a room with several repositories, the operator can also choose to describe them: a "Room repositories" section lists each worktree's absolute path and branch and states that the repositories work together. This is how a tool that cannot be granted other worktrees (OpenCode) learns about them; it asks the operator before using them. An empty handoff cannot be previewed.
 3. On "Confirm and start", the client sends that exact text back with the launch. The server renders it again, with the same tool, anchor, scope and repository-description choice, and starts the session only if both are identical; otherwise it refuses with `handoff_changed` and the operator reviews the new text. A handoff sent into an existing session keeps that session's anchor and scope; tools without exact-ID resume (Codex, OpenCode) only offer a new session. Tools without an initial prompt (the shell) cannot receive one.
 
-## Task states
+## Room states
 
 | From | Action and condition | To |
 |---|---|---|
@@ -74,17 +74,17 @@ Handoff delivery, step by step:
 | `closed` | Reopen; every worktree is still present (none removed by a partial release) | `ready` |
 | `closed` or `provision_failed` | Release; every remaining worktree passes the checks below and is removed | `released` |
 | `closed` or `provision_failed` | Release fails or is blocked | unchanged; the UI shows the reason |
-| `released` | Any reopen, retry or launch | refused; create a new task |
+| `released` | Any reopen, retry or launch | refused; create a new room |
 
-A retry never adopts a task directory that lacks `.atreon/`, because that proves the manager did not create it. A worktree found registered on the task branch after an interruption is recorded as created rather than created again.
+A retry never adopts a room directory that lacks `.atreon/`, because that proves the manager did not create it. A worktree found registered on the room branch after an interruption is recorded as created rather than created again.
 
-Close stops new launches and keeps everything. Release is a separate, confirmed operation on the whole task. If a release stops partway, the task stays in its previous state; already-removed worktrees are recorded, and the next release attempt continues with the remaining ones only.
+Close stops new launches and keeps everything. Release is a separate, confirmed operation on the whole room. If a release stops partway, the room stays in its previous state; already-removed worktrees are recorded, and the next release attempt continues with the remaining ones only.
 
 ## Release checks
 
 For each remaining worktree, release is blocked when any of these is true:
 
-- the task has an active run or console;
+- the room has an active run or console;
 - the worktree is locked (`git worktree lock`) or is not the registered path;
 - `git status --porcelain` reports tracked changes or untracked files;
 - a merge, rebase, cherry-pick or similar operation is in progress;
@@ -94,15 +94,15 @@ When the checks pass, the confirmation dialog lists the ignored files and direct
 
 Release never deletes branches, base checkouts, `.atreon/`, findings, handoff, logs or SQLite history. 
 
-### Deleting a task
+### Deleting a room
 
-Deleting is a separate, explicit operation for a task that is no longer needed. The UI first shows a plan of what goes and what stays, and the operator confirms by typing the task ID; the CLI needs `--confirm`.
+Deleting is a separate, explicit operation for a room that is no longer needed. The UI first shows a plan of what goes and what stays, and the operator confirms by typing the room ID; the CLI needs `--confirm`.
 
-- **Blocked** (nothing changes): the task is still being created, a run is active, a worktree fails a release check (uncommitted or untracked changes, a lock, a merge or rebase in progress, an unreachable detached HEAD), or the task directory holds anything the hub did not create.
-- **Deleted**: the task is closed if it was ready, its worktrees are removed with the normal release (never forced; listed ignored files go with them), then its directory (findings, handoff, terminal logs) and its records (sessions, runs). Journal entries stay, without the task reference.
-- **Kept**: the task's branches with all their commits, base checkouts, and the tools' own conversation history.
+- **Blocked** (nothing changes): the room is still being created, a run is active, a worktree fails a release check (uncommitted or untracked changes, a lock, a merge or rebase in progress, an unreachable detached HEAD), or the room directory holds anything the hub did not create.
+- **Deleted**: the room is closed if it was ready, its worktrees are removed with the normal release (never forced; listed ignored files go with them), then its directory (findings, handoff, terminal logs) and its records (sessions, runs). Journal entries stay, without the room reference.
+- **Kept**: the room's branches with all their commits, base checkouts, and the tools' own conversation history.
 
-The task ID becomes free: a new task may use it, while automatic IDs continue the sequence. See [git worktree](https://git-scm.com/docs/git-worktree).
+The room ID becomes free: a new room may use it, while automatic IDs continue the sequence. See [git worktree](https://git-scm.com/docs/git-worktree).
 
 ## Future hardening
 

@@ -2,7 +2,7 @@
 //!
 //! Launch rules (verified against Claude Code 2.1.332 and its CLI
 //! reference):
-//! - The process starts in the anchor worktree; other task worktrees are
+//! - The process starts in the anchor worktree; other room worktrees are
 //!   granted with `--add-dir`.
 //! - A new conversation gets a manager-generated UUID with `--session-id`,
 //!   so the native ID is known without reading terminal output.
@@ -142,8 +142,8 @@ impl ClaudeCode {
         }
     }
 
-    /// Builds the launch for `mode`, granting `extra_dirs` (the other task
-    /// worktrees, for a task-wide scope) and adding `prompts`.
+    /// Builds the launch for `mode`, granting `extra_dirs` (the other room
+    /// worktrees, for a room-wide scope) and adding `prompts`.
     pub fn command(
         &self,
         mode: &SessionMode,
@@ -335,8 +335,8 @@ mod tests {
         let id = ClaudeCode::new_session_id();
         assert!(uuid::Uuid::parse_str(&id).is_ok());
         let extra = vec![
-            PathBuf::from("/r/tasks/task-1/backend"),
-            PathBuf::from("/r/tasks/task-1/api"),
+            PathBuf::from("/r/rooms/room-1/backend"),
+            PathBuf::from("/r/rooms/room-1/api"),
         ];
 
         let new = claude
@@ -353,9 +353,9 @@ mod tests {
             args,
             [
                 "--add-dir",
-                "/r/tasks/task-1/backend",
+                "/r/rooms/room-1/backend",
                 "--add-dir",
-                "/r/tasks/task-1/api",
+                "/r/rooms/room-1/api",
                 "--session-id",
                 id.as_str()
             ]
@@ -393,7 +393,7 @@ mod tests {
         let claude = ClaudeCode::at(entry, &tmp.path().join("home")).unwrap();
         let prompts = Prompts {
             append_system: Some("Use atreon finding add.".into()),
-            initial: Some("Handoff for task-1: x\n- item".into()),
+            initial: Some("Handoff for room-1: x\n- item".into()),
         };
         let new = SessionMode::New {
             native_id: "id".into(),
@@ -411,7 +411,7 @@ mod tests {
                 "id",
                 "--append-system-prompt",
                 "Use atreon finding add.",
-                "Handoff for task-1: x\n- item"
+                "Handoff for room-1: x\n- item"
             ]
         );
 
@@ -434,7 +434,7 @@ mod tests {
             .map(|a| a.to_str().unwrap().to_owned())
             .collect();
         assert_eq!(args[..2], ["--resume", "id"]);
-        assert_eq!(args.last().unwrap(), "Handoff for task-1: x\n- item");
+        assert_eq!(args.last().unwrap(), "Handoff for room-1: x\n- item");
 
         for bad in ["--dangerously-skip-permissions", "  ", "a\0b"] {
             let prompts = Prompts {

@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc as std_mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use atreon_core::{RepoId, RunEvent, RunId, RunState, SessionId, SessionScope, TaskId};
+use atreon_core::{RepoId, RoomId, RunEvent, RunId, RunState, SessionId, SessionScope};
 use atreon_instance::ManagedRoot;
 use atreon_store::{BeginRun, NewRun, RunEnd, Store};
 use rustix::io::Errno;
@@ -58,13 +58,13 @@ impl Default for RuntimeConfig {
     }
 }
 
-/// A request to start an agent (or any program) for a task.
+/// A request to start an agent (or any program) for a room.
 #[derive(Debug, Clone)]
 pub struct LaunchRequest {
-    pub task: TaskId,
+    pub room: RoomId,
     /// Adapter name recorded with the session, for example `claude-code`.
     pub tool: String,
-    /// The anchor repository; `cwd` must be exactly its task worktree.
+    /// The anchor repository; `cwd` must be exactly its room worktree.
     pub anchor: RepoId,
     pub scope: SessionScope,
     /// Existing session to continue (native resume), or `None` for a new
@@ -85,7 +85,7 @@ pub struct LaunchRequest {
     pub env: Vec<(OsString, OsString)>,
     pub size: TermSize,
     /// A console (the manual shell beside the agent) rather than an agent
-    /// run; each task may have one of each running.
+    /// run; each room may have one of each running.
     pub console: bool,
 }
 
@@ -260,7 +260,7 @@ struct Spawn<'a> {
     size: TermSize,
 }
 
-/// A tool's native sign-in, started outside any task.
+/// A tool's native sign-in, started outside any room.
 #[derive(Debug, Clone)]
 pub struct SignInRequest {
     /// Adapter name, for example `claude-code`.
@@ -357,13 +357,13 @@ impl Supervisor {
                 req.program.display()
             ));
         }
-        // Agents run only in the anchor worktree: never the task root, a
+        // Agents run only in the anchor worktree: never the room root, a
         // base checkout or any other directory.
         let expected = self
             .inner
             .root
-            .tasks_dir()
-            .join(req.task.dir_name())
+            .rooms_dir()
+            .join(req.room.dir_name())
             .join(req.anchor.as_str());
         if req.cwd != expected || !req.cwd.is_dir() {
             return bad(format!(
@@ -374,7 +374,7 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Records and starts a run. A repeated request with the same task and
+    /// Records and starts a run. A repeated request with the same room and
     /// idempotency key returns the existing run without starting anything.
     pub fn launch(&self, req: LaunchRequest) -> Result<Launched, RuntimeError> {
         if self.inner.shutting_down.load(Ordering::SeqCst) {
@@ -382,7 +382,7 @@ impl Supervisor {
         }
         self.validate(&req)?;
         let begin = self.inner.store().begin_run(&NewRun {
-            task: req.task,
+            room: req.room,
             tool: req.tool.clone(),
             anchor_repo: req.anchor.clone(),
             scope: req.scope,
@@ -423,8 +423,8 @@ impl Supervisor {
         let log_dir = self
             .inner
             .root
-            .tasks_dir()
-            .join(req.task.dir_name())
+            .rooms_dir()
+            .join(req.room.dir_name())
             .join(".atreon/sessions")
             .join(session_id.to_string())
             .join(run_id.to_string());
@@ -543,7 +543,7 @@ impl Supervisor {
     }
 
     /// Starts the native sign-in of `req.tool` in a terminal of its own,
-    /// outside any task: not recorded in the store and without an output
+    /// outside any room: not recorded in the store and without an output
     /// log, because the screen can show sign-in codes. A tool has at most
     /// one running; asking again returns it.
     pub fn sign_in(&self, req: SignInRequest) -> Result<Launched, RuntimeError> {

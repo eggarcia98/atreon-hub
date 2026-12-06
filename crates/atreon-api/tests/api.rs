@@ -298,8 +298,8 @@ impl Server {
         (status, r.json().await.unwrap_or(Value::Null))
     }
 
-    /// Clones the origin as `frontend` and creates a ready task.
-    async fn ready_task(&self) -> u64 {
+    /// Clones the origin as `frontend` and creates a ready room.
+    async fn ready_room(&self) -> u64 {
         let (s, _) = self
             .post(
                 "/repositories",
@@ -307,21 +307,21 @@ impl Server {
             )
             .await;
         assert_eq!(s, 201);
-        let (s, task) = self
+        let (s, room) = self
             .post(
-                "/tasks",
+                "/rooms",
                 json!({"title": "Fix login",
                        "repositories": [{"repo_id": "frontend", "base_ref": "origin/main"}]}),
             )
             .await;
-        assert_eq!(s, 201, "{task}");
-        assert_eq!(task["state"], "ready");
-        task["id"].as_u64().unwrap()
+        assert_eq!(s, 201, "{room}");
+        assert_eq!(room["state"], "ready");
+        room["id"].as_u64().unwrap()
     }
 
-    async fn launch(&self, task: u64, key: &str) -> (u16, Value) {
+    async fn launch(&self, room: u64, key: &str) -> (u16, Value) {
         self.post(
-            &format!("/tasks/{task}/runs"),
+            &format!("/rooms/{room}/runs"),
             json!({"tool": "shell", "anchor": "frontend", "idempotency_key": key,
                    "rows": 24, "cols": 80}),
         )
@@ -407,7 +407,7 @@ async fn api_requires_the_instance_token() {
     // Mutations are protected too.
     let r = server
         .http
-        .post(server.url("/tasks"))
+        .post(server.url("/rooms"))
         .json(&json!({"title": "x", "repositories": []}))
         .send()
         .await
@@ -416,39 +416,39 @@ async fn api_requires_the_instance_token() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn task_lifecycle_over_http() {
+async fn room_lifecycle_over_http() {
     let server = start().await;
-    let task = server.ready_task().await;
+    let room = server.ready_room().await;
 
-    let (s, body) = server.get(&format!("/tasks/{task}")).await;
+    let (s, body) = server.get(&format!("/rooms/{room}")).await;
     assert_eq!(s, 200);
     assert_eq!(body["members"][0]["branch"], "feat/fix-login");
     assert!(
         body["members"][0]["path"]
             .as_str()
             .unwrap()
-            .ends_with(&format!("tasks/task-{task}/frontend"))
+            .ends_with(&format!("rooms/room-{room}/frontend"))
     );
 
-    let (s, body) = server.get(&format!("/tasks/{task}/release-plan")).await;
-    assert_eq!(s, 409, "release needs a closed task: {body}");
+    let (s, body) = server.get(&format!("/rooms/{room}/release-plan")).await;
+    assert_eq!(s, 409, "release needs a closed room: {body}");
     assert_eq!(
         server
-            .post(&format!("/tasks/{task}/close"), json!({}))
+            .post(&format!("/rooms/{room}/close"), json!({}))
             .await
             .0,
         200
     );
-    let (s, plan) = server.get(&format!("/tasks/{task}/release-plan")).await;
+    let (s, plan) = server.get(&format!("/rooms/{room}/release-plan")).await;
     assert_eq!(s, 200);
     assert_eq!(plan["blocked"], false);
     let (s, body) = server
-        .post(&format!("/tasks/{task}/release"), json!({}))
+        .post(&format!("/rooms/{room}/release"), json!({}))
         .await;
     assert_eq!(s, 200, "{body}");
     assert_eq!(body["state"], "released");
 
-    let (s, list) = server.get("/tasks").await;
+    let (s, list) = server.get("/rooms").await;
     assert_eq!(s, 200);
     assert_eq!(list.as_array().unwrap().len(), 1);
 }
@@ -456,7 +456,7 @@ async fn task_lifecycle_over_http() {
 #[tokio::test(flavor = "multi_thread")]
 async fn errors_have_codes() {
     let server = start().await;
-    let (s, body) = server.get("/tasks/999").await;
+    let (s, body) = server.get("/rooms/999").await;
     assert_eq!(s, 404);
     assert_eq!(body["error"]["code"], "not_found");
 
@@ -464,10 +464,10 @@ async fn errors_have_codes() {
     assert_eq!(s, 404);
     assert_eq!(body["error"]["code"], "not_found");
 
-    server.ready_task().await;
+    server.ready_room().await;
     let (s, body) = server
         .post(
-            "/tasks",
+            "/rooms",
             json!({"title": "t", "repositories": [{"repo_id": "frontend", "base_ref": "no-such"}]}),
         )
         .await;
@@ -522,19 +522,19 @@ async fn repository_id_defaults_to_the_repository_name() {
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_reconnect_shows_the_same_session() {
     let server = start().await;
-    let task = server.ready_task().await;
-    let (s, run) = server.launch(task, "key-1").await;
+    let room = server.ready_room().await;
+    let (s, run) = server.launch(room, "key-1").await;
     assert_eq!(s, 201, "{run}");
     let run_id = run["id"].as_str().unwrap().to_owned();
 
     // Same idempotency key: same run, nothing new started.
-    let (s, again) = server.launch(task, "key-1").await;
+    let (s, again) = server.launch(room, "key-1").await;
     assert_eq!(s, 200);
     assert_eq!(again["id"], run["id"]);
-    // A task with an active run cannot be closed.
+    // A room with an active run cannot be closed.
     assert_eq!(
         server
-            .post(&format!("/tasks/{task}/close"), json!({}))
+            .post(&format!("/rooms/{room}/close"), json!({}))
             .await
             .0,
         409
@@ -594,7 +594,7 @@ async fn terminal_reconnect_shows_the_same_session() {
     }
     assert_eq!(
         server
-            .post(&format!("/tasks/{task}/close"), json!({}))
+            .post(&format!("/rooms/{room}/close"), json!({}))
             .await
             .0,
         200
@@ -602,8 +602,8 @@ async fn terminal_reconnect_shows_the_same_session() {
 }
 
 /// Launches through the API and returns the run, asserting success.
-async fn launch_body(server: &Server, task: u64, body: Value) -> Value {
-    let (s, run) = server.post(&format!("/tasks/{task}/runs"), body).await;
+async fn launch_body(server: &Server, room: u64, body: Value) -> Value {
+    let (s, run) = server.post(&format!("/rooms/{room}/runs"), body).await;
     assert_eq!(s, 201, "{run}");
     run
 }
@@ -632,8 +632,8 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
     assert_eq!(tools[2]["name"], "opencode");
     assert_eq!(tools[3]["name"], "shell");
 
-    // A two-repository task: the second repository gets its own ID.
-    let task = server.ready_task().await;
+    // A two-repository room: the second repository gets its own ID.
+    let room = server.ready_room().await;
     let url = server.origin.to_str().unwrap();
     let (s, _) = server
         .post("/repositories", json!({"id": "backend", "url": url}))
@@ -641,7 +641,7 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
     assert_eq!(s, 201);
     let (s, multi) = server
         .post(
-            "/tasks",
+            "/rooms",
             json!({"title": "Both", "repositories": [
                 {"repo_id": "frontend", "base_ref": "origin/main"},
                 {"repo_id": "backend", "base_ref": "origin/main"}]}),
@@ -649,9 +649,9 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
         .await;
     assert_eq!(s, 201, "{multi}");
     let multi = multi["id"].as_u64().unwrap();
-    assert_ne!(multi, task);
+    assert_ne!(multi, room);
 
-    // New session, task-wide scope: anchor cwd, other worktree added, the
+    // New session, room-wide scope: anchor cwd, other worktree added, the
     // native ID pre-assigned, auto-update disabled, version recorded.
     let run = launch_body(
         &server,
@@ -662,10 +662,10 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
     .await;
     assert_eq!(run["tool_version"], "2.1.332");
     let run_id = run["id"].as_str().unwrap().to_owned();
-    let (_, sessions) = server.get(&format!("/tasks/{multi}/sessions")).await;
+    let (_, sessions) = server.get(&format!("/rooms/{multi}/sessions")).await;
     let session = &sessions[0];
     assert_eq!(session["tool"], "claude-code");
-    assert_eq!(session["scope"], "task");
+    assert_eq!(session["scope"], "room");
     let native = session["native_session_id"].as_str().unwrap().to_owned();
     assert_eq!(native.len(), 36);
     let screen = output_until(&server, &run_id, "AUTOUPDATER:1|").await;
@@ -674,11 +674,11 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
         "{screen}"
     );
     assert!(
-        screen.contains(&format!("tasks/task-{multi}/backend --session-id")),
+        screen.contains(&format!("rooms/room-{multi}/backend --session-id")),
         "{screen}"
     );
     assert!(
-        screen.contains(&format!("tasks/task-{multi}/frontend|")),
+        screen.contains(&format!("rooms/room-{multi}/frontend|")),
         "cwd is the anchor: {screen}"
     );
 
@@ -708,7 +708,7 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
             "other anchor",
         ),
     ] {
-        let (s, b) = server.post(&format!("/tasks/{multi}/runs"), body).await;
+        let (s, b) = server.post(&format!("/rooms/{multi}/runs"), body).await;
         assert_eq!(s, 422, "{why}: {b}");
     }
 
@@ -729,7 +729,7 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
         .post(&format!("/runs/{resumed_id}/stop"), json!({}))
         .await;
 
-    let (_, sessions) = server.get(&format!("/tasks/{multi}/sessions")).await;
+    let (_, sessions) = server.get(&format!("/rooms/{multi}/sessions")).await;
     assert_eq!(sessions.as_array().unwrap().len(), 1);
     assert_eq!(sessions[0]["runs"], 2);
     assert_eq!(sessions[0]["last_run"]["id"], resumed_id.as_str());
@@ -746,7 +746,7 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
     let screen = output_until(&server, &anchored_id, "AUTOUPDATER:1|").await;
     assert!(!screen.contains("--add-dir"), "{screen}");
     assert!(
-        screen.contains(&format!("tasks/task-{multi}/backend|")),
+        screen.contains(&format!("rooms/room-{multi}/backend|")),
         "{screen}"
     );
     server
@@ -757,8 +757,8 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_rejects_bad_tokens() {
     let server = start().await;
-    let task = server.ready_task().await;
-    let (_, run) = server.launch(task, "k").await;
+    let room = server.ready_room().await;
+    let (_, run) = server.launch(room, "k").await;
     let run_id = run["id"].as_str().unwrap();
 
     let mut ws = connect(&server, run_id, "wrong").await;
@@ -776,13 +776,13 @@ async fn terminal_rejects_bad_tokens() {
 #[tokio::test(flavor = "multi_thread")]
 async fn findings_and_confirmed_handoff() {
     let server = start().await;
-    let task = server.ready_task().await;
-    let findings = format!("/tasks/{task}/findings");
+    let room = server.ready_room().await;
+    let findings = format!("/rooms/{room}/findings");
     let (s, list) = server.get(&findings).await;
     assert_eq!(s, 200);
     assert_eq!(list, json!({"findings": [], "invalid": []}));
 
-    // Validation: enum values and task membership.
+    // Validation: enum values and room membership.
     let finding = json!({"repository": "frontend", "type": "bug", "severity": "high",
         "title": "Token not refreshed", "description": "It expires.",
         "location": "src/auth.rs:42"});
@@ -803,7 +803,7 @@ async fn findings_and_confirmed_handoff() {
     let fid = created["id"].as_str().unwrap().to_owned();
 
     // A hand-edited file is listed as invalid, not hidden.
-    let (_, dto) = server.get(&format!("/tasks/{task}")).await;
+    let (_, dto) = server.get(&format!("/rooms/{room}")).await;
     let worktree = PathBuf::from(dto["members"][0]["path"].as_str().unwrap());
     let private = worktree.parent().unwrap().join(".atreon");
     fs::write(private.join("findings/broken.md"), "hand edit\n").unwrap();
@@ -821,7 +821,7 @@ async fn findings_and_confirmed_handoff() {
     assert_eq!(updated["status"], "acknowledged");
 
     // The handoff starts empty and cannot be previewed until filled in.
-    let handoff = format!("/tasks/{task}/handoff");
+    let handoff = format!("/rooms/{room}/handoff");
     let (_, h) = server.get(&handoff).await;
     assert_eq!(h["handoff"]["goal"], "");
     let preview = json!({"tool": "claude-code", "anchor": "frontend"});
@@ -852,7 +852,7 @@ async fn findings_and_confirmed_handoff() {
     assert_eq!(s, 200, "{p}");
     let text = p["text"].as_str().unwrap().to_owned();
     assert!(
-        text.starts_with(&format!("Handoff for task-{task}: Fix login")),
+        text.starts_with(&format!("Handoff for room-{room}: Fix login")),
         "{text}"
     );
     assert!(
@@ -868,7 +868,7 @@ async fn findings_and_confirmed_handoff() {
     };
     let (s, b) = server
         .post(
-            &format!("/tasks/{task}/runs"),
+            &format!("/rooms/{room}/runs"),
             launch("h0", &format!("{text}x"), true),
         )
         .await;
@@ -877,7 +877,7 @@ async fn findings_and_confirmed_handoff() {
         (409, Some("handoff_changed"))
     );
 
-    let run = launch_body(&server, task, launch("h1", &text, true)).await;
+    let run = launch_body(&server, room, launch("h1", &text, true)).await;
     let run_id = run["id"].as_str().unwrap().to_owned();
     let screen = output_until(&server, &run_id, "AIMCONFIG:/etc/aim/dev.toml|").await;
     assert!(
@@ -889,7 +889,7 @@ async fn findings_and_confirmed_handoff() {
         "{screen}"
     );
     assert!(
-        screen.contains(&format!("Handoff for task-{task}: Fix login")),
+        screen.contains(&format!("Handoff for room-{room}: Fix login")),
         "{screen}"
     );
     server
@@ -899,7 +899,7 @@ async fn findings_and_confirmed_handoff() {
     // Instructions can be turned off. A new session is run 1 of it.
     let plain = launch_body(
         &server,
-        task,
+        room,
         json!({"tool": "claude-code", "anchor": "frontend", "idempotency_key": "p1",
                "rows": 40, "cols": 200, "agent_instructions": false}),
     )
@@ -928,14 +928,14 @@ async fn findings_and_confirmed_handoff() {
     let mut resume = launch("r1", &text, true);
     resume["resume_session"] = json!(session);
     resume.as_object_mut().unwrap().remove("anchor");
-    let resumed = launch_body(&server, task, resume).await;
+    let resumed = launch_body(&server, room, resume).await;
     assert_eq!(resumed["session_id"], session);
     assert_eq!(resumed["session_run"], 2);
     let resumed_id = resumed["id"].as_str().unwrap().to_owned();
     let screen = output_until(&server, &resumed_id, "AIMCONFIG:").await;
     assert!(screen.contains("--resume "), "{screen}");
     assert!(
-        screen.contains(&format!("Handoff for task-{task}: Fix login")),
+        screen.contains(&format!("Handoff for room-{room}: Fix login")),
         "{screen}"
     );
     server
@@ -947,13 +947,13 @@ async fn findings_and_confirmed_handoff() {
     // Findings and the handoff survive close and release.
     assert_eq!(
         server
-            .post(&format!("/tasks/{task}/close"), json!({}))
+            .post(&format!("/rooms/{room}/close"), json!({}))
             .await
             .0,
         200
     );
     let (s, b) = server
-        .post(&format!("/tasks/{task}/release"), json!({}))
+        .post(&format!("/rooms/{room}/release"), json!({}))
         .await;
     assert_eq!(s, 200, "{b}");
     assert!(!worktree.exists());
@@ -974,7 +974,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
     assert_eq!(codex["supports_resume"], true);
     assert_eq!(codex["supports_initial_prompt"], true);
 
-    server.ready_task().await;
+    server.ready_room().await;
     let url = server.origin.to_str().unwrap();
     assert_eq!(
         server
@@ -985,16 +985,16 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
     );
     let (_, multi) = server
         .post(
-            "/tasks",
+            "/rooms",
             json!({"title": "Both", "repositories": [
                 {"repo_id": "frontend", "base_ref": "origin/main"},
                 {"repo_id": "backend", "base_ref": "origin/main"}]}),
         )
         .await;
-    let task = multi["id"].as_u64().unwrap();
+    let room = multi["id"].as_u64().unwrap();
     let (s, _) = server
         .put(
-            &format!("/tasks/{task}/handoff"),
+            &format!("/rooms/{room}/handoff"),
             json!({"goal": "Port the API", "progress": "", "decisions": [], "next_steps": [],
                    "finding_ids": [], "source_session_id": null, "source_run_id": null}),
         )
@@ -1002,7 +1002,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
     assert_eq!(s, 200);
     let (s, preview) = server
         .post(
-            &format!("/tasks/{task}/handoff/preview"),
+            &format!("/rooms/{room}/handoff/preview"),
             json!({"tool": "codex", "anchor": "frontend"}),
         )
         .await;
@@ -1011,7 +1011,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
 
     let run = launch_body(
         &server,
-        task,
+        room,
         json!({"tool": "codex", "anchor": "frontend", "idempotency_key": "x1",
                "rows": 40, "cols": 200, "handoff_prompt": text}),
     )
@@ -1025,7 +1025,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
         "ARG[--sandbox]\r\nARG[workspace-write]".to_owned(),
         "ARG[developer_instructions=\"This session runs inside Atreon Hub".to_owned(),
         format!("ARG[--add-dir]\r\nARG[{}", server_path(&run, "backend")),
-        format!("ARG[Handoff for task-{task}: Both"),
+        format!("ARG[Handoff for room-{room}: Both"),
         format!("CWD:{}|", server_path(&run, "frontend")),
     ] {
         assert!(screen.contains(&expected), "{expected:?} not in {screen}");
@@ -1038,7 +1038,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
     // the anchor worktree, then resumes it by that exact ID.
     let mut linked = Value::Null;
     for _ in 0..50 {
-        let (_, sessions) = server.get(&format!("/tasks/{task}/sessions")).await;
+        let (_, sessions) = server.get(&format!("/rooms/{room}/sessions")).await;
         linked = sessions[0]["native_session_id"].clone();
         if !linked.is_null() {
             break;
@@ -1046,11 +1046,11 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(linked, CODEX_ID);
-    let (_, sessions) = server.get(&format!("/tasks/{task}/sessions")).await;
+    let (_, sessions) = server.get(&format!("/rooms/{room}/sessions")).await;
     let sid = sessions[0]["id"].as_str().unwrap().to_owned();
     let resumed = launch_body(
         &server,
-        task,
+        room,
         json!({"tool": "codex", "resume_session": sid, "idempotency_key": "x2",
                "rows": 40, "cols": 200}),
     )
@@ -1065,7 +1065,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
         .await;
 }
 
-/// The worktree path of `repo` for the run's task (its cwd's sibling).
+/// The worktree path of `repo` for the run's room (its cwd's sibling).
 fn server_path(run: &Value, repo: &str) -> String {
     let cwd = PathBuf::from(run["cwd"].as_str().unwrap());
     cwd.parent().unwrap().join(repo).display().to_string()
@@ -1081,25 +1081,25 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     assert_eq!(oc["supports_extra_dirs"], false);
     assert_eq!(oc["supports_system_prompt"], false);
 
-    server.ready_task().await;
+    server.ready_room().await;
     let url = server.origin.to_str().unwrap();
     server
         .post("/repositories", json!({"id": "backend", "url": url}))
         .await;
     let (_, multi) = server
         .post(
-            "/tasks",
+            "/rooms",
             json!({"title": "Both", "repositories": [
                 {"repo_id": "frontend", "base_ref": "origin/main"},
                 {"repo_id": "backend", "base_ref": "origin/main"}]}),
         )
         .await;
-    let task = multi["id"].as_u64().unwrap();
+    let room = multi["id"].as_u64().unwrap();
 
-    // Task-wide access over two repositories is refused, not narrowed.
+    // Room-wide access over two repositories is refused, not narrowed.
     let (s, b) = server
         .post(
-            &format!("/tasks/{task}/runs"),
+            &format!("/rooms/{room}/runs"),
             json!({"tool": "opencode", "anchor": "frontend", "idempotency_key": "o0",
                    "rows": 24, "cols": 80}),
         )
@@ -1108,30 +1108,30 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
 
     server
         .put(
-            &format!("/tasks/{task}/handoff"),
+            &format!("/rooms/{room}/handoff"),
             json!({"goal": "Check it", "progress": "", "decisions": [], "next_steps": [],
                    "finding_ids": [], "source_session_id": null, "source_run_id": null}),
         )
         .await;
     let (_, preview) = server
         .post(
-            &format!("/tasks/{task}/handoff/preview"),
+            &format!("/rooms/{room}/handoff/preview"),
             json!({"tool": "opencode", "anchor": "frontend", "scope": "anchor",
                    "describe_repositories": true}),
         )
         .await;
     let text = preview["text"].as_str().unwrap().to_owned();
-    assert!(text.contains("## Task repositories"), "{text}");
+    assert!(text.contains("## Room repositories"), "{text}");
     assert!(
         text.contains(&format!(
-            "tasks/task-{task}/backend (branch feat/both; not granted"
+            "rooms/room-{room}/backend (branch feat/both; not granted"
         )),
         "{text}"
     );
     // The same text without the matching flag is refused at launch.
     let (s, b) = server
         .post(
-            &format!("/tasks/{task}/runs"),
+            &format!("/rooms/{room}/runs"),
             json!({"tool": "opencode", "anchor": "frontend", "scope": "anchor",
                    "idempotency_key": "o9", "rows": 40, "cols": 200, "handoff_prompt": text}),
         )
@@ -1140,11 +1140,11 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
         (s, b["error"]["code"].as_str()),
         (409, Some("handoff_changed"))
     );
-    // A task-wide preview for OpenCode is refused.
+    // A room-wide preview for OpenCode is refused.
     let (s, _) = server
         .post(
-            &format!("/tasks/{task}/handoff/preview"),
-            json!({"tool": "opencode", "anchor": "frontend", "scope": "task"}),
+            &format!("/rooms/{room}/handoff/preview"),
+            json!({"tool": "opencode", "anchor": "frontend", "scope": "room"}),
         )
         .await;
     assert_eq!(s, 422);
@@ -1154,7 +1154,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     );
     let run = launch_body(
         &server,
-        task,
+        room,
         json!({"tool": "opencode", "anchor": "frontend", "scope": "anchor",
                "idempotency_key": "o1", "rows": 40, "cols": 200, "handoff_prompt": text,
                "handoff_describe_repositories": true}),
@@ -1164,7 +1164,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     let run_id = run["id"].as_str().unwrap().to_owned();
     let screen = output_until(&server, &run_id, "AIMCONFIG:/etc/aim/dev.toml|").await;
     assert!(
-        screen.contains("ARG[--prompt]\r\nARG[Handoff for task-"),
+        screen.contains("ARG[--prompt]\r\nARG[Handoff for room-"),
         "{screen}"
     );
     assert!(!screen.contains("--add-dir"), "{screen}");
@@ -1176,7 +1176,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     // links this one, then resumes it with --session <id>.
     let mut linked = Value::Null;
     for _ in 0..100 {
-        let (_, sessions) = server.get(&format!("/tasks/{task}/sessions")).await;
+        let (_, sessions) = server.get(&format!("/rooms/{room}/sessions")).await;
         linked = sessions[0]["native_session_id"].clone();
         if !linked.is_null() {
             break;
@@ -1187,7 +1187,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     let sid = run["session_id"].as_str().unwrap();
     let resumed = launch_body(
         &server,
-        task,
+        room,
         json!({"tool": "opencode", "resume_session": sid, "idempotency_key": "o2",
                "rows": 40, "cols": 200}),
     )
@@ -1205,30 +1205,30 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tasks_accept_an_id_kind_and_branch() {
+async fn rooms_accept_an_id_kind_and_branch() {
     let server = start().await;
-    server.ready_task().await;
+    server.ready_room().await;
     let repos = json!([{"repo_id": "frontend", "base_ref": "origin/main"}]);
-    let (s, task) = server
+    let (s, room) = server
         .post(
-            "/tasks",
+            "/rooms",
             json!({"title": "Payment outage", "repositories": repos, "id": 42, "kind": "hotfix"}),
         )
         .await;
-    assert_eq!(s, 201, "{task}");
-    assert_eq!(task["id"], 42);
-    assert_eq!(task["kind"], "hotfix");
-    assert_eq!(task["members"][0]["branch"], "hotfix/42-payment-outage");
+    assert_eq!(s, 201, "{room}");
+    assert_eq!(room["id"], 42);
+    assert_eq!(room["kind"], "hotfix");
+    assert_eq!(room["members"][0]["branch"], "hotfix/42-payment-outage");
     assert!(
-        task["members"][0]["path"]
+        room["members"][0]["path"]
             .as_str()
             .unwrap()
-            .ends_with("tasks/task-42/frontend")
+            .ends_with("rooms/room-42/frontend")
     );
 
     let (s, custom) = server
         .post(
-            "/tasks",
+            "/rooms",
             json!({"title": "Docs", "repositories": repos, "kind": "task",
                    "branch": "docs/readme-refresh"}),
         )
@@ -1258,19 +1258,19 @@ async fn tasks_accept_an_id_kind_and_branch() {
             422,
         ),
     ] {
-        let (s, b) = server.post("/tasks", body).await;
+        let (s, b) = server.post("/rooms", body).await;
         assert_eq!(s, status, "{b}");
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tasks_can_be_deleted_after_checks_and_confirmation() {
+async fn rooms_can_be_deleted_after_checks_and_confirmation() {
     let server = start().await;
-    let task = server.ready_task().await;
-    let plan_url = format!("/tasks/{task}/delete-plan");
+    let room = server.ready_room().await;
+    let plan_url = format!("/rooms/{room}/delete-plan");
 
     // An active run blocks the deletion.
-    let (_, run) = server.launch(task, "d1").await;
+    let (_, run) = server.launch(room, "d1").await;
     let run_id = run["id"].as_str().unwrap().to_owned();
     let (s, plan) = server.get(&plan_url).await;
     assert_eq!(s, 200, "{plan}");
@@ -1284,8 +1284,8 @@ async fn tasks_can_be_deleted_after_checks_and_confirmation() {
     );
     let (s, b) = server
         .delete(
-            &format!("/tasks/{task}"),
-            json!({"confirm": task.to_string()}),
+            &format!("/rooms/{room}"),
+            json!({"confirm": room.to_string()}),
         )
         .await;
     assert_eq!(
@@ -1302,39 +1302,39 @@ async fn tasks_can_be_deleted_after_checks_and_confirmation() {
     assert_eq!(plan["worktrees"].as_array().unwrap().len(), 1);
     assert_eq!(plan["branches"][0]["branch"], "feat/fix-login");
 
-    // The task ID must be typed to confirm.
+    // The room ID must be typed to confirm.
     let (s, _) = server
-        .delete(&format!("/tasks/{task}"), json!({"confirm": "yes"}))
+        .delete(&format!("/rooms/{room}"), json!({"confirm": "yes"}))
         .await;
     assert_eq!(s, 422);
-    let (_, dto) = server.get(&format!("/tasks/{task}")).await;
+    let (_, dto) = server.get(&format!("/rooms/{room}")).await;
     let worktree = PathBuf::from(dto["members"][0]["path"].as_str().unwrap());
     let (s, b) = server
         .delete(
-            &format!("/tasks/{task}"),
-            json!({"confirm": task.to_string()}),
+            &format!("/rooms/{room}"),
+            json!({"confirm": room.to_string()}),
         )
         .await;
     assert_eq!(s, 204, "{b}");
-    assert_eq!(server.get(&format!("/tasks/{task}")).await.0, 404);
+    assert_eq!(server.get(&format!("/rooms/{room}")).await.0, 404);
     assert!(!worktree.exists());
     assert!(
         !worktree.parent().unwrap().exists(),
-        "the task directory is gone"
+        "the room directory is gone"
     );
-    let (_, tasks) = server.get("/tasks").await;
-    assert!(tasks.as_array().unwrap().is_empty());
+    let (_, rooms) = server.get("/rooms").await;
+    assert!(rooms.as_array().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn a_console_runs_beside_the_agent() {
     let server = start().await;
-    let task = server.ready_task().await;
+    let room = server.ready_room().await;
     let console =
         |key: &str| json!({"anchor": "frontend", "idempotency_key": key, "rows": 24, "cols": 80});
-    let console_url = format!("/tasks/{task}/console");
+    let console_url = format!("/rooms/{room}/console");
 
-    let (s, agent) = server.launch(task, "a1").await;
+    let (s, agent) = server.launch(room, "a1").await;
     assert_eq!(s, 201, "{agent}");
     assert_eq!(agent["console"], false);
     let (s, shell) = server.post(&console_url, console("c1")).await;
@@ -1350,11 +1350,11 @@ async fn a_console_runs_beside_the_agent() {
     let (s, b) = server.post(&console_url, console("c2")).await;
     assert_eq!(s, 409, "{b}");
 
-    let (_, dto) = server.get(&format!("/tasks/{task}")).await;
+    let (_, dto) = server.get(&format!("/rooms/{room}")).await;
     assert_eq!(dto["active_run"], agent["id"]);
     assert_eq!(dto["active_console"].as_str(), Some(shell_id.as_str()));
 
-    // The console counts as a run: the task cannot close while it runs.
+    // The console counts as a run: the room cannot close while it runs.
     let (s, _) = server
         .post(
             &format!("/runs/{}/stop", agent["id"].as_str().unwrap()),
@@ -1363,18 +1363,18 @@ async fn a_console_runs_beside_the_agent() {
         .await;
     assert_eq!(s, 200);
     let (s, b) = server
-        .post(&format!("/tasks/{task}/close"), json!({}))
+        .post(&format!("/rooms/{room}/close"), json!({}))
         .await;
     assert_eq!(s, 409, "{b}");
     server
         .post(&format!("/runs/{shell_id}/stop"), json!({}))
         .await;
     let (s, b) = server
-        .post(&format!("/tasks/{task}/close"), json!({}))
+        .post(&format!("/rooms/{room}/close"), json!({}))
         .await;
     assert_eq!(s, 200, "{b}");
 
-    // Only task worktrees are accepted.
+    // Only room worktrees are accepted.
     let (s, _) = server
         .post(
             &console_url,
@@ -1518,7 +1518,7 @@ async fn agents_sign_in_in_a_terminal_of_their_own() {
         "{screen}"
     );
 
-    // Asking again returns the running sign-in; it is not a task run.
+    // Asking again returns the running sign-in; it is not a room run.
     let (s, again) = server
         .post("/tools/claude-code/sign-in", size.clone())
         .await;

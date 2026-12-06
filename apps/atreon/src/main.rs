@@ -3,9 +3,9 @@
 mod finding;
 mod instance;
 mod repo;
+mod room;
 mod serve;
 mod system;
-mod task;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -36,10 +36,10 @@ enum Command {
     /// Manage the repository catalog.
     #[command(subcommand)]
     Repo(RepoCommand),
-    /// Create and manage tasks.
+    /// Create and manage rooms.
     #[command(subcommand)]
-    Task(TaskCommand),
-    /// Record or list task findings (also used by agents).
+    Room(RoomCommand),
+    /// Record or list room findings (also used by agents).
     #[command(subcommand)]
     Finding(finding::FindingCommand),
     /// Run the server: HTTP API, terminal WebSocket and web UI on loopback.
@@ -62,7 +62,7 @@ enum Command {
     /// Refuses while any run is unfinished (run with sudo).
     Upgrade(system::UpgradeArgs),
     /// Remove an instance's service, binary and web UI. Never removes its
-    /// config, repositories, tasks, findings, database or backups.
+    /// config, repositories, rooms, findings, database or backups.
     Uninstall(system::UninstallArgs),
 }
 
@@ -132,7 +132,7 @@ enum RepoCommand {
         url: Option<String>,
     },
     /// Remove a repository from the catalog and delete its base checkout.
-    /// Refused while any task uses it.
+    /// Refused while any room uses it.
     Remove {
         #[arg(long)]
         id: RepoId,
@@ -140,20 +140,20 @@ enum RepoCommand {
 }
 
 #[derive(Debug, Subcommand)]
-enum TaskCommand {
-    /// Create a task with one worktree per repository.
+enum RoomCommand {
+    /// Create a room with one worktree per repository.
     Create {
-        /// Task title.
+        /// Room title.
         #[arg(long)]
         title: String,
-        /// Task ID (its directory is `tasks/task-<id>`). Defaults to the
+        /// Room ID (its directory is `rooms/room-<id>`). Defaults to the
         /// next number in the sequence.
         #[arg(long)]
         id: Option<u64>,
         /// feature, bug, task or hotfix. Sets the default branch prefix
         /// (feat/, fix/, chore/, hotfix/).
         #[arg(long, default_value = "feature")]
-        kind: atreon_core::TaskKind,
+        kind: atreon_core::RoomKind,
         /// Branch for every worktree. Defaults to `<prefix>/<title in
         /// kebab case>`, for example `feat/fix-login-timeout`.
         #[arg(long)]
@@ -164,29 +164,29 @@ enum TaskCommand {
         #[arg(long = "repo", value_name = "REPO[=REF]", required = true)]
         repos: Vec<String>,
     },
-    /// List tasks, newest first.
+    /// List rooms, newest first.
     List,
-    /// Show one task with its worktrees.
+    /// Show one room with its worktrees.
     Show {
         #[arg(long)]
         id: u64,
     },
-    /// Retry provisioning a task that failed.
+    /// Retry provisioning a room that failed.
     Retry {
         #[arg(long)]
         id: u64,
     },
-    /// Close a ready task. Nothing is deleted.
+    /// Close a ready room. Nothing is deleted.
     Close {
         #[arg(long)]
         id: u64,
     },
-    /// Reopen a closed task.
+    /// Reopen a closed room.
     Reopen {
         #[arg(long)]
         id: u64,
     },
-    /// Check, and with --confirm perform, deletion of a task: its
+    /// Check, and with --confirm perform, deletion of a room: its
     /// worktrees (after the release checks), directory (findings, handoff,
     /// logs) and history. Branches are kept; the ID becomes free.
     Delete {
@@ -196,7 +196,7 @@ enum TaskCommand {
         #[arg(long)]
         confirm: bool,
     },
-    /// Check, and with --confirm perform, removal of a task's worktrees.
+    /// Check, and with --confirm perform, removal of a room's worktrees.
     /// Branches, base checkouts and .atreon/ are always kept.
     Release {
         #[arg(long)]
@@ -242,7 +242,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Serve { web_dir } => serve::run(&config, web_dir),
         Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
-        Command::Task(cmd) => task::run(&mut open_workspace(&config)?, cmd),
+        Command::Room(cmd) => room::run(&mut open_workspace(&config)?, cmd),
         Command::Finding(cmd) => finding::run(&config, cmd),
     }
 }

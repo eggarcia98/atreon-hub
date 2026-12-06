@@ -1,17 +1,17 @@
-// Data shared by the sidebar, the overview and the session tabs: the task
+// Data shared by the sidebar, the overview and the session tabs: the room
 // list, refreshed every few seconds while the window is visible, and the
 // runs behind open tabs.
-import { api, errorMessage, type Activity, type PullRequests, type Run, type Task } from './api';
+import { api, errorMessage, type Activity, type PullRequests, type Run, type Room } from './api';
 
 export const data = $state({
-  tasks: [] as Task[],
+  rooms: [] as Room[],
   loaded: false,
   error: '',
   /** Runs behind session tabs, by ID. */
   runs: {} as Record<string, Run>,
   /** What each live run appears to be doing, by run ID. */
   activity: {} as Record<string, Activity>,
-  /** Pull requests of task branches; `null` until first read. */
+  /** Pull requests of room branches; `null` until first read. */
   pulls: null as PullRequests | null,
 });
 
@@ -34,9 +34,9 @@ export async function refreshPulls(): Promise<void> {
 
 let timer: ReturnType<typeof setInterval> | undefined;
 
-export async function refreshTasks(): Promise<void> {
+export async function refreshRooms(): Promise<void> {
   try {
-    data.tasks = await api.tasks();
+    data.rooms = await api.rooms();
     data.error = '';
   } catch (e) {
     data.error = errorMessage(e);
@@ -73,7 +73,7 @@ export function ensureRun(id: string | null | undefined): Run | undefined {
 export function startPolling(tabs: () => string[]): () => void {
   const tick = () => {
     if (document.visibilityState !== 'visible') return;
-    void refreshTasks();
+    void refreshRooms();
     void refreshActivity();
     for (const id of tabs()) void refreshRun(id);
     if (++ticks % 12 === 1) void refreshPulls();
@@ -84,10 +84,10 @@ export function startPolling(tabs: () => string[]): () => void {
   return () => clearInterval(timer);
 }
 
-export const isOpen = (t: Task) => t.state !== 'closed' && t.state !== 'released';
+export const isOpen = (t: Room) => t.state !== 'closed' && t.state !== 'released';
 
-export function taskById(id: number | undefined): Task | undefined {
-  return id === undefined ? undefined : data.tasks.find((t) => t.id === id);
+export function roomById(id: number | undefined): Room | undefined {
+  return id === undefined ? undefined : data.rooms.find((t) => t.id === id);
 }
 
 /** "3 min ago", "2 h ago", "Mar 4". */

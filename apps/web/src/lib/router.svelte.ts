@@ -1,6 +1,6 @@
 // Workspace navigation. The hash holds only the main view: the overview
-// (#/), a session (#/runs/<id>), #/repositories or #/agents. Tasks have no
-// address of their own: they open in the task window over the current view.
+// (#/), a session (#/runs/<id>), #/repositories or #/agents. Rooms have no
+// address of their own: they open in the room window over the current view.
 
 export type View =
   | { kind: 'home' }
@@ -31,10 +31,10 @@ export const ui = $state({
   view: { kind: 'home' } as View,
   /** Session tabs, as run IDs, in this browser. */
   tabs: readTabs(),
-  /** The task shown in the task window, if any. */
+  /** The room shown in the room window, if any. */
   inspect: null as number | null,
-  /** Whether the new-task window is open. */
-  newTask: false,
+  /** Whether the new-room window is open. */
+  newRoom: false,
 });
 
 function parse(hash: string) {
@@ -51,8 +51,8 @@ function parse(hash: string) {
   } else if (parts[0] === 'agents') {
     ui.view = { kind: 'agents' };
   } else {
-    // Older links to a task page open its window over the overview.
-    if (parts[0] === 'tasks' && parts[1] && Number(parts[1]) > 0) ui.inspect = Number(parts[1]);
+    // Older links to a room page open its window over the overview.
+    if (parts[0] === 'rooms' && parts[1] && Number(parts[1]) > 0) ui.inspect = Number(parts[1]);
     ui.view = { kind: 'home' };
   }
 }
@@ -69,8 +69,8 @@ export function openSession(run: string): void {
   go(`/runs/${run}`);
 }
 
-export function openTask(id: number): void {
-  ui.newTask = false;
+export function openRoom(id: number): void {
+  ui.newRoom = false;
   ui.inspect = id;
 }
 

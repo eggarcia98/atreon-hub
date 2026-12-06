@@ -1,4 +1,4 @@
-//! `atreon finding` as an agent uses it: from inside a task worktree,
+//! `atreon finding` as an agent uses it: from inside a room worktree,
 //! while the server holds the instance lock.
 
 use std::fs;
@@ -91,7 +91,7 @@ fn agent_records_a_finding_from_its_worktree() {
         &config,
         here,
         &[
-            "task",
+            "room",
             "create",
             "--title",
             "Auth",
@@ -104,7 +104,7 @@ fn agent_records_a_finding_from_its_worktree() {
     let loaded = Config::load(&config).unwrap();
     let _lock = InstanceLock::acquire(&ManagedRoot::open(&loaded).unwrap()).unwrap();
 
-    let src = root.join("tasks/task-1/backend/src");
+    let src = root.join("rooms/room-1/backend/src");
     let add = |cwd: &Path, extra: &[&str]| {
         let mut args = vec![
             "finding",
@@ -125,7 +125,7 @@ fn agent_records_a_finding_from_its_worktree() {
     let id = ok(add(&src, &["--location", "src/auth.rs:1"]));
     let id = id.trim();
     assert_eq!(id.len(), 36, "{id}");
-    let file = root.join(format!("tasks/task-1/.atreon/findings/{id}.md"));
+    let file = root.join(format!("rooms/room-1/.atreon/findings/{id}.md"));
     let doc = fs::read_to_string(&file).unwrap();
     assert!(doc.contains("origin: agent\n"), "{doc}");
     assert!(doc.contains("repository: backend\n"), "{doc}");
@@ -136,15 +136,15 @@ fn agent_records_a_finding_from_its_worktree() {
     let list = ok(run_in(&config, &src, &["finding", "list"]));
     assert!(list.contains(id), "{list}");
     assert!(list.contains("critical"), "{list}");
-    let by_task = ok(run_in(&config, here, &["finding", "list", "--task", "1"]));
-    assert_eq!(by_task, list);
+    let by_room = ok(run_in(&config, here, &["finding", "list", "--room", "1"]));
+    assert_eq!(by_room, list);
 
-    fails(add(here, &[]), "not inside a task worktree");
+    fails(add(here, &[]), "not inside a room worktree");
     fails(
-        add(&root.join("tasks/task-1"), &[]),
-        "not inside a task worktree",
+        add(&root.join("rooms/room-1"), &[]),
+        "not inside a room worktree",
     );
-    fails(add(&src, &["--repo", "frontend"]), "not part of task 1");
+    fails(add(&src, &["--repo", "frontend"]), "not part of room 1");
     fails(add(&src, &["--location", "/etc/passwd"]), "relative");
     fails(
         run_in(
