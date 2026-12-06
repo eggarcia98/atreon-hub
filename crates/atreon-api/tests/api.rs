@@ -1533,3 +1533,93 @@ async fn agents_sign_in_in_a_terminal_of_their_own() {
     assert_eq!(stopped["running"], false);
     assert_eq!(server.post("/tools/nope/sign-in", size).await.0, 404);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let claude = server.tmp.path().join("skills-home/.claude");
+    fs::create_dir_all(&claude).unwrap();
+    fs::write(claude.join("settings.json"), "{}\n").unwrap();
+    fs::write(claude.join(".credentials.json"), "{\"t\":1}").unwrap();
+
+    let (s, body) = server.get("/files/roots").await;
+    assert_eq!(s, 200, "{body}");
+    let ids: Vec<&str> = body["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    let worktree = format!("room:{room}:frontend");
+    assert!(ids.contains(&worktree.as_str()), "{ids:?}");
+    assert!(ids.contains(&"agent:claude"), "{ids:?}");
+
+    let (s, list) = server.get(&format!("/files/list?root={worktree}")).await;
+    assert_eq!(s, 200, "{list}");
+    let names: Vec<&str> = list["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["README.md"], ".git is hidden");
+
+    let (s, file) = server
+        .get(&format!("/files/file?root={worktree}&path=README.md"))
+        .await;
+    assert_eq!(s, 200, "{file}");
+    assert_eq!(file["content"], "hi\n");
+    assert_eq!(file["writable"], true);
+    let version = file["version"].as_str().unwrap().to_owned();
+
+    let body = json!({"root": worktree, "path": "README.md",
+                      "version": version, "content": "hello\n"});
+    let (s, saved) = server.put("/files/file", body.clone()).await;
+    assert_eq!(s, 200, "{saved}");
+    let path = server
+        .tmp
+        .path()
+        .join(format!("root/rooms/room-{room}/frontend/README.md"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "hello\n");
+    // Saving again with the old version is a conflict.
+    let (s, err) = server.put("/files/file", body).await;
+    assert_eq!(s, 409, "{err}");
+    assert_eq!(err["error"]["code"], "file_changed");
+
+    for bad in ["../../../data/manager.db", "/etc/passwd", ".git/config"] {
+        let (s, _) = server
+            .get(&format!("/files/file?root={worktree}&path={bad}"))
+            .await;
+        assert!(s == 422 || s == 403, "{bad}: {s}");
+    }
+    let (s, _) = server.get("/files/list?root=/etc").await;
+    assert_eq!(s, 404);
+
+    let (s, list) = server.get("/files/list?root=agent:claude").await;
+    assert_eq!(s, 200, "{list}");
+    assert_eq!(list["entries"].as_array().unwrap().len(), 1, "{list}");
+    let (s, _) = server
+        .get("/files/file?root=agent:claude&path=.credentials.json")
+        .await;
+    assert_eq!(s, 403);
+
+    let private = format!("room:{room}:private");
+    fs::write(
+        server
+            .tmp
+            .path()
+            .join(format!("root/rooms/room-{room}/.atreon/note.md")),
+        "n",
+    )
+    .unwrap();
+    let (s, list) = server.get(&format!("/files/list?root={private}")).await;
+    assert_eq!(s, 200, "{list}");
+    let (s, err) = server
+        .put(
+            "/files/file",
+            json!({"root": private, "path": "note.md", "version": "", "content": ""}),
+        )
+        .await;
+    assert_eq!(s, 403, "{err}");
+}

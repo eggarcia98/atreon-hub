@@ -1,0 +1,973 @@
+//! The file explorer: browse, read and edit files under server-defined
+//! roots.
+//!
+//! The client names a root by its ID and a path relative to it; it never
+//! sends an absolute path. The roots are:
+//!
+//! - `room:<id>:<repo>`: a room worktree, read and write.
+//! - `room:<id>:private`: the room's `.atreon/` directory, read-only.
+//! - `agent:claude`, `agent:codex`, `agent:opencode`: the agents' global
+//!   configuration in the service user's home, limited to a few entries and
+//!   with credentials hidden.
+//!
+//! Rules:
+//!
+//! - Paths are relative, `/`-separated, without `.`, `..`, empty segments or
+//!   NUL.
+//! - A symlink is followed only when its target stays inside the root; the
+//!   resolved path is checked again against every rule.
+//! - `.git` is hidden in worktrees; credential-like names are hidden in agent
+//!   roots.
+//! - Text files up to [`MAX_FILE_BYTES`] are read and written; larger or
+//!   binary files are reported, not returned.
+//! - A write replaces the file atomically (temporary file, then rename),
+//!   keeps its mode, and only succeeds when the file still has the version
+//!   the client loaded. Files are never created, deleted or renamed.
+//!
+//! The instance config, the database and the base checkouts are never under
+//! a root.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use atreon_core::RoomId;
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+
+use crate::routes::{blocking, repo_id, room_id};
+use crate::state::StateInner;
+use crate::{ApiError, AppState};
+
+/// The largest file the explorer reads or writes.
+pub(crate) const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// The most entries one directory listing returns.
+pub(crate) const MAX_ENTRIES: usize = 5000;
+/// The longest relative path accepted.
+const MAX_PATH_BYTES: usize = 4096;
+/// Bytes of a file checked for NUL to tell binary files apart.
+const SNIFF_BYTES: usize = 8192;
+
+const CLAUDE_ENTRIES: &[&str] = &["CLAUDE.md", "settings.json", "agents", "commands"];
+const CODEX_ENTRIES: &[&str] = &["AGENTS.md", "config.toml"];
+
+/// Serializes writes, so that the version check and the replace of one
+/// write are not interleaved with another.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+// ---------------------------------------------------------------------------
+// Roots and paths
+
+/// A directory the explorer may show.
+#[derive(Debug, Clone)]
+pub(crate) struct Root {
+    pub(crate) base: PathBuf,
+    pub(crate) writable: bool,
+    /// When set, only these names are visible at the top of the root.
+    pub(crate) top: Option<&'static [&'static str]>,
+    /// Hide credential-like names.
+    pub(crate) denylist: bool,
+    /// Hide `.git`.
+    pub(crate) hide_git: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FileError {
+    Invalid(String),
+    NotFound(String),
+    Forbidden(String),
+    ReadOnly(String),
+    TooLarge(u64),
+    NotText,
+    Changed { current: String },
+    Io(String),
+}
+
+impl From<FileError> for ApiError {
+    fn from(e: FileError) -> Self {
+        match e {
+            FileError::Invalid(m) => ApiError::invalid(m),
+            FileError::NotFound(m) => ApiError::new(StatusCode::NOT_FOUND, "not_found", m),
+            FileError::Forbidden(m) => ApiError::new(StatusCode::FORBIDDEN, "forbidden", m),
+            FileError::ReadOnly(m) => ApiError::new(StatusCode::FORBIDDEN, "read_only", m),
+            FileError::TooLarge(size) => ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too_large",
+                format!(
+                    "{size} bytes is over the {} MiB limit of the file explorer",
+                    MAX_FILE_BYTES / 1024 / 1024
+                ),
+            ),
+            FileError::NotText => ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "not_text",
+                "the file is not UTF-8 text",
+            ),
+            FileError::Changed { .. } => ApiError::new(
+                StatusCode::CONFLICT,
+                "file_changed",
+                "the file changed since it was opened: reload it before saving",
+            ),
+            FileError::Io(m) => ApiError::internal(m),
+        }
+    }
+}
+
+fn io_error(path: &Path, e: &io::Error) -> FileError {
+    if e.kind() == io::ErrorKind::NotFound {
+        FileError::NotFound(format!("{} does not exist", path.display()))
+    } else {
+        FileError::Io(format!("{}: {e}", path.display()))
+    }
+}
+
+/// Whether a name looks like it holds credentials.
+pub(crate) fn is_secret_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower == ".credentials.json"
+        || lower == "auth.json"
+        || lower.starts_with(".env")
+        || lower.contains("token")
+        || lower.contains("credential")
+        || lower.contains("secret")
+        || lower.ends_with(".pem")
+        || lower.ends_with(".key")
+}
+
+impl Root {
+    /// Whether `name`, `depth` levels below the root, may be shown.
+    fn shows(&self, name: &str, depth: usize) -> bool {
+        if self.hide_git && name == ".git" {
+            return false;
+        }
+        if self.denylist && is_secret_name(name) {
+            return false;
+        }
+        if depth == 0
+            && let Some(top) = self.top
+        {
+            return top.contains(&name);
+        }
+        true
+    }
+
+    fn canonical_base(&self) -> Result<PathBuf, FileError> {
+        let base = fs::canonicalize(&self.base).map_err(|e| io_error(&self.base, &e))?;
+        if !base.is_dir() {
+            return Err(FileError::NotFound(format!(
+                "{} is not a directory",
+                self.base.display()
+            )));
+        }
+        Ok(base)
+    }
+
+    /// Checks that `canonical`, a resolved path, is inside the root and that
+    /// every name on the way may be shown.
+    fn check_resolved(&self, base: &Path, canonical: &Path) -> Result<(), FileError> {
+        let rel = canonical
+            .strip_prefix(base)
+            .map_err(|_| FileError::Forbidden("the path leaves its root through a link".into()))?;
+        for (depth, part) in rel.components().enumerate() {
+            let name = part.as_os_str().to_str().unwrap_or_default();
+            if !self.shows(name, depth) {
+                return Err(FileError::Forbidden(
+                    "the path leads to a hidden file".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves `rel` to an existing path inside the root.
+    pub(crate) fn resolve(&self, rel: &str) -> Result<PathBuf, FileError> {
+        let parts = split(rel)?;
+        for (depth, name) in parts.iter().enumerate() {
+            if !self.shows(name, depth) {
+                return Err(FileError::Forbidden(format!("{rel} is hidden")));
+            }
+        }
+        let base = self.canonical_base()?;
+        let joined = parts.iter().fold(base.clone(), |p, n| p.join(n));
+        let canonical = fs::canonicalize(&joined).map_err(|e| io_error(Path::new(rel), &e))?;
+        self.check_resolved(&base, &canonical)?;
+        Ok(canonical)
+    }
+}
+
+/// Splits a relative path into names. The empty path is the root.
+pub(crate) fn split(rel: &str) -> Result<Vec<&str>, FileError> {
+    if rel.len() > MAX_PATH_BYTES {
+        return Err(FileError::Invalid("the path is too long".into()));
+    }
+    if rel.contains('\0') {
+        return Err(FileError::Invalid("the path contains NUL".into()));
+    }
+    if rel.starts_with('/') {
+        return Err(FileError::Invalid(
+            "the path must be relative to its root".into(),
+        ));
+    }
+    if rel.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == "..")
+    {
+        return Err(FileError::Invalid(
+            "the path has an empty, \".\" or \"..\" segment".into(),
+        ));
+    }
+    Ok(parts)
+}
+
+// ---------------------------------------------------------------------------
+// Operations
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EntryKind {
+    Dir,
+    File,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct EntryDto {
+    pub(crate) name: String,
+    pub(crate) kind: EntryKind,
+    /// Size in bytes, for files.
+    pub(crate) size: Option<u64>,
+    /// Whether the entry is a symlink (to a target inside the root).
+    pub(crate) link: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ListingDto {
+    pub(crate) entries: Vec<EntryDto>,
+    /// More than [`MAX_ENTRIES`] entries were found; the rest are left out.
+    pub(crate) truncated: bool,
+}
+
+/// Lists a directory: folders first, then files, by name.
+pub(crate) fn list(root: &Root, rel: &str) -> Result<ListingDto, FileError> {
+    let dir = root.resolve(rel)?;
+    if !dir.is_dir() {
+        return Err(FileError::Invalid(format!("{rel} is not a folder")));
+    }
+    let base = root.canonical_base()?;
+    let depth = dir
+        .strip_prefix(&base)
+        .map_or(0, |r| r.components().count());
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    for entry in fs::read_dir(&dir).map_err(|e| io_error(&dir, &e))? {
+        let entry = entry.map_err(|e| io_error(&dir, &e))?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !root.shows(&name, depth) {
+            continue;
+        }
+        let Ok(meta) = entry.path().symlink_metadata() else {
+            continue;
+        };
+        let link = meta.file_type().is_symlink();
+        let meta = if link {
+            // Only links whose target stays inside the root are shown.
+            let Ok(target) = fs::canonicalize(entry.path()) else {
+                continue;
+            };
+            if root.check_resolved(&base, &target).is_err() {
+                continue;
+            }
+            match fs::metadata(&target) {
+                Ok(m) => m,
+                Err(_) => continue,
+            }
+        } else {
+            meta
+        };
+        let kind = if meta.is_dir() {
+            EntryKind::Dir
+        } else if meta.is_file() {
+            EntryKind::File
+        } else {
+            continue;
+        };
+        if entries.len() == MAX_ENTRIES {
+            truncated = true;
+            break;
+        }
+        entries.push(EntryDto {
+            size: (kind == EntryKind::File).then_some(meta.len()),
+            name,
+            kind,
+            link,
+        });
+    }
+    entries.sort_by(|a, b| {
+        (a.kind != EntryKind::Dir)
+            .cmp(&(b.kind != EntryKind::Dir))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(ListingDto { entries, truncated })
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FileContent {
+    Text,
+    Binary,
+    TooLarge,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct FileDto {
+    pub(crate) kind: FileContent,
+    pub(crate) size: u64,
+    /// The file's content, for text files.
+    pub(crate) content: Option<String>,
+    /// Identifies the content; sent back when saving.
+    pub(crate) version: Option<String>,
+    pub(crate) writable: bool,
+}
+
+/// FNV-1a over the content, with its length: enough to notice a change
+/// between opening and saving a file.
+pub(crate) fn version_of(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{:x}-{hash:016x}", bytes.len())
+}
+
+/// Opens `path`, a resolved regular file, and checks that the opened file
+/// is the one that was resolved.
+fn open_checked(path: &Path) -> Result<(File, fs::Metadata), FileError> {
+    let file = File::open(path).map_err(|e| io_error(path, &e))?;
+    let meta = file.metadata().map_err(|e| io_error(path, &e))?;
+    let now = fs::symlink_metadata(path).map_err(|e| io_error(path, &e))?;
+    if !meta.is_file() || meta.dev() != now.dev() || meta.ino() != now.ino() {
+        return Err(FileError::Forbidden(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    Ok((file, meta))
+}
+
+/// Reads at most [`MAX_FILE_BYTES`]; `None` when the file is larger.
+fn read_limited(path: &Path) -> Result<(Option<Vec<u8>>, fs::Metadata), FileError> {
+    let (file, meta) = open_checked(path)?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Ok((None, meta));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| io_error(path, &e))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Ok((None, meta));
+    }
+    Ok((Some(bytes), meta))
+}
+
+fn is_text(bytes: &[u8]) -> bool {
+    !bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) && std::str::from_utf8(bytes).is_ok()
+}
+
+pub(crate) fn read(root: &Root, rel: &str) -> Result<FileDto, FileError> {
+    let path = root.resolve(rel)?;
+    if path.is_dir() {
+        return Err(FileError::Invalid(format!("{rel} is a folder")));
+    }
+    let (bytes, meta) = read_limited(&path)?;
+    let writable = root.writable && meta.permissions().mode() & 0o200 != 0;
+    let Some(bytes) = bytes else {
+        return Ok(FileDto {
+            kind: FileContent::TooLarge,
+            size: meta.len(),
+            content: None,
+            version: None,
+            writable: false,
+        });
+    };
+    if !is_text(&bytes) {
+        return Ok(FileDto {
+            kind: FileContent::Binary,
+            size: bytes.len() as u64,
+            content: None,
+            version: None,
+            writable: false,
+        });
+    }
+    let version = version_of(&bytes);
+    Ok(FileDto {
+        kind: FileContent::Text,
+        size: bytes.len() as u64,
+        content: String::from_utf8(bytes).ok(),
+        version: Some(version),
+        writable,
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SavedDto {
+    pub(crate) version: String,
+    pub(crate) size: u64,
+}
+
+/// Replaces an existing text file if it still has `version`.
+pub(crate) fn write(
+    root: &Root,
+    rel: &str,
+    version: &str,
+    content: &str,
+) -> Result<SavedDto, FileError> {
+    if !root.writable {
+        return Err(FileError::ReadOnly(
+            "this folder is read-only in the file explorer".into(),
+        ));
+    }
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(FileError::TooLarge(content.len() as u64));
+    }
+    let path = root.resolve(rel)?;
+    if path.is_dir() {
+        return Err(FileError::Invalid(format!("{rel} is a folder")));
+    }
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let (bytes, meta) = read_limited(&path)?;
+    let Some(bytes) = bytes else {
+        return Err(FileError::TooLarge(meta.len()));
+    };
+    if !is_text(&bytes) {
+        return Err(FileError::NotText);
+    }
+    let current = version_of(&bytes);
+    if current != version {
+        return Err(FileError::Changed { current });
+    }
+    if meta.permissions().mode() & 0o200 == 0 {
+        return Err(FileError::ReadOnly(format!("{rel} is not writable")));
+    }
+    replace_atomically(
+        &path,
+        content.as_bytes(),
+        meta.permissions().mode() & 0o7777,
+    )?;
+    Ok(SavedDto {
+        version: version_of(content.as_bytes()),
+        size: content.len() as u64,
+    })
+}
+
+/// Writes a temporary file next to `path` with `mode`, flushes it, renames
+/// it over `path` and flushes the directory.
+fn replace_atomically(path: &Path, contents: &[u8], mode: u32) -> Result<(), FileError> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = path
+        .parent()
+        .ok_or_else(|| FileError::Invalid("the file has no folder".into()))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = dir.join(format!(
+        ".{name}.atreon-{}-{nanos:x}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.write_all(contents)?;
+        // The umask does not apply to an explicit chmod.
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)?;
+        File::open(dir)?.sync_all()
+    })();
+    if let Err(e) = result {
+        let _ = fs::remove_file(&tmp);
+        return Err(io_error(path, &e));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// HTTP
+
+#[derive(Debug, Serialize)]
+pub(crate) struct RootDto {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    /// `worktree`, `private` or `agent`.
+    pub(crate) kind: &'static str,
+    /// The room, for room roots.
+    pub(crate) room: Option<u64>,
+    pub(crate) writable: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct RootsDto {
+    pub(crate) roots: Vec<RootDto>,
+}
+
+fn worktree_root(base: PathBuf) -> Root {
+    Root {
+        base,
+        writable: true,
+        top: None,
+        denylist: false,
+        hide_git: true,
+    }
+}
+
+fn private_root(base: PathBuf) -> Root {
+    Root {
+        base,
+        writable: false,
+        top: None,
+        denylist: false,
+        hide_git: true,
+    }
+}
+
+fn agent_root(base: PathBuf, top: Option<&'static [&'static str]>) -> Root {
+    Root {
+        base,
+        writable: true,
+        top,
+        denylist: true,
+        hide_git: true,
+    }
+}
+
+/// The agent configuration roots: (ID, label, root).
+fn agent_roots(inner: &StateInner) -> Vec<(&'static str, &'static str, Root)> {
+    let home = &inner.tools.home;
+    let config_home = inner
+        .tools
+        .config_home
+        .clone()
+        .unwrap_or_else(|| home.join(".config"));
+    vec![
+        (
+            "agent:claude",
+            "Claude Code",
+            agent_root(home.join(".claude"), Some(CLAUDE_ENTRIES)),
+        ),
+        (
+            "agent:codex",
+            "Codex",
+            agent_root(home.join(".codex"), Some(CODEX_ENTRIES)),
+        ),
+        (
+            "agent:opencode",
+            "OpenCode",
+            agent_root(config_home.join("opencode"), None),
+        ),
+    ]
+}
+
+/// Paths no root may reach, whatever links say: the instance data
+/// (database, lock, settings), the base checkouts and the instance config.
+fn forbidden(inner: &StateInner) -> Vec<PathBuf> {
+    let ws = inner.workspace();
+    let mut paths = vec![ws.root().data_dir(), ws.root().repositories_dir()];
+    if let Some(cli) = &inner.tools.agent_cli {
+        paths.push(cli.config.clone());
+    }
+    paths
+        .into_iter()
+        .filter_map(|p| fs::canonicalize(p).ok())
+        .collect()
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+/// The root behind `id`.
+fn find_root(inner: &StateInner, id: &str) -> Result<Root, ApiError> {
+    if let Some(rest) = id.strip_prefix("room:") {
+        let (room, what) = rest
+            .split_once(':')
+            .ok_or_else(|| ApiError::invalid(format!("unknown root {id}")))?;
+        let room: RoomId = room_id(
+            room.parse()
+                .map_err(|_| ApiError::invalid(format!("unknown root {id}")))?,
+        )?;
+        let ws = inner.workspace();
+        let record = ws.room(room)?;
+        let root = if what == "private" {
+            private_root(ws.private_dir(room))
+        } else {
+            let repo = repo_id(what)?;
+            if !record.members.iter().any(|m| m.repo_id == repo) {
+                return Err(ApiError::not_found(format!(
+                    "room {room} has no repository {what}"
+                )));
+            }
+            worktree_root(ws.worktree_path(room, &repo))
+        };
+        if !is_real_dir(&root.base) {
+            return Err(ApiError::not_found(format!("{id} has no folder")));
+        }
+        return Ok(root);
+    }
+    agent_roots(inner)
+        .into_iter()
+        .find(|(rid, _, _)| *rid == id)
+        .map(|(_, _, root)| root)
+        .ok_or_else(|| ApiError::not_found(format!("unknown root {id}")))
+}
+
+/// Refuses paths that reach the instance's own files.
+fn guard(inner: &StateInner, root: &Root, rel: &str) -> Result<(), ApiError> {
+    let path = root.resolve(rel)?;
+    if forbidden(inner).iter().any(|f| path.starts_with(f)) {
+        return Err(FileError::Forbidden("the path is part of the instance".into()).into());
+    }
+    Ok(())
+}
+
+pub(crate) async fn roots(State(state): State<AppState>) -> Result<Json<RootsDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let mut roots = Vec::new();
+        {
+            let ws = inner.workspace();
+            for room in ws.rooms()? {
+                for m in &room.members {
+                    if is_real_dir(&ws.worktree_path(room.id, &m.repo_id)) {
+                        roots.push(RootDto {
+                            id: format!("room:{}:{}", room.id.get(), m.repo_id.as_str()),
+                            label: m.repo_id.as_str().to_owned(),
+                            kind: "worktree",
+                            room: Some(room.id.get()),
+                            writable: true,
+                        });
+                    }
+                }
+                if is_real_dir(&ws.private_dir(room.id)) {
+                    roots.push(RootDto {
+                        id: format!("room:{}:private", room.id.get()),
+                        label: ".atreon".into(),
+                        kind: "private",
+                        room: Some(room.id.get()),
+                        writable: false,
+                    });
+                }
+            }
+        }
+        for (id, label, root) in agent_roots(inner) {
+            if root.base.is_dir() {
+                roots.push(RootDto {
+                    id: id.into(),
+                    label: label.into(),
+                    kind: "agent",
+                    room: None,
+                    writable: root.writable,
+                });
+            }
+        }
+        Ok(Json(RootsDto { roots }))
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Location {
+    root: String,
+    #[serde(default)]
+    path: String,
+}
+
+pub(crate) async fn list_dir(
+    State(state): State<AppState>,
+    Query(q): Query<Location>,
+) -> Result<Json<ListingDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let root = find_root(inner, &q.root)?;
+        guard(inner, &root, &q.path)?;
+        Ok(Json(list(&root, &q.path)?))
+    })
+    .await
+}
+
+pub(crate) async fn read_file(
+    State(state): State<AppState>,
+    Query(q): Query<Location>,
+) -> Result<Json<FileDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let root = find_root(inner, &q.root)?;
+        guard(inner, &root, &q.path)?;
+        Ok(Json(read(&root, &q.path)?))
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct WriteFile {
+    root: String,
+    path: String,
+    /// The version the client loaded.
+    version: String,
+    content: String,
+}
+
+pub(crate) async fn write_file(
+    State(state): State<AppState>,
+    Json(body): Json<WriteFile>,
+) -> Result<Json<SavedDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let root = find_root(inner, &body.root)?;
+        guard(inner, &root, &body.path)?;
+        Ok(Json(write(
+            &root,
+            &body.path,
+            &body.version,
+            &body.content,
+        )?))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn root(base: &Path) -> Root {
+        worktree_root(base.to_path_buf())
+    }
+
+    #[test]
+    fn rejects_paths_that_are_not_plain_relative_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = root(tmp.path());
+        for bad in [
+            "/etc/passwd",
+            "../x",
+            "a/../../x",
+            "a//b",
+            "./a",
+            "a\0b",
+            "a/",
+        ] {
+            assert!(
+                matches!(r.resolve(bad), Err(FileError::Invalid(_))),
+                "{bad:?} was accepted"
+            );
+        }
+        assert!(matches!(r.resolve("missing"), Err(FileError::NotFound(_))));
+        assert_eq!(
+            r.resolve("").unwrap(),
+            fs::canonicalize(tmp.path()).unwrap()
+        );
+    }
+
+    #[test]
+    fn links_may_not_leave_the_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("wt");
+        fs::create_dir(&base).unwrap();
+        fs::write(tmp.path().join("outside.txt"), "secret").unwrap();
+        fs::write(base.join("inside.txt"), "ok").unwrap();
+        symlink(tmp.path().join("outside.txt"), base.join("out")).unwrap();
+        symlink(tmp.path(), base.join("up")).unwrap();
+        symlink("inside.txt", base.join("in")).unwrap();
+        let r = root(&base);
+
+        assert!(matches!(r.resolve("out"), Err(FileError::Forbidden(_))));
+        assert!(matches!(
+            r.resolve("up/outside.txt"),
+            Err(FileError::Forbidden(_))
+        ));
+        assert_eq!(read(&r, "in").unwrap().content.as_deref(), Some("ok"));
+
+        let names: Vec<String> = list(&r, "")
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["in", "inside.txt"]);
+    }
+
+    #[test]
+    fn agent_roots_hide_credentials_and_other_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        for name in [
+            "CLAUDE.md",
+            "settings.json",
+            ".credentials.json",
+            "history.jsonl",
+        ] {
+            fs::write(base.join(name), "{}").unwrap();
+        }
+        fs::create_dir(base.join("agents")).unwrap();
+        fs::write(base.join("agents/review.md"), "x").unwrap();
+        fs::write(base.join("agents/api-token.md"), "x").unwrap();
+        fs::write(base.join("agents/.env.local"), "x").unwrap();
+        let r = agent_root(base.to_path_buf(), Some(CLAUDE_ENTRIES));
+
+        let top: Vec<String> = list(&r, "")
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(top, ["agents", "CLAUDE.md", "settings.json"]);
+        let inner: Vec<String> = list(&r, "agents")
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(inner, ["review.md"]);
+        for hidden in [".credentials.json", "history.jsonl", "agents/api-token.md"] {
+            assert!(
+                matches!(r.resolve(hidden), Err(FileError::Forbidden(_))),
+                "{hidden} was reachable"
+            );
+        }
+
+        // A visible name that links to a hidden one is refused too.
+        symlink("../.credentials.json", base.join("agents/creds")).unwrap();
+        assert!(matches!(
+            r.resolve("agents/creds"),
+            Err(FileError::Forbidden(_))
+        ));
+        assert!(is_secret_name("auth.json"));
+        assert!(is_secret_name("GITHUB_TOKEN"));
+        assert!(!is_secret_name("config.toml"));
+    }
+
+    #[test]
+    fn git_is_hidden_in_worktrees() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(".git"), "gitdir: x").unwrap();
+        fs::write(tmp.path().join("a.rs"), "fn main() {}").unwrap();
+        let r = root(tmp.path());
+        let names: Vec<String> = list(&r, "")
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["a.rs"]);
+        assert!(matches!(r.resolve(".git"), Err(FileError::Forbidden(_))));
+    }
+
+    #[test]
+    fn reports_binary_and_large_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("bin"), [0u8, 1, 2]).unwrap();
+        fs::write(tmp.path().join("latin1"), [0xe9u8]).unwrap();
+        let big = vec![b'a'; MAX_FILE_BYTES as usize + 1];
+        fs::write(tmp.path().join("big"), &big).unwrap();
+        let r = root(tmp.path());
+        assert_eq!(read(&r, "bin").unwrap().kind, FileContent::Binary);
+        assert_eq!(read(&r, "latin1").unwrap().kind, FileContent::Binary);
+        let file = read(&r, "big").unwrap();
+        assert_eq!(file.kind, FileContent::TooLarge);
+        assert!(file.content.is_none());
+        assert!(matches!(
+            write(&r, "big", "x", "y"),
+            Err(FileError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn read_only_roots_refuse_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("handoff.md"), "x").unwrap();
+        let r = private_root(tmp.path().to_path_buf());
+        let file = read(&r, "handoff.md").unwrap();
+        assert!(!file.writable);
+        assert!(matches!(
+            write(&r, "handoff.md", file.version.as_deref().unwrap(), "y"),
+            Err(FileError::ReadOnly(_))
+        ));
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("handoff.md")).unwrap(),
+            "x"
+        );
+    }
+
+    #[test]
+    fn writes_replace_atomically_and_keep_the_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("run.sh");
+        fs::write(&path, "echo a\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+        let ino = fs::metadata(&path).unwrap().ino();
+        let r = root(tmp.path());
+
+        let loaded = read(&r, "run.sh").unwrap();
+        assert!(loaded.writable);
+        let saved = write(&r, "run.sh", loaded.version.as_deref().unwrap(), "echo b\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "echo b\n");
+        assert_eq!(saved.version, version_of(b"echo b\n"));
+        let meta = fs::metadata(&path).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o7777, 0o750);
+        assert_ne!(meta.ino(), ino, "the file was replaced, not rewritten");
+        // No temporary file is left behind.
+        let names: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+        assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn stale_versions_conflict() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.md");
+        fs::write(&path, "one").unwrap();
+        let r = root(tmp.path());
+        let loaded = read(&r, "a.md").unwrap();
+        fs::write(&path, "two").unwrap();
+        let err = write(&r, "a.md", loaded.version.as_deref().unwrap(), "mine").unwrap_err();
+        assert_eq!(
+            err,
+            FileError::Changed {
+                current: version_of(b"two")
+            }
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two");
+    }
+
+    #[test]
+    fn writes_through_an_inner_link_replace_the_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("real.md"), "a").unwrap();
+        symlink("real.md", tmp.path().join("alias.md")).unwrap();
+        let r = root(tmp.path());
+        let loaded = read(&r, "alias.md").unwrap();
+        write(&r, "alias.md", loaded.version.as_deref().unwrap(), "b").unwrap();
+        assert_eq!(fs::read_to_string(tmp.path().join("real.md")).unwrap(), "b");
+        assert!(
+            fs::symlink_metadata(tmp.path().join("alias.md"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+}

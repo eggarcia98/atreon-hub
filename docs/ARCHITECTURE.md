@@ -42,7 +42,7 @@ The pre-exec step that makes the PTY the controlling terminal requires `unsafe` 
 
 ## HTTP API
 
-All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"error": {"code": "...", "message": "..."}}` with codes such as `unauthorized`, `not_found`, `invalid_input`, `conflict`, `release_blocked`, `git_error`, `invalid_finding`, `invalid_handoff`, `handoff_empty` and `handoff_changed`.
+All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"error": {"code": "...", "message": "..."}}` with codes such as `unauthorized`, `not_found`, `invalid_input`, `conflict`, `release_blocked`, `git_error`, `invalid_finding`, `invalid_handoff`, `handoff_empty`, `handoff_changed`, `forbidden`, `read_only`, `too_large`, `not_text` and `file_changed`.
 
 | Endpoint | Purpose |
 |---|---|
@@ -62,6 +62,10 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET /activity` | What each live run appears to be doing (`working`, `waiting`, `idle`), by run ID, from terminal timing only |
 | `POST /runs/{id}/seen` | The operator opened or interacted with the run's view; finished work stops waiting for review |
 | `GET /pull-requests` | The newest pull request of each room branch, read with `gh` (cached for a minute; read-only) |
+| `GET /files/roots` | The file explorer's roots: each room worktree (`room:<id>:<repo>`, read and write), each room's `.atreon/` (`room:<id>:private`, read-only) and the agents' global configuration (`agent:claude`, `agent:codex`, `agent:opencode`, read and write) |
+| `GET /files/list?root=&path=` | One folder of a root: folders, then files, with sizes; at most 5,000 entries. `.git` and, in agent roots, credential-like names are left out |
+| `GET /files/file?root=&path=` | A file: its text and a `version` when it is UTF-8 text of at most 2 MiB, else only its kind (`binary`, `too_large`) and size |
+| `PUT /files/file` | Replace an existing text file (`root`, `path`, `version`, `content`) atomically, keeping its mode; `file_changed` (409) when it is no longer the loaded version. No create, delete or rename |
 | `POST /rooms/{id}/console` | Open the room's console (a shell in the worktree `anchor`, beside the agent run), with an idempotency key; one per room |
 | `GET, POST /rooms/{id}/findings` | Valid findings plus invalid files with reasons; create a finding (`origin: operator`) |
 | `POST /rooms/{id}/findings/{finding}/status` | Change a finding's status |
@@ -69,6 +73,10 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `POST /rooms/{id}/handoff/preview` | The exact first message a new session would receive for a tool, anchor and scope |
 | `GET /runs/{id}`, `POST /runs/{id}/stop` | Inspect and stop a run |
 | `GET /runs/{id}/terminal` | Terminal WebSocket (protocol documented in `crates/atreon-api/src/terminal.rs`) |
+
+### File explorer boundaries
+
+The file explorer (`crates/atreon-api/src/files.rs`) never takes an absolute path from the client: a request names a root by ID and a path relative to it. Paths with `..`, `.`, empty segments, a leading `/` or NUL are rejected. The path is resolved with every symlink followed, and the resolved path must still be inside the root and pass the same name rules, so a link cannot reach a hidden name or leave the root. The instance data directory (database, lock, settings), the base checkouts under `<root>/repositories` and the instance config file are refused even if a root contained them. In the agent roots only a few entries are visible: `CLAUDE.md`, `settings.json`, `agents/` and `commands/` in `~/.claude`; `AGENTS.md` and `config.toml` in `~/.codex`; all of `~/.config/opencode` (or `$XDG_CONFIG_HOME/opencode`). Names that look like credentials are hidden and unreadable there: `.credentials.json`, `auth.json`, `.env*`, `*.pem`, `*.key` and any name containing `token`, `credential` or `secret`. Writes are serialized, check the version (a hash of the content) and replace the file through a temporary file and a rename, so a hard link to the old file keeps the old content. Between resolving a path and opening it the file system can change; the opened file is checked to be the resolved regular file, which narrows but does not close that window.
 
 Blocking work (Git, SQLite, process control) runs on a blocking thread pool, never on the async request threads. Workspace operations are serialized by one lock per server.
 

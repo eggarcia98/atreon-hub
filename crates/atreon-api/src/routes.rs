@@ -7,7 +7,7 @@ use atreon_adapters::{ClaudeCode, Prompts, SessionMode};
 use atreon_core::{RepoId, RoomId, RoomKind, RunId, SessionId, SessionScope};
 use atreon_runtime::{LaunchRequest, Launched, SignInRequest, TermSize};
 use atreon_workspace::{MemberRequest, RoomRequest};
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
 use axum::routing::{delete, get, post};
@@ -21,7 +21,10 @@ use crate::dto::{
     SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
 };
 use crate::state::StateInner;
-use crate::{ApiError, AppState, auth, findings, terminal};
+use crate::{ApiError, AppState, auth, files, findings, terminal};
+
+/// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
+const FILE_BODY_LIMIT: usize = 8 * 1024 * 1024;
 
 pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
@@ -77,6 +80,14 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
         .route("/runs/{id}/seen", post(run_seen))
+        .route("/files/roots", get(files::roots))
+        .route("/files/list", get(files::list_dir))
+        .route(
+            "/files/file",
+            get(files::read_file)
+                .put(files::write_file)
+                .layer(DefaultBodyLimit::max(FILE_BODY_LIMIT)),
+        )
         // Applies to every route above; the terminal route below
         // authenticates with its first WebSocket message instead.
         .route_layer(middleware::from_fn_with_state(
