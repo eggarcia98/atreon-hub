@@ -77,7 +77,19 @@
 
   // Transfers between this computer and the server.
   let dragging = $state(false);
-  let upload = $state<{ name: string; index: number; count: number; fraction: number } | null>(null);
+  let upload = $state<{
+    name: string;
+    index: number;
+    count: number;
+    fraction: number;
+    /** Bytes of this file, of the files already sent, and of all of them. */
+    size: number;
+    sent: number;
+    total: number;
+  } | null>(null);
+  /** Reading a dropped folder, before the upload starts. */
+  let preparing = $state(false);
+  let dragDepth = 0;
   let notice = $state('');
   let downloading = $state(false);
 
@@ -170,9 +182,11 @@
     let done = 0;
     // Asked once per upload: replace existing files, or keep them.
     let replace: boolean | null = null;
+    const total = files.reduce((n, f) => n + f.file.size, 0);
+    let sent = 0;
     try {
       for (const [index, f] of files.entries()) {
-        upload = { name: f.name, index, count: files.length, fraction: 0 };
+        upload = { name: f.name, index, count: files.length, fraction: 0, size: f.file.size, sent, total };
         const progress = (fraction: number) => upload && (upload.fraction = fraction);
         try {
           await uploadFile(dir, f.name, f.file, false, progress);
@@ -187,9 +201,11 @@
           await uploadFile(dir, f.name, f.file, true, progress);
           if (file?.path === join(dir, f.name)) open(file.path, true);
         }
+        sent += f.file.size;
         done++;
       }
-      notice = `Uploaded ${done} file${done === 1 ? '' : 's'}.`;
+      const skipped = files.length - done;
+      notice = `Uploaded ${done} file${done === 1 ? '' : 's'} to ${dir.split('/').pop()}${skipped ? `; kept ${skipped} existing` : ''}.`;
     } catch (e) {
       folderError = `Upload of ${upload?.name} failed: ${errorMessage(e)}`;
     } finally {
@@ -216,33 +232,80 @@
     return out;
   }
 
-  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+  /** Why the open folder cannot take files, or '' when it can. */
+  const uploadBlocked = $derived(
+    !folder
+      ? 'Open a folder first.'
+      : !folder.writable
+        ? `${folder.path.split('/').pop() || 'This folder'} is read-only here. Open a worktree folder (rooms › a room › a repository) to upload.`
+        : upload || preparing
+          ? 'Wait for the current upload to finish.'
+          : '',
+  );
+
+  // The whole explorer takes drops, so the browser never opens a dropped
+  // file itself. Entering and leaving children is counted to avoid flicker.
+  function dragEnter(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    dragging = true;
+  }
 
   function dragOver(e: DragEvent) {
     if (!hasFiles(e)) return;
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = canUpload ? 'copy' : 'none';
-    dragging = canUpload;
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function dragLeave(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragging = false;
   }
 
   function drop(e: DragEvent) {
     if (!hasFiles(e)) return;
     e.preventDefault();
+    dragDepth = 0;
     dragging = false;
-    if (!canUpload) return;
+    notice = '';
+    if (uploadBlocked) {
+      folderError = `Not uploaded: ${uploadBlocked}`;
+      return;
+    }
     // The entries must be taken now: the drop's data is gone after it.
     const entries: FileSystemEntry[] = [];
     const plain: Upload[] = [];
-    for (const item of e.dataTransfer?.items ?? []) {
+    for (const item of Array.from(e.dataTransfer?.items ?? [])) {
       if (item.kind !== 'file') continue;
       const entry = item.webkitGetAsEntry?.();
       const f = item.getAsFile();
       if (entry) entries.push(entry);
       else if (f) plain.push({ file: f, name: f.name });
     }
+    // Without entries (an older browser), use the plain file list.
+    if (entries.length === 0 && plain.length === 0) {
+      for (const f of Array.from(e.dataTransfer?.files ?? [])) plain.push({ file: f, name: f.name });
+    }
+    preparing = true;
+    folderError = '';
     Promise.all(entries.map((entry) => filesOf(entry)))
-      .then((found) => sendFiles([...plain, ...found.flat()]))
-      .catch((err) => (folderError = `The dropped files could not be read: ${errorMessage(err)}`));
+      .then((found) => {
+        preparing = false;
+        const all = [...plain, ...found.flat()];
+        if (all.length === 0) {
+          folderError = 'Nothing to upload: the dropped folders are empty.';
+          return;
+        }
+        return sendFiles(all);
+      })
+      .catch((err) => {
+        preparing = false;
+        folderError = `The dropped files could not be read: ${errorMessage(err)}`;
+      });
   }
 
   // Search: under the open folder, as you type. In Home and the rooms list
@@ -505,15 +568,27 @@
 
 <svelte:window {onkeydown} {onbeforeunload} />
 
-<div class="files" class:resizing bind:this={layout} style:--browser="{width}px">
-  <!-- Dropping files or folders from the computer uploads them here. -->
-  <section
-    class="browser"
-    aria-label="Folder"
-    ondragover={dragOver}
-    ondragleave={(e) => !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node) && (dragging = false)}
-    ondrop={drop}
-  >
+<!-- Dropping files or folders from the computer anywhere here uploads them
+     to the open folder. -->
+<div
+  class="files"
+  class:resizing
+  bind:this={layout}
+  style:--browser="{width}px"
+  role="presentation"
+  ondragenter={dragEnter}
+  ondragover={dragOver}
+  ondragleave={dragLeave}
+  ondrop={drop}
+>
+  {#if dragging}
+    <div class="drop" class:blocked={!!uploadBlocked} aria-hidden="true">
+      <Icon name={uploadBlocked ? 'lock' : 'download'} size={22} />
+      <strong>{uploadBlocked ? 'Cannot upload here' : `Drop to upload to ${folder?.path.split('/').pop()}`}</strong>
+      <span>{uploadBlocked || 'Files and folders keep their names and structure.'}</span>
+    </div>
+  {/if}
+  <section class="browser" aria-label="Folder">
     <div class="toolbar">
       <button class="icon" title="Back to the containing folder (Alt+Left)" aria-label="Back to the containing folder" disabled={!folder?.parent} onclick={up}>
         <Icon name="arrow-left" size={15} />
@@ -553,12 +628,18 @@
       </button>
     </div>
 
-    {#if upload}
-      <div class="banner info">
+    {#if preparing}
+      <div class="banner info"><span class="spinner"></span><span>Reading the dropped files…</span></div>
+    {:else if upload}
+      <!-- Overall progress, by bytes; one file at a time is sent. -->
+      {@const done = upload.total ? (upload.sent + upload.fraction * upload.size) / upload.total : upload.fraction}
+      <div class="banner info progress" role="status">
         <span class="spinner"></span>
-        <span>
-          Uploading {upload.name}{upload.count > 1 ? ` (${upload.index + 1} of ${upload.count})` : ''} · {Math.round(upload.fraction * 100)}%
+        <span class="what">
+          Uploading {upload.count > 1 ? `${upload.index + 1} of ${upload.count}: ` : ''}<span class="mono">{upload.name}</span>
         </span>
+        <span class="pct">{Math.round(done * 100)}%</span>
+        <span class="bar" style:--done="{done * 100}%"></span>
       </div>
     {:else if notice}
       <div class="banner ok"><Icon name="check-circle" size={14} /><span>{notice}</span></div>
@@ -750,6 +831,7 @@
 
 <style>
   .files {
+    position: relative;
     display: grid;
     grid-template-columns: min(var(--browser), calc(100% - 325px)) 5px minmax(0, 1fr);
     height: 100%;
@@ -928,6 +1010,62 @@
     margin: 10px 8px;
     color: var(--ink-3);
     font-size: var(--fs-sm);
+  }
+
+  .drop {
+    position: absolute;
+    inset: 8px;
+    z-index: 5;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 6px;
+    border: 2px dashed var(--accent);
+    border-radius: var(--r-lg, 12px);
+    background: color-mix(in oklch, var(--accent-soft) 88%, transparent);
+    color: var(--accent);
+    text-align: center;
+    pointer-events: none;
+  }
+
+  .drop.blocked {
+    border-color: var(--danger);
+    background: color-mix(in oklch, var(--danger-soft) 92%, transparent);
+    color: var(--danger);
+  }
+
+  .drop span {
+    max-width: 360px;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+  }
+
+  .banner.progress {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .banner.progress .what {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .banner.progress .pct {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .banner .bar {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: var(--done);
+    flex: none;
+    background: var(--accent);
+    transition: width 120ms linear;
   }
 
   .search {
