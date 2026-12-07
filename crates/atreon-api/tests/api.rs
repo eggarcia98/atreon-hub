@@ -1327,6 +1327,42 @@ async fn rooms_can_be_deleted_after_checks_and_confirmation() {
 }
 
 #[tokio::test]
+async fn pasted_images_are_saved_in_the_room() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let (s, run) = server.launch(room, "p1").await;
+    assert_eq!(s, 201, "{run}");
+    let paste = |body: &'static [u8]| {
+        let req = server
+            .http
+            .post(server.url(&format!("/runs/{}/paste", run["id"].as_str().unwrap())))
+            .bearer_auth(&server.token)
+            .body(body);
+        async move {
+            let r = req.send().await.unwrap();
+            let status = r.status().as_u16();
+            (status, r.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+    let png: &[u8] = b"\x89PNG\r\n\x1a\nimage";
+    let (s, body) = paste(png).await;
+    assert_eq!(s, 201, "{body}");
+    let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
+    let pastes = server
+        .tmp
+        .path()
+        .join(format!("root/rooms/room-{room}/.atreon/pastes"));
+    assert_eq!(path.parent().unwrap(), pastes);
+    assert!(path.extension().is_some_and(|e| e == "png"));
+    assert_eq!(fs::read(&path).unwrap(), png);
+    let (_, again) = paste(png).await;
+    assert_ne!(again["path"], body["path"]);
+
+    let (s, _) = paste(b"<svg onload=alert(1)>").await;
+    assert_eq!(s, 422);
+}
+
+#[tokio::test]
 async fn a_console_runs_beside_the_agent() {
     let server = start().await;
     let room = server.ready_room().await;

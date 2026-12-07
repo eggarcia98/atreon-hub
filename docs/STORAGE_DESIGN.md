@@ -19,6 +19,7 @@ All paths below are relative to one explicitly configured, instance-specific man
         sessions/
         handoff.json
         azure.json                    # linked work items (optional)
+        pastes/                       # images pasted into terminals (optional)
     room-102/
       frontend/                       # real linked Git worktree
       backend/                        # real linked Git worktree
@@ -43,6 +44,7 @@ A *linked worktree* is an extra working directory of an existing repository, cre
 | `.atreon/sessions/` | Per-run terminal output logs; not a copy of the provider conversation |
 | `.atreon/handoff.json` | Reviewed cross-agent context; not an execution queue |
 | `.atreon/azure.json` | Snapshot of the room's linked Azure DevOps work items; refreshed on request, never kept in sync |
+| `.atreon/pastes/` | Images pasted into the room's terminals, one new file per paste (`paste-<UTC time>-<random>.<ext>`, 0600); kept with the room, never deleted by the server |
 | `data/integrations/` | Integration settings, one file per service, mode 0600; see [integrations](INTEGRATIONS.md) |
 | Provider-native store | Native conversation state, owned by the tool under the service user's home |
 

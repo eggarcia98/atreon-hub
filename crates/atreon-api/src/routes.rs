@@ -21,7 +21,7 @@ use crate::dto::{
     SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
 };
 use crate::state::StateInner;
-use crate::{ApiError, AppState, auth, files, findings, integrations, terminal};
+use crate::{ApiError, AppState, auth, files, findings, integrations, pastes, terminal};
 
 /// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
 const FILE_BODY_LIMIT: usize = 8 * 1024 * 1024;
@@ -103,6 +103,10 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/stop", post(stop_run))
         .route("/runs/{id}/seen", post(run_seen))
+        .route(
+            "/runs/{id}/paste",
+            post(pastes::paste_image).layer(DefaultBodyLimit::max(pastes::MAX_PASTE_BYTES)),
+        )
         .route("/files/places", get(files::places))
         .route("/files/list", get(files::list_dir))
         .route(
@@ -182,7 +186,7 @@ pub(crate) fn parse_scope(raw: Option<&str>) -> Result<SessionScope, ApiError> {
     }
 }
 
-fn run_id(id: &str) -> Result<RunId, ApiError> {
+pub(crate) fn run_id(id: &str) -> Result<RunId, ApiError> {
     id.parse()
         .map_err(|e: atreon_core::IdError| ApiError::invalid(e.to_string()))
 }

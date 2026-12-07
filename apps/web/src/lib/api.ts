@@ -659,6 +659,28 @@ export function uploadFile(
   });
 }
 
+/**
+ * Saves an image pasted into a run's terminal in its room, and returns the
+ * saved file's path on the server.
+ */
+export async function pasteImage(runId: string, image: Blob): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/paste`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${currentToken()}`, 'Content-Type': 'application/octet-stream' },
+      body: image,
+    });
+  } catch (e) {
+    throw new ApiError(0, 'network', `Could not reach the server (${e instanceof Error ? e.message : e}).`);
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error?.code ?? 'http_error', data?.error?.message ?? res.statusText);
+  }
+  return data.path as string;
+}
+
 export function terminalUrl(runId: string): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${scheme}://${location.host}/api/v1/runs/${encodeURIComponent(runId)}/terminal`;

@@ -16,6 +16,7 @@ mod files;
 mod findings;
 mod github;
 mod integrations;
+mod pastes;
 mod routes;
 mod sessions;
 mod state;

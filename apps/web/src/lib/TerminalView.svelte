@@ -10,7 +10,7 @@
   import { FitAddon } from '@xterm/addon-fit';
   import { Terminal } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
-  import { terminalAuthMessage, terminalUrl } from './api';
+  import { errorMessage, pasteImage, terminalAuthMessage, terminalUrl } from './api';
   import Icon from './Icon.svelte';
   import { TERMINAL_THEMES, type TerminalTheme } from './terminalTheme';
 
@@ -48,6 +48,7 @@
   let outcome = $state<Outcome | null>(null);
   let connected = $state(false);
   let notice = $state('');
+  let pasting = $state(false);
 
   const encoder = new TextEncoder();
 
@@ -137,6 +138,37 @@
     send({ type: 'take_control' });
   }
 
+  /**
+   * An image pasted here (from any screenshot tool or copied file) cannot
+   * reach the agent's clipboard, which is the server's. It is saved in the
+   * room on the server instead, and its path is pasted, which the agents
+   * attach as an image. Text pastes are left to the terminal.
+   */
+  async function onPaste(e: ClipboardEvent) {
+    const data = e.clipboardData;
+    if (!data) return;
+    const image =
+      Array.from(data.items)
+        .find((i) => i.kind === 'file' && i.type.startsWith('image/'))
+        ?.getAsFile() ?? Array.from(data.files).find((f) => f.type.startsWith('image/'));
+    if (!image) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (controller !== 'me' || outcome) return;
+    pasting = true;
+    notice = '';
+    try {
+      const path = await pasteImage(runId, image);
+      term.paste(path);
+      term.focus();
+    } catch (err) {
+      notice = `Image not pasted: ${errorMessage(err)}`;
+      setTimeout(() => (notice = ''), 6000);
+    } finally {
+      pasting = false;
+    }
+  }
+
   /** Takes control when nobody has it and the run is still live. */
   function claimIfFree() {
     if (controller === null && !outcome) takeControl();
@@ -154,6 +186,8 @@
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container);
+    // Captured before the terminal's own handler, so an image is not lost.
+    container.addEventListener('paste', onPaste, true);
     term.onData((data) => {
       if (controller === 'me') send({ type: 'input', data: toBase64(encoder.encode(data)) });
     });
@@ -180,15 +214,18 @@
     clearTimeout(resizeTimer);
     observer?.disconnect();
     socket?.close();
+    container?.removeEventListener('paste', onPaste, true);
     term?.dispose();
   });
 </script>
 
 <div class="view">
   <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
-  {#if outcome || !connected || controller !== 'me' || notice}
+  {#if outcome || !connected || controller !== 'me' || notice || pasting}
     <div class="float {theme}" role="status">
-      {#if notice}
+      {#if pasting}
+        <span class="spinner"></span>Uploading image…
+      {:else if notice}
         <span class="bad"><Icon name="alert-circle" size={13} />{notice}</span>
       {:else if outcome}
         <Icon name={outcome.state === 'succeeded' ? 'check-circle' : 'stop'} size={13} />

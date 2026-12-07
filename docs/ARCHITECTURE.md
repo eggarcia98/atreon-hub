@@ -62,6 +62,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET /rooms/{id}/sessions/titles` | The title each agent gave its conversations, by session ID (display only) |
 | `GET /activity` | What each live run appears to be doing (`working`, `waiting`, `idle`), by run ID, from terminal timing only |
 | `POST /runs/{id}/seen` | The operator opened or interacted with the run's view; finished work stops waiting for review |
+| `POST /runs/{id}/paste` | Save an image pasted into the run's terminal (PNG, JPEG, GIF or WebP by content, at most 20 MiB) as a new file in the room's `.atreon/pastes/` (0600) and return its absolute path |
 | `GET /pull-requests` | The newest pull request of each room branch, read with `gh` (cached for a minute; read-only) |
 | `GET /integrations` | Which integrations are set up; Azure DevOps organization and project, never the token |
 | `PUT /integrations/azure-devops`, `DELETE …` | Save (the token may be left out to keep the saved one) or remove the Azure DevOps settings; saving writes the global `atreon-azure` agent skill and removing deletes it |
