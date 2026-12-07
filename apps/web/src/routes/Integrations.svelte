@@ -49,9 +49,11 @@
 
   const test = () =>
     act(async () => {
-      const r = editing
-        ? await api.testAzure(organization, project, pat.trim() || undefined)
-        : await api.testAzure(azure!.organization, azure!.project);
+      // The form is also shown, without `editing`, before anything is saved.
+      const r =
+        editing || !azure
+          ? await api.testAzure(organization, project, pat.trim() || undefined)
+          : await api.testAzure(azure.organization, azure.project);
       notice = `Connected. Work item types: ${r.work_item_types.join(', ') || 'none'}.`;
     });
 
