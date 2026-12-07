@@ -554,29 +554,23 @@ export const api = {
       cols: 120,
     }),
 
-  fileRoots: () => request<{ roots: FileRoot[] }>('GET', '/files/roots', undefined, QUICK_TIMEOUT_MS),
-  listDir: (root: string, path: string) =>
-    request<Listing>('GET', `/files/list?${new URLSearchParams({ root, path })}`, undefined, QUICK_TIMEOUT_MS),
-  readFile: (root: string, path: string) =>
-    request<FileData>('GET', `/files/file?${new URLSearchParams({ root, path })}`, undefined, QUICK_TIMEOUT_MS),
+  filePlaces: () => request<FilePlaces>('GET', '/files/places', undefined, QUICK_TIMEOUT_MS),
+  /** A folder by absolute path; `~` stands for the service user's home. */
+  listDir: (path: string) =>
+    request<Folder>('GET', `/files/list?${new URLSearchParams({ path })}`, undefined, QUICK_TIMEOUT_MS),
+  readFile: (path: string) =>
+    request<FileData>('GET', `/files/file?${new URLSearchParams({ path })}`, undefined, QUICK_TIMEOUT_MS),
   /** Fails with 409 `file_changed` when the file is no longer `version`. */
-  writeFile: (root: string, path: string, version: string, content: string) =>
-    request<{ version: string; size: number }>('PUT', '/files/file', {
-      root,
-      path,
-      version,
-      content,
-    }),
+  writeFile: (path: string, version: string, content: string) =>
+    request<{ version: string; size: number }>('PUT', '/files/file', { path, version, content }),
 };
 
-/** A folder the file explorer may show, defined by the server. */
-export type FileRoot = {
-  /** `room:<id>:<repo>`, `room:<id>:private` or `agent:<tool>`. */
-  id: string;
-  label: string;
-  kind: 'worktree' | 'private' | 'agent';
-  room: number | null;
-  writable: boolean;
+/** Where the file explorer starts, and the agents' configuration folders. */
+export type FilePlaces = {
+  /** The instance's managed root. */
+  home: string;
+  rooms: string;
+  agents: { label: string; path: string }[];
 };
 
 export type FileEntry = {
@@ -584,9 +578,20 @@ export type FileEntry = {
   kind: 'dir' | 'file';
   size: number | null;
   link: boolean;
+  /** Where a shortcut leads, as an absolute path. */
+  target?: string;
+  /** Shown instead of the name, such as a room's title. */
+  label?: string;
 };
 
-export type Listing = { entries: FileEntry[]; truncated: boolean };
+export type Folder = {
+  path: string;
+  /** The folder above, while it is still in the explorer. */
+  parent: string | null;
+  writable: boolean;
+  entries: FileEntry[];
+  truncated: boolean;
+};
 
 export type FileData = {
   kind: 'text' | 'binary' | 'too_large';

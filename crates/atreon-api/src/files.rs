@@ -1,31 +1,34 @@
-//! The file explorer: browse, read and edit files under server-defined
-//! roots.
+//! The file explorer: browse, read and edit files in the instance's own
+//! areas, addressed by absolute path.
 //!
-//! The client names a root by its ID and a path relative to it; it never
-//! sends an absolute path. The roots are:
+//! The explorer starts at the managed root ("Home"). Paths are mapped to
+//! areas; anything outside them is refused:
 //!
-//! - `room:<id>:<repo>`: a room worktree, read and write.
-//! - `room:<id>:private`: the room's `.atreon/` directory, read-only.
-//! - `agent:claude`, `agent:codex`, `agent:opencode`: the agents' global
-//!   configuration in the service user's home, limited to a few entries and
-//!   with credentials hidden.
+//! - `<root>`: shows only `rooms/` and links to the agents' configuration.
+//!   `data/` (database, settings, tokens) and `repositories/` (base
+//!   checkouts) are never shown or reached.
+//! - `<root>/rooms`: the rooms of this instance.
+//! - `<root>/rooms/room-<id>`: the room's worktrees and its `.atreon/`.
+//! - `<root>/rooms/room-<id>/<repo>/…`: a worktree, read and write.
+//! - `<root>/rooms/room-<id>/.atreon/…`: the room's private files, read-only.
+//! - The agents' global configuration (`~/.claude`, `~/.codex`,
+//!   `~/.config/opencode`), limited to a few entries and with credentials
+//!   hidden.
 //!
-//! Rules:
+//! The first three are listings the server builds; nothing there can be
+//! read or written. Inside a worktree, `.atreon` or agent folder:
 //!
-//! - Paths are relative, `/`-separated, without `.`, `..`, empty segments or
-//!   NUL.
-//! - A symlink is followed only when its target stays inside the root; the
+//! - Paths are absolute, `/`-separated, without `.`, `..`, empty segments or
+//!   NUL; `~` stands for the service user's home.
+//! - A symlink is followed only when its target stays inside its folder; the
 //!   resolved path is checked again against every rule.
 //! - `.git` is hidden in worktrees; credential-like names are hidden in agent
-//!   roots.
+//!   folders.
 //! - Text files up to [`MAX_FILE_BYTES`] are read and written; larger or
 //!   binary files are reported, not returned.
 //! - A write replaces the file atomically (temporary file, then rename),
 //!   keeps its mode, and only succeeds when the file still has the version
 //!   the client loaded. Files are never created, deleted or renamed.
-//!
-//! The instance config, the database and the base checkouts are never under
-//! a root.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -40,7 +43,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use crate::routes::{blocking, repo_id, room_id};
+use crate::routes::{blocking, repo_id};
 use crate::state::StateInner;
 use crate::{ApiError, AppState};
 
@@ -244,8 +247,15 @@ pub(crate) struct EntryDto {
     pub(crate) kind: EntryKind,
     /// Size in bytes, for files.
     pub(crate) size: Option<u64>,
-    /// Whether the entry is a symlink (to a target inside the root).
+    /// Whether the entry is a symlink (to a target inside the root), or a
+    /// shortcut to another folder.
     pub(crate) link: bool,
+    /// Where a shortcut leads, as an absolute path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) target: Option<String>,
+    /// Shown instead of the name, such as a room's title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -310,6 +320,8 @@ pub(crate) fn list(root: &Root, rel: &str) -> Result<ListingDto, FileError> {
             name,
             kind,
             link,
+            target: None,
+            label: None,
         });
     }
     entries.sort_by(|a, b| {
@@ -514,22 +526,6 @@ fn replace_atomically(path: &Path, contents: &[u8], mode: u32) -> Result<(), Fil
 // ---------------------------------------------------------------------------
 // HTTP
 
-#[derive(Debug, Serialize)]
-pub(crate) struct RootDto {
-    pub(crate) id: String,
-    pub(crate) label: String,
-    /// `worktree`, `private` or `agent`.
-    pub(crate) kind: &'static str,
-    /// The room, for room roots.
-    pub(crate) room: Option<u64>,
-    pub(crate) writable: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct RootsDto {
-    pub(crate) roots: Vec<RootDto>,
-}
-
 fn worktree_root(base: PathBuf) -> Root {
     Root {
         base,
@@ -560,8 +556,8 @@ fn agent_root(base: PathBuf, top: Option<&'static [&'static str]>) -> Root {
     }
 }
 
-/// The agent configuration roots: (ID, label, root).
-fn agent_roots(inner: &StateInner) -> Vec<(&'static str, &'static str, Root)> {
+/// The agent configuration folders: (label, root).
+fn agent_roots(inner: &StateInner) -> Vec<(&'static str, Root)> {
     let home = &inner.tools.home;
     let config_home = inner
         .tools
@@ -570,24 +566,21 @@ fn agent_roots(inner: &StateInner) -> Vec<(&'static str, &'static str, Root)> {
         .unwrap_or_else(|| home.join(".config"));
     vec![
         (
-            "agent:claude",
-            "Claude Code",
+            "Claude Code config",
             agent_root(home.join(".claude"), Some(CLAUDE_ENTRIES)),
         ),
         (
-            "agent:codex",
-            "Codex",
+            "Codex config",
             agent_root(home.join(".codex"), Some(CODEX_ENTRIES)),
         ),
         (
-            "agent:opencode",
-            "OpenCode",
+            "OpenCode config",
             agent_root(config_home.join("opencode"), None),
         ),
     ]
 }
 
-/// Paths no root may reach, whatever links say: the instance data
+/// Paths no folder may reach, whatever links say: the instance data
 /// (database, lock, settings), the base checkouts and the instance config.
 fn forbidden(inner: &StateInner) -> Vec<PathBuf> {
     let ws = inner.workspace();
@@ -605,39 +598,128 @@ fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
-/// The root behind `id`.
-fn find_root(inner: &StateInner, id: &str) -> Result<Root, ApiError> {
-    if let Some(rest) = id.strip_prefix("room:") {
-        let (room, what) = rest
-            .split_once(':')
-            .ok_or_else(|| ApiError::invalid(format!("unknown root {id}")))?;
-        let room: RoomId = room_id(
-            room.parse()
-                .map_err(|_| ApiError::invalid(format!("unknown root {id}")))?,
-        )?;
-        let ws = inner.workspace();
-        let record = ws.room(room)?;
-        let root = if what == "private" {
-            private_root(ws.private_dir(room))
-        } else {
-            let repo = repo_id(what)?;
-            if !record.members.iter().any(|m| m.repo_id == repo) {
-                return Err(ApiError::not_found(format!(
-                    "room {room} has no repository {what}"
-                )));
-            }
-            worktree_root(ws.worktree_path(room, &repo))
-        };
-        if !is_real_dir(&root.base) {
-            return Err(ApiError::not_found(format!("{id} has no folder")));
-        }
-        return Ok(root);
+/// Checks an absolute path from the client and returns it without a
+/// trailing `/`, with `~` expanded to `home`.
+pub(crate) fn normalize(path: &str, home: &Path) -> Result<PathBuf, FileError> {
+    let path = path.trim();
+    if path.len() > MAX_PATH_BYTES {
+        return Err(FileError::Invalid("the path is too long".into()));
     }
-    agent_roots(inner)
-        .into_iter()
-        .find(|(rid, _, _)| *rid == id)
-        .map(|(_, _, root)| root)
-        .ok_or_else(|| ApiError::not_found(format!("unknown root {id}")))
+    if path.contains('\0') {
+        return Err(FileError::Invalid("the path contains NUL".into()));
+    }
+    let (base, rest) = if path == "~" {
+        (home.to_path_buf(), "")
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        (home.to_path_buf(), rest)
+    } else if let Some(rest) = path.strip_prefix('/') {
+        (PathBuf::from("/"), rest)
+    } else {
+        return Err(FileError::Invalid(
+            "enter an absolute path, such as /srv/atreon/rooms".into(),
+        ));
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if rest.is_empty() {
+        return Ok(base);
+    }
+    let parts: Vec<&str> = rest.split('/').collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == "..")
+    {
+        return Err(FileError::Invalid(
+            "the path has an empty, \".\" or \"..\" segment".into(),
+        ));
+    }
+    Ok(parts.iter().fold(base, |p, n| p.join(n)))
+}
+
+/// `path` relative to `base` or to `base`'s real location (a pasted path
+/// may name either), as `/`-joined names; `None` when it is not inside.
+fn relative_to(path: &Path, base: &Path) -> Option<String> {
+    let rel = match path.strip_prefix(base) {
+        Ok(rel) => rel.to_path_buf(),
+        Err(_) => path
+            .strip_prefix(fs::canonicalize(base).ok()?)
+            .ok()?
+            .to_path_buf(),
+    };
+    let names: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+    Some(names?.join("/"))
+}
+
+/// What an absolute path is in the explorer.
+enum Place {
+    /// The managed root: `rooms/` and the agents' folders.
+    Home,
+    /// `<root>/rooms`.
+    Rooms,
+    /// `<root>/rooms/room-<id>`.
+    Room(RoomId),
+    /// Inside a worktree, `.atreon` or agent folder: the folder, the path
+    /// relative to it, and the path of the folder itself as shown.
+    In(Root, String, PathBuf),
+}
+
+/// Maps an absolute path to its place, or refuses it.
+fn locate(inner: &StateInner, path: &Path) -> Result<Place, ApiError> {
+    let ws = inner.workspace();
+    let home = ws.root().path().to_path_buf();
+    let rooms = ws.root().rooms_dir();
+    let outside = || {
+        ApiError::from(FileError::Forbidden(format!(
+            "{} is outside the file explorer; it shows the rooms of this instance and the agents' configuration",
+            path.display()
+        )))
+    };
+    if let Some(rel) = relative_to(path, &rooms) {
+        let mut parts = rel.split('/').filter(|p| !p.is_empty());
+        let Some(dir) = parts.next() else {
+            return Ok(Place::Rooms);
+        };
+        let room = dir
+            .strip_prefix("room-")
+            .and_then(|n| n.parse::<u64>().ok())
+            .and_then(|n| RoomId::new(n).ok())
+            .filter(|r| r.dir_name() == dir)
+            .ok_or_else(|| FileError::NotFound(format!("{} is not a room", path.display())))?;
+        let record = ws.room(room)?;
+        let Some(what) = parts.next() else {
+            return Ok(Place::Room(room));
+        };
+        let rest = parts.collect::<Vec<_>>().join("/");
+        let (root, shown) = if what == ".atreon" {
+            (
+                private_root(ws.private_dir(room)),
+                rooms.join(dir).join(what),
+            )
+        } else {
+            let repo = repo_id(what)
+                .map_err(|_| FileError::NotFound(format!("{} does not exist", path.display())))?;
+            if !record.members.iter().any(|m| m.repo_id == repo) {
+                return Err(
+                    FileError::NotFound(format!("{} does not exist", path.display())).into(),
+                );
+            }
+            (
+                worktree_root(ws.worktree_path(room, &repo)),
+                rooms.join(dir).join(what),
+            )
+        };
+        return Ok(Place::In(root, rest, shown));
+    }
+    if relative_to(path, &home).is_some_and(|r| r.is_empty()) {
+        return Ok(Place::Home);
+    }
+    drop(ws);
+    for (_, root) in agent_roots(inner) {
+        if let Some(rel) = relative_to(path, &root.base) {
+            let shown = root.base.clone();
+            return Ok(Place::In(root, rel, shown));
+        }
+    }
+    Err(outside())
 }
 
 /// Refuses paths that reach the instance's own files.
@@ -649,67 +731,198 @@ fn guard(inner: &StateInner, root: &Root, rel: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub(crate) async fn roots(State(state): State<AppState>) -> Result<Json<RootsDto>, ApiError> {
+#[derive(Debug, Serialize)]
+pub(crate) struct PlaceDto {
+    pub(crate) label: String,
+    pub(crate) path: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PlacesDto {
+    /// The managed root, where the explorer starts.
+    pub(crate) home: String,
+    pub(crate) rooms: String,
+    /// The agents' configuration folders that exist.
+    pub(crate) agents: Vec<PlaceDto>,
+}
+
+pub(crate) async fn places(State(state): State<AppState>) -> Result<Json<PlacesDto>, ApiError> {
     blocking(&state, move |inner| {
-        let mut roots = Vec::new();
-        {
+        let (home, rooms) = {
             let ws = inner.workspace();
-            for room in ws.rooms()? {
-                for m in &room.members {
-                    if is_real_dir(&ws.worktree_path(room.id, &m.repo_id)) {
-                        roots.push(RootDto {
-                            id: format!("room:{}:{}", room.id.get(), m.repo_id.as_str()),
-                            label: m.repo_id.as_str().to_owned(),
-                            kind: "worktree",
-                            room: Some(room.id.get()),
-                            writable: true,
-                        });
-                    }
-                }
-                if is_real_dir(&ws.private_dir(room.id)) {
-                    roots.push(RootDto {
-                        id: format!("room:{}:private", room.id.get()),
-                        label: ".atreon".into(),
-                        kind: "private",
-                        room: Some(room.id.get()),
-                        writable: false,
-                    });
-                }
-            }
-        }
-        for (id, label, root) in agent_roots(inner) {
-            if root.base.is_dir() {
-                roots.push(RootDto {
-                    id: id.into(),
+            (ws.root().path().to_path_buf(), ws.root().rooms_dir())
+        };
+        Ok(Json(PlacesDto {
+            home: home.display().to_string(),
+            rooms: rooms.display().to_string(),
+            agents: agent_roots(inner)
+                .into_iter()
+                .filter(|(_, r)| r.base.is_dir())
+                .map(|(label, r)| PlaceDto {
                     label: label.into(),
-                    kind: "agent",
-                    room: None,
-                    writable: root.writable,
-                });
-            }
-        }
-        Ok(Json(RootsDto { roots }))
+                    path: r.base.display().to_string(),
+                })
+                .collect(),
+        }))
     })
     .await
 }
 
+#[derive(Debug, Serialize)]
+pub(crate) struct FolderDto {
+    /// The folder, as an absolute path.
+    pub(crate) path: String,
+    /// The folder above, while it is still in the explorer.
+    pub(crate) parent: Option<String>,
+    /// Files here can be edited.
+    pub(crate) writable: bool,
+    pub(crate) entries: Vec<EntryDto>,
+    pub(crate) truncated: bool,
+}
+
+fn dir_entry(name: impl Into<String>, target: Option<String>) -> EntryDto {
+    EntryDto {
+        name: name.into(),
+        kind: EntryKind::Dir,
+        size: None,
+        link: target.is_some(),
+        target,
+        label: None,
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct Location {
-    root: String,
-    #[serde(default)]
     path: String,
 }
 
 pub(crate) async fn list_dir(
     State(state): State<AppState>,
     Query(q): Query<Location>,
-) -> Result<Json<ListingDto>, ApiError> {
+) -> Result<Json<FolderDto>, ApiError> {
     blocking(&state, move |inner| {
-        let root = find_root(inner, &q.root)?;
-        guard(inner, &root, &q.path)?;
-        Ok(Json(list(&root, &q.path)?))
+        let path = normalize(&q.path, &inner.tools.home)?;
+        let home = inner.workspace().root().path().to_path_buf();
+        let folder = match locate(inner, &path)? {
+            Place::Home => {
+                let mut entries = vec![dir_entry("rooms", None)];
+                for (label, root) in agent_roots(inner) {
+                    if root.base.is_dir() {
+                        let mut e = dir_entry(
+                            root.base
+                                .file_name()
+                                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                            Some(root.base.display().to_string()),
+                        );
+                        e.label = Some(label.into());
+                        entries.push(e);
+                    }
+                }
+                FolderDto {
+                    path: home.display().to_string(),
+                    parent: None,
+                    writable: false,
+                    entries,
+                    truncated: false,
+                }
+            }
+            Place::Rooms => {
+                let ws = inner.workspace();
+                let mut entries: Vec<EntryDto> = ws
+                    .rooms()?
+                    .iter()
+                    .filter(|r| is_real_dir(&ws.root().rooms_dir().join(r.id.dir_name())))
+                    .map(|r| {
+                        let mut e = dir_entry(r.id.dir_name(), None);
+                        e.label = Some(format!("#{} {}", r.id.get(), r.title));
+                        e
+                    })
+                    .collect();
+                entries.sort_by_key(|e| {
+                    std::cmp::Reverse(
+                        e.name
+                            .trim_start_matches("room-")
+                            .parse::<u64>()
+                            .unwrap_or(0),
+                    )
+                });
+                FolderDto {
+                    path: ws.root().rooms_dir().display().to_string(),
+                    parent: Some(home.display().to_string()),
+                    writable: false,
+                    entries,
+                    truncated: false,
+                }
+            }
+            Place::Room(room) => {
+                let ws = inner.workspace();
+                let record = ws.room(room)?;
+                let mut entries: Vec<EntryDto> = record
+                    .members
+                    .iter()
+                    .filter(|m| is_real_dir(&ws.worktree_path(room, &m.repo_id)))
+                    .map(|m| dir_entry(m.repo_id.as_str(), None))
+                    .collect();
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+                if is_real_dir(&ws.private_dir(room)) {
+                    entries.push(dir_entry(".atreon", None));
+                }
+                FolderDto {
+                    path: ws
+                        .root()
+                        .rooms_dir()
+                        .join(room.dir_name())
+                        .display()
+                        .to_string(),
+                    parent: Some(ws.root().rooms_dir().display().to_string()),
+                    writable: false,
+                    entries,
+                    truncated: false,
+                }
+            }
+            Place::In(root, rel, base) => {
+                guard(inner, &root, &rel)?;
+                let listing = list(&root, &rel)?;
+                let here = if rel.is_empty() {
+                    base.clone()
+                } else {
+                    base.join(&rel)
+                };
+                // Above a worktree or `.atreon` is the room; above an agent
+                // folder is Home.
+                let parent = if rel.is_empty() {
+                    base.parent()
+                        .filter(|p| p.starts_with(inner.workspace().root().rooms_dir()))
+                        .map(|p| p.display().to_string())
+                        .or_else(|| Some(home.display().to_string()))
+                } else {
+                    here.parent().map(|p| p.display().to_string())
+                };
+                FolderDto {
+                    path: here.display().to_string(),
+                    parent,
+                    writable: root.writable,
+                    entries: listing.entries,
+                    truncated: listing.truncated,
+                }
+            }
+        };
+        Ok(Json(folder))
     })
     .await
+}
+
+/// The file at `path`, which must be inside a worktree, `.atreon` or agent
+/// folder.
+fn file_place(inner: &StateInner, path: &str) -> Result<(Root, String), ApiError> {
+    let path = normalize(path, &inner.tools.home)?;
+    match locate(inner, &path)? {
+        Place::In(root, rel, _) if !rel.is_empty() => {
+            guard(inner, &root, &rel)?;
+            Ok((root, rel))
+        }
+        _ => Err(FileError::Invalid(format!("{} is a folder", path.display())).into()),
+    }
 }
 
 pub(crate) async fn read_file(
@@ -717,16 +930,14 @@ pub(crate) async fn read_file(
     Query(q): Query<Location>,
 ) -> Result<Json<FileDto>, ApiError> {
     blocking(&state, move |inner| {
-        let root = find_root(inner, &q.root)?;
-        guard(inner, &root, &q.path)?;
-        Ok(Json(read(&root, &q.path)?))
+        let (root, rel) = file_place(inner, &q.path)?;
+        Ok(Json(read(&root, &rel)?))
     })
     .await
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct WriteFile {
-    root: String,
     path: String,
     /// The version the client loaded.
     version: String,
@@ -738,14 +949,8 @@ pub(crate) async fn write_file(
     Json(body): Json<WriteFile>,
 ) -> Result<Json<SavedDto>, ApiError> {
     blocking(&state, move |inner| {
-        let root = find_root(inner, &body.root)?;
-        guard(inner, &root, &body.path)?;
-        Ok(Json(write(
-            &root,
-            &body.path,
-            &body.version,
-            &body.content,
-        )?))
+        let (root, rel) = file_place(inner, &body.path)?;
+        Ok(Json(write(&root, &rel, &body.version, &body.content)?))
     })
     .await
 }

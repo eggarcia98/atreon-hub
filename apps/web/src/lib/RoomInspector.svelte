@@ -341,7 +341,7 @@
                   class="icon"
                   title="Open in Files"
                   aria-label="Open {m.repo_id} in Files"
-                  onclick={() => openFiles(`room:${id}:${m.repo_id}`)}
+                  onclick={() => openFiles(m.path)}
                 >
                   <Icon name="files" size={14} />
                 </button>

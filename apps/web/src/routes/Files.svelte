@@ -1,8 +1,9 @@
 <script lang="ts" module>
-  // The open file outlives the view, so unsaved edits survive a visit to
-  // another place.
+  import type { IconName } from '../lib/Icon.svelte';
+
+  // The open file and the folder outlive the view, so unsaved edits and
+  // the place survive a visit to another page.
   type OpenFile = {
-    root: string;
     path: string;
     name: string;
     kind: 'text' | 'binary' | 'too_large';
@@ -15,27 +16,54 @@
     version: string | null;
   };
 
-  const doc = $state({ file: null as OpenFile | null });
+  const doc = $state({
+    file: null as OpenFile | null,
+    folder: null as string | null,
+    history: [] as string[],
+  });
+
+  const CODE = new Set([
+    'js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'rs', 'html', 'htm', 'css', 'json',
+    'jsonc', 'py', 'yaml', 'yml', 'toml', 'svelte', 'vue', 'sh', 'go', 'java', 'c', 'h', 'cpp',
+    'sql', 'xml',
+  ]);
+  const TEXT = new Set(['md', 'markdown', 'mdx', 'txt', 'rst', 'log']);
+
+  function fileIcon(name: string): IconName {
+    const dot = name.lastIndexOf('.');
+    const ext = dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
+    if (CODE.has(ext)) return 'file-code';
+    if (TEXT.has(ext)) return 'file-text';
+    return 'file';
+  }
+
+  const VIEW_KEY = 'atreon.files.view';
+  const WIDTH_KEY = 'atreon.files.width';
 </script>
 
 <script lang="ts">
-  // Files: a tree of server-defined roots (room worktrees, the room's
-  // .atreon, the agents' configuration) and an editor for the open file.
+  // Files: a folder browser over the instance's own areas (rooms and the
+  // agents' configuration), with an address bar, list and icon views, and
+  // an editor beside it. The server decides what may be shown or edited.
   import MarkdownIt from 'markdown-it';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { ApiError, api, errorMessage, type FileRoot } from '../lib/api';
+  import { ApiError, api, errorMessage, type FileEntry, type FilePlaces, type Folder } from '../lib/api';
   import { createEditor, languageOf, type CodeEditor } from '../lib/codeEditor';
-  import { data, isOpen } from '../lib/data.svelte';
-  import FileTreeNode from '../lib/FileTreeNode.svelte';
   import Icon from '../lib/Icon.svelte';
   import { ui } from '../lib/router.svelte';
 
-  let roots = $state<FileRoot[]>([]);
-  let loadingRoots = $state(true);
-  let rootsError = $state('');
-  let editorError = $state('');
-  let expanded = $state<Record<string, boolean>>({});
+  let places = $state<FilePlaces | null>(null);
+  let folder = $state<Folder | null>(null);
+  let address = $state('');
+  let loading = $state(false);
+  let slow = $state(false);
+  let folderError = $state('');
+  let selectedName = $state<string | null>(null);
+  let view = $state<'list' | 'grid'>(localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid');
+  let width = $state(Number(localStorage.getItem(WIDTH_KEY)) || 420);
+  let layout = $state<HTMLDivElement>();
 
+  let editorError = $state('');
   let fileError = $state('');
   let opening = $state(false);
   let saving = $state(false);
@@ -48,53 +76,111 @@
   const file = $derived(doc.file);
   const dirty = $derived(!!file && file.kind === 'text' && file.text !== file.saved);
   const isMarkdown = $derived(!!file && languageOf(file.name) === 'md');
-  const selected = $derived(file ? `${file.root}\n${file.path}` : null);
-  const rootOf = $derived(new Map(roots.map((r) => [r.id, r])));
-  const readOnly = $derived(!file || !file.writable);
+  const atHome = $derived(!!places && folder?.path === places.home);
 
-  // Open rooms with their roots, newest first, then the agents' config.
-  const roomGroups = $derived(
-    [...data.rooms]
-      .filter(isOpen)
-      .sort((a, b) => b.id - a.id)
-      .map((room) => ({ room, roots: roots.filter((r) => r.room === room.id) }))
-      .filter((g) => g.roots.length > 0),
-  );
-  const agentRoots = $derived(roots.filter((r) => r.kind === 'agent'));
+  $effect(() => localStorage.setItem(VIEW_KEY, view));
+  $effect(() => localStorage.setItem(WIDTH_KEY, String(Math.round(width))));
 
-  async function loadRoots() {
-    loadingRoots = true;
-    rootsError = '';
+  const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `${dir}/${name}`);
+
+  /** Opens a folder; `remember` keeps the current one for Back. */
+  async function go(path: string, remember = true) {
+    const target = path.trim();
+    if (!target) return;
+    loading = true;
+    slow = false;
+    folderError = '';
+    const timer = setTimeout(() => (slow = true), 3000);
     try {
-      roots = (await api.fileRoots()).roots;
+      const got = await api.listDir(target);
+      if (remember && folder && folder.path !== got.path) doc.history.push(folder.path);
+      folder = got;
+      doc.folder = got.path;
+      address = got.path;
+      selectedName = null;
     } catch (e) {
-      rootsError = errorMessage(e);
+      folderError = errorMessage(e);
+      // Keep the folder on screen and the typed address, to fix it.
     } finally {
-      loadingRoots = false;
+      clearTimeout(timer);
+      loading = false;
     }
+  }
+
+  function back() {
+    const prev = doc.history.pop();
+    if (prev) go(prev, false);
+  }
+
+  const home = () => places && go(places.home);
+  const up = () => folder?.parent && go(folder.parent);
+  const refresh = () => folder && go(folder.path, false);
+
+  function entryPath(e: FileEntry): string {
+    return e.target ?? join(folder!.path, e.name);
+  }
+
+  function activate(e: FileEntry) {
+    if (e.kind === 'dir') go(entryPath(e));
+    else open(entryPath(e));
+  }
+
+  function select(e: FileEntry) {
+    selectedName = e.name;
+    if (e.kind === 'file') open(entryPath(e));
+  }
+
+  function onAddressKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      go(address);
+    } else if (e.key === 'Escape' && folder) {
+      address = folder.path;
+    }
+  }
+
+  // Resizing the browser and the editor, along the x axis.
+  function startResize(e: PointerEvent) {
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    const left = layout?.getBoundingClientRect().left ?? 0;
+    const total = layout?.clientWidth ?? 1200;
+    const move = (m: PointerEvent) => {
+      width = Math.min(Math.max(m.clientX - left, 220), total - 320);
+    };
+    const stop = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', stop);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', stop);
+  }
+
+  function resizeKey(e: KeyboardEvent) {
+    if (e.key === 'ArrowLeft') width = Math.max(width - 24, 220);
+    else if (e.key === 'ArrowRight') width = width + 24;
   }
 
   function confirmDiscard(): boolean {
     return !dirty || confirm(`Discard unsaved changes to ${file?.name}?`);
   }
 
-  async function open(root: string, path: string, force = false) {
-    if (!force && file && file.root === root && file.path === path) return;
+  async function open(path: string, force = false) {
+    if (!force && file && file.path === path) return;
     if (!force && !confirmDiscard()) return;
     opening = true;
     fileError = '';
     conflict = false;
     try {
-      const got = await api.readFile(root, path);
+      const got = await api.readFile(path);
       const name = path.split('/').pop() ?? path;
       const text = got.content ?? '';
       doc.file = {
-        root,
         path,
         name,
         kind: got.kind,
         size: got.size,
-        writable: got.writable && (rootOf.get(root)?.writable ?? false),
+        writable: got.writable,
         saved: text,
         text,
         version: got.version,
@@ -128,7 +214,7 @@
     fileError = '';
     const text = f.text;
     try {
-      const done = await api.writeFile(f.root, f.path, f.version, text);
+      const done = await api.writeFile(f.path, f.version, text);
       f.saved = text;
       f.version = done.version;
       f.size = done.size;
@@ -144,7 +230,7 @@
   function reload() {
     if (!file) return;
     if (!conflict && !confirmDiscard()) return;
-    open(file.root, file.path, true);
+    open(file.path, true);
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -152,6 +238,11 @@
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && file) {
       e.preventDefault();
       save();
+    }
+    // Alt+Left goes back, as in a browser or a file manager.
+    if (e.altKey && e.key === 'ArrowLeft' && doc.history.length) {
+      e.preventDefault();
+      back();
     }
   }
 
@@ -179,17 +270,9 @@
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   }
 
-  const rootLabel = $derived.by(() => {
-    if (!file) return '';
-    const r = rootOf.get(file.root);
-    if (!r) return '';
-    if (r.room !== null) return `#${r.room} · ${r.label}`;
-    return r.label;
-  });
-
   onMount(async () => {
-    // The tree does not depend on the editor: a broken editor must not
-    // leave the tree loading forever.
+    // The browser does not depend on the editor: a broken editor must not
+    // leave the folder loading forever.
     try {
       editor = host
         ? createEditor(
@@ -204,11 +287,15 @@
       editorError = `The editor could not start: ${errorMessage(e)}`;
       console.error(e);
     }
-    await loadRoots();
-    const reveal = ui.revealRoot;
-    ui.revealRoot = null;
-    if (reveal) expanded[reveal] = true;
-    else if (roomGroups[0]) expanded[roomGroups[0].roots[0].id] = true;
+    const reveal = ui.revealPath;
+    ui.revealPath = null;
+    try {
+      places = await api.filePlaces();
+    } catch (e) {
+      folderError = errorMessage(e);
+    }
+    const start = reveal ?? doc.folder ?? places?.home;
+    if (start) await go(start, !!reveal);
     await show();
   });
 
@@ -217,77 +304,107 @@
 
 <svelte:window {onkeydown} {onbeforeunload} />
 
-<div class="files">
-  <nav class="tree" aria-label="Files">
-    <div class="tree-head">
-      <span>Files</span>
-      <button class="icon" title="Refresh" aria-label="Refresh" onclick={loadRoots} disabled={loadingRoots}>
+<div class="files" bind:this={layout} style:--browser="{width}px">
+  <section class="browser" aria-label="Folder">
+    <div class="toolbar">
+      <button class="icon" title="Back (Alt+Left)" aria-label="Back" disabled={!doc.history.length} onclick={back}>
+        <Icon name="arrow-left" size={15} />
+      </button>
+      <button class="icon" title="Up" aria-label="Up" disabled={!folder?.parent} onclick={up}>
+        <Icon name="arrow-up" size={15} />
+      </button>
+      <button class="icon" title="Home" aria-label="Home" disabled={!places || atHome} onclick={home}>
+        <Icon name="home" size={15} />
+      </button>
+      <input
+        class="address mono"
+        bind:value={address}
+        onkeydown={onAddressKey}
+        onfocus={(e) => (e.currentTarget as HTMLInputElement).select()}
+        spellcheck="false"
+        autocomplete="off"
+        aria-label="Folder path"
+        placeholder="Paste a folder path and press Enter"
+      />
+      <div class="seg" role="group" aria-label="View">
+        <button class="icon" class:on={view === 'grid'} aria-pressed={view === 'grid'} title="Icons" aria-label="Icons" onclick={() => (view = 'grid')}>
+          <Icon name="grid" size={14} />
+        </button>
+        <button class="icon" class:on={view === 'list'} aria-pressed={view === 'list'} title="List" aria-label="List" onclick={() => (view = 'list')}>
+          <Icon name="list" size={14} />
+        </button>
+      </div>
+      <button class="icon" title="Refresh" aria-label="Refresh" disabled={!folder || loading} onclick={refresh}>
         <Icon name="refresh" size={14} />
       </button>
     </div>
-    <div class="tree-body">
-      {#if rootsError}
-        <div class="empty">
-          <p class="notice bad">Could not list the folders: {rootsError}</p>
-          <button class="small" onclick={loadRoots}>Retry</button>
-        </div>
-      {:else if loadingRoots && roots.length === 0}
-        <p class="empty loading"><span class="spinner"></span>Loading folders…</p>
-      {:else}
-        {#each roomGroups as g (g.room.id)}
-          <section>
-            <h3 title={g.room.title}><span class="num">#{g.room.id}</span>{g.room.title}</h3>
-            <ul>
-              {#each g.roots as r (r.id)}
-                <FileTreeNode
-                  root={r.id}
-                  path=""
-                  name={r.label}
-                  label={r.label}
-                  kind="dir"
-                  depth={0}
-                  {selected}
-                  onopen={open}
-                  bind:expanded={expanded[r.id]}
-                />
-              {/each}
-            </ul>
-          </section>
+
+    {#if folderError}
+      <div class="banner bad">
+        <Icon name="alert-circle" size={14} /><span>{folderError}</span>
+        {#if !folder && places}<button class="small" onclick={home}>Go home</button>{/if}
+      </div>
+    {/if}
+
+    <div class="entries" class:grid={view === 'grid'} aria-busy={loading}>
+      {#if loading && !folder}
+        <p class="empty"><span class="spinner"></span>{slow ? 'Still loading…' : 'Loading…'}</p>
+      {:else if folder}
+        {#if loading && slow}<p class="empty"><span class="spinner"></span>Still loading…</p>{/if}
+        {#if view === 'list'}
+          <div class="row head" aria-hidden="true"><span>Name</span><span class="size">Size</span></div>
+        {/if}
+        {#each folder.entries as e (e.name)}
+          <button
+            type="button"
+            class="entry"
+            class:selected={selectedName === e.name || (e.kind === 'file' && file?.path === entryPath(e))}
+            title={e.label ? `${e.label}\n${entryPath(e)}` : entryPath(e)}
+            onclick={() => select(e)}
+            ondblclick={() => e.kind === 'dir' && activate(e)}
+            onkeydown={(k) => k.key === 'Enter' && activate(e)}
+          >
+            <span class="ico" class:dir={e.kind === 'dir'}>
+              <Icon name={e.kind === 'dir' ? 'folder' : fileIcon(e.name)} size={view === 'grid' ? 32 : 15} />
+              {#if e.link}<span class="badge-link"><Icon name="link" size={10} /></span>{/if}
+            </span>
+            <span class="name">{e.label ?? e.name}</span>
+            {#if view === 'list'}<span class="size">{e.size !== null ? size(e.size) : ''}</span>{/if}
+          </button>
+        {:else}
+          <p class="empty">This folder is empty.</p>
         {/each}
-        {#if agentRoots.length > 0}
-          <section>
-            <h3>Agent config</h3>
-            <ul>
-              {#each agentRoots as r (r.id)}
-                <FileTreeNode
-                  root={r.id}
-                  path=""
-                  name={r.label}
-                  label={r.label}
-                  kind="dir"
-                  depth={0}
-                  {selected}
-                  onopen={open}
-                  bind:expanded={expanded[r.id]}
-                />
-              {/each}
-            </ul>
-          </section>
-        {/if}
-        {#if roomGroups.length === 0 && agentRoots.length === 0}
-          <p class="empty">No open rooms or agent configuration to show.</p>
-        {/if}
+        {#if folder.truncated}<p class="empty">Only the first 5,000 entries are shown.</p>{/if}
       {/if}
     </div>
-  </nav>
+
+    {#if folder}
+      <div class="status">
+        <span>{folder.entries.length} item{folder.entries.length === 1 ? '' : 's'}</span>
+        {#if !folder.writable}<span class="ro"><Icon name="lock" size={11} />Read-only</span>{/if}
+        <span class="hint">Double-click a folder to open it</span>
+      </div>
+    {/if}
+  </section>
+
+  <!-- A focusable separator is the ARIA pattern for a resizable split. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div
+    class="splitter"
+    role="separator"
+    aria-orientation="vertical"
+    aria-label="Resize the folder and the editor"
+    aria-valuenow={Math.round(width)}
+    tabindex="0"
+    onpointerdown={startResize}
+    onkeydown={resizeKey}
+  ></div>
 
   <section class="pane">
     {#if file}
       <header>
-        <Icon name="file" size={15} />
-        <div class="where" title={`${rootLabel} / ${file.path}`}>
-          <span class="root">{rootLabel}</span>
-          <span class="sep">/</span>
+        <Icon name={fileIcon(file.name)} size={15} />
+        <div class="where" title={file.path}>
           <span class="path mono">{file.path}</span>
         </div>
         {#if dirty}<span class="dot" title="Unsaved changes" aria-label="Unsaved changes"></span>{/if}
@@ -362,77 +479,215 @@
 <style>
   .files {
     display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
+    grid-template-columns: min(var(--browser), calc(100% - 325px)) 5px minmax(0, 1fr);
     height: 100%;
     min-height: 0;
   }
 
-  .tree {
+  .browser {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
-    border-right: 1px solid var(--line);
     background: var(--chrome);
   }
 
-  .tree-head {
+  .toolbar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 4px;
     height: 40px;
-    padding: 0 8px 0 14px;
+    padding: 0 6px;
     border-bottom: 1px solid var(--line);
-    color: var(--ink-2);
-    font-size: var(--fs-sm);
-    font-weight: 600;
   }
 
-  .tree-body {
+  .address {
+    flex: 1;
+    min-width: 60px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: var(--fs-sm);
+  }
+
+  .seg {
+    display: flex;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+  }
+
+  .seg .icon {
+    border-radius: 0;
+  }
+
+  button.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .entries {
     flex: 1;
     overflow: auto;
     padding: 6px;
+    align-content: start;
   }
 
-  .tree-body ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
+  .entries.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    gap: 4px;
   }
 
-  .tree-body section + section {
-    margin-top: 10px;
+  .entries.grid .empty {
+    grid-column: 1 / -1;
   }
 
-  h3 {
+  .entry {
     display: flex;
-    gap: 6px;
-    margin: 4px 6px 2px;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: var(--fs-base);
+    text-align: left;
+    cursor: default;
+  }
+
+  .entry:hover {
+    background: var(--chrome-hover);
+    color: var(--ink);
+  }
+
+  .entry.selected {
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+
+  .grid .entry {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
+    height: auto;
+    padding: 8px 4px 6px;
+    text-align: center;
+  }
+
+  .grid .entry .name {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-sm);
+    line-height: 1.25;
+  }
+
+  .ico {
+    position: relative;
+    display: inline-flex;
+    flex: none;
     color: var(--ink-3);
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    letter-spacing: 0.02em;
+  }
+
+  .ico.dir {
+    color: var(--accent);
+  }
+
+  .badge-link {
+    position: absolute;
+    right: -3px;
+    bottom: -2px;
+    display: inline-flex;
+    padding: 1px;
+    border-radius: 50%;
+    background: var(--chrome);
+    color: var(--ink-2);
+  }
+
+  .name {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .num {
+  .size {
+    flex: none;
+    width: 70px;
+    color: var(--ink-3);
+    font-size: var(--fs-sm);
+    text-align: right;
     font-variant-numeric: tabular-nums;
   }
 
+  .row.head {
+    display: flex;
+    gap: 8px;
+    padding: 2px 8px 4px 31px;
+    color: var(--ink-3);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+  }
+
+  .row.head span:first-child {
+    flex: 1;
+  }
+
   .empty {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 10px 8px;
     color: var(--ink-3);
     font-size: var(--fs-sm);
   }
 
-  .opening {
+  .status {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
+    height: 26px;
+    padding: 0 10px;
+    border-top: 1px solid var(--line);
+    color: var(--ink-3);
+    font-size: var(--fs-xs);
   }
 
-  .empty.loading {
+  .status .ro {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .status .hint {
+    margin-left: auto;
+  }
+
+  .splitter {
+    cursor: col-resize;
+    background: var(--line);
+    background-clip: content-box;
+    padding: 0 2px;
+    touch-action: none;
+  }
+
+  .splitter:hover,
+  .splitter:focus-visible {
+    background: var(--accent);
+    background-clip: content-box;
+    padding: 0 1px;
+    outline: none;
+  }
+
+  .opening {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -463,15 +718,6 @@
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
-  }
-
-  .where .root {
-    color: var(--ink-3);
-    font-size: var(--fs-sm);
-  }
-
-  .where .sep {
-    color: var(--line-strong);
   }
 
   .where .path {

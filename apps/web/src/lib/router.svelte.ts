@@ -39,7 +39,8 @@ export const ui = $state({
   /** Whether the new-room window is open. */
   newRoom: false,
   /** A file-explorer root to reveal when the Files view opens. */
-  revealRoot: null as string | null,
+  /** A folder the file explorer opens at next. */
+  revealPath: null as string | null,
 });
 
 function parse(hash: string) {
@@ -78,10 +79,10 @@ export function openSession(run: string): void {
   go(`/runs/${run}`);
 }
 
-/** Opens the file explorer at a root, such as a room worktree. */
-export function openFiles(root: string): void {
+/** Opens the file explorer at a folder, such as a room worktree. */
+export function openFiles(path: string): void {
   ui.inspect = null;
-  ui.revealRoot = root;
+  ui.revealPath = path;
   go('/files');
 }
 

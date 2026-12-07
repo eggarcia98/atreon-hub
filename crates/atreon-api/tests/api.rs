@@ -1547,91 +1547,133 @@ async fn installing_an_available_agent_is_refused() {
     assert_eq!(server.post("/tools/shell/install", size).await.0, 404);
 }
 
+fn names(list: &Value) -> Vec<&str> {
+    list["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect()
+}
+
+fn q(path: &std::path::Path) -> String {
+    url_encode(&path.display().to_string())
+}
+
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
     let server = start().await;
     let room = server.ready_room().await;
+    let home = server.tmp.path().join("root");
     let claude = server.tmp.path().join("skills-home/.claude");
     fs::create_dir_all(&claude).unwrap();
     fs::write(claude.join("settings.json"), "{}\n").unwrap();
     fs::write(claude.join(".credentials.json"), "{\"t\":1}").unwrap();
 
-    let (s, body) = server.get("/files/roots").await;
-    assert_eq!(s, 200, "{body}");
-    let ids: Vec<&str> = body["roots"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["id"].as_str().unwrap())
-        .collect();
-    let worktree = format!("room:{room}:frontend");
-    assert!(ids.contains(&worktree.as_str()), "{ids:?}");
-    assert!(ids.contains(&"agent:claude"), "{ids:?}");
+    let (s, places) = server.get("/files/places").await;
+    assert_eq!(s, 200, "{places}");
+    assert_eq!(places["home"], home.display().to_string());
+    assert_eq!(places["agents"][0]["path"], claude.display().to_string());
 
-    let (s, list) = server.get(&format!("/files/list?root={worktree}")).await;
+    // Home shows rooms and the agents' folders, never data/ or repositories/.
+    let (s, list) = server.get(&format!("/files/list?path={}", q(&home))).await;
     assert_eq!(s, 200, "{list}");
-    let names: Vec<&str> = list["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["README.md"], ".git is hidden");
+    assert_eq!(names(&list), ["rooms", ".claude"], "{list}");
+    assert_eq!(list["entries"][1]["target"], claude.display().to_string());
+    assert!(list["parent"].is_null());
+    for hidden in ["data", "data/manager.db", "repositories/frontend"] {
+        let (s, _) = server
+            .get(&format!("/files/list?path={}", q(&home.join(hidden))))
+            .await;
+        assert_eq!(s, 403, "{hidden}");
+    }
 
+    let (_, list) = server
+        .get(&format!("/files/list?path={}", q(&home.join("rooms"))))
+        .await;
+    assert_eq!(names(&list), [format!("room-{room}").as_str()]);
+    let room_dir = home.join(format!("rooms/room-{room}"));
+    let (_, list) = server
+        .get(&format!("/files/list?path={}", q(&room_dir)))
+        .await;
+    assert_eq!(names(&list), ["frontend", ".atreon"], "{list}");
+
+    let worktree = room_dir.join("frontend");
+    // A trailing slash is accepted.
+    let (s, list) = server
+        .get(&format!("/files/list?path={}/", q(&worktree)))
+        .await;
+    assert_eq!(s, 200, "{list}");
+    assert_eq!(names(&list), ["README.md"], ".git is hidden");
+    assert_eq!(list["writable"], true);
+    assert_eq!(list["parent"], room_dir.display().to_string());
+
+    let readme = worktree.join("README.md");
     let (s, file) = server
-        .get(&format!("/files/file?root={worktree}&path=README.md"))
+        .get(&format!("/files/file?path={}", q(&readme)))
         .await;
     assert_eq!(s, 200, "{file}");
     assert_eq!(file["content"], "hi\n");
     assert_eq!(file["writable"], true);
     let version = file["version"].as_str().unwrap().to_owned();
 
-    let body = json!({"root": worktree, "path": "README.md",
-                      "version": version, "content": "hello\n"});
+    let body = json!({"path": readme, "version": version, "content": "hello\n"});
     let (s, saved) = server.put("/files/file", body.clone()).await;
     assert_eq!(s, 200, "{saved}");
-    let path = server
-        .tmp
-        .path()
-        .join(format!("root/rooms/room-{room}/frontend/README.md"));
-    assert_eq!(fs::read_to_string(&path).unwrap(), "hello\n");
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "hello\n");
     // Saving again with the old version is a conflict.
     let (s, err) = server.put("/files/file", body).await;
     assert_eq!(s, 409, "{err}");
     assert_eq!(err["error"]["code"], "file_changed");
 
-    for bad in ["../../../data/manager.db", "/etc/passwd", ".git/config"] {
+    for bad in [
+        format!("{}/../../../data/manager.db", worktree.display()),
+        "/etc/passwd".into(),
+        format!("{}/.git/config", worktree.display()),
+        "relative/path".into(),
+    ] {
         let (s, _) = server
-            .get(&format!("/files/file?root={worktree}&path={bad}"))
+            .get(&format!("/files/file?path={}", url_encode(&bad)))
             .await;
         assert!(s == 422 || s == 403, "{bad}: {s}");
     }
-    let (s, _) = server.get("/files/list?root=/etc").await;
-    assert_eq!(s, 404);
 
-    let (s, list) = server.get("/files/list?root=agent:claude").await;
+    let (s, list) = server
+        .get(&format!("/files/list?path={}", q(&claude)))
+        .await;
     assert_eq!(s, 200, "{list}");
-    assert_eq!(list["entries"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(names(&list), ["settings.json"], "{list}");
+    assert_eq!(list["parent"], home.display().to_string());
     let (s, _) = server
-        .get("/files/file?root=agent:claude&path=.credentials.json")
+        .get(&format!(
+            "/files/file?path={}",
+            q(&claude.join(".credentials.json"))
+        ))
         .await;
     assert_eq!(s, 403);
 
-    let private = format!("room:{room}:private");
-    fs::write(
-        server
-            .tmp
-            .path()
-            .join(format!("root/rooms/room-{room}/.atreon/note.md")),
-        "n",
-    )
-    .unwrap();
-    let (s, list) = server.get(&format!("/files/list?root={private}")).await;
+    let private = room_dir.join(".atreon");
+    fs::write(private.join("note.md"), "n").unwrap();
+    let (s, list) = server
+        .get(&format!("/files/list?path={}", q(&private)))
+        .await;
     assert_eq!(s, 200, "{list}");
+    assert_eq!(list["writable"], false);
     let (s, err) = server
         .put(
             "/files/file",
-            json!({"root": private, "path": "note.md", "version": "", "content": ""}),
+            json!({"path": private.join("note.md"), "version": "", "content": ""}),
         )
         .await;
     assert_eq!(s, 403, "{err}");

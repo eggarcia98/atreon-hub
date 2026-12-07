@@ -40,21 +40,21 @@ One developer at a desk in daylight, often for hours, switching between a few ro
 ## Files
 
 ```text
-┌──────────────────────┬──────────────────────────────────────────────┐
-│ Files              ⟳ │ ▤ #7 · frontend / src/app.ts   ● Preview Save │
-│ #7 Fix login         ├──────────────────────────────────────────────┤
-│ ⌄ ▭ frontend         │  1  import { … }                             │
-│   › ▭ src            │  2                                           │
-│     ▤ README.md      │                                              │
-│ › ▭ .atreon          │                                              │
-│ Agent config         │                                              │
-│ › ▭ Claude Code      │                                              │
-└──────────────────────┴──────────────────────────────────────────────┘
+┌─────────────────────────────────────────┬┬──────────────────────────────────────┐
+│ ← ↑ ⌂ [/srv/atreon/rooms/room-7/frontend] ▦ ☰ ⟳ ││ ▤ …/room-7/frontend/src/app.ts ● Save │
+├─────────────────────────────────────────┤├──────────────────────────────────────┤
+│  ▭        ▭        ▤                    ││  1  import { … }                     │
+│  src      docs     README.md            ││  2                                   │
+├─────────────────────────────────────────┤│                                      │
+│ 3 items                 Double-click…   ││                                      │
+└─────────────────────────────────────────┴┴──────────────────────────────────────┘
 ```
 
-A Finder-like explorer for reading and editing files without a terminal. The tree on the left lists each open room (newest first) with its worktrees and its `.atreon/` folder, then *Agent config* (Claude Code, Codex, OpenCode). Folders load when first opened and are read again each time they open. Files show a code, text or plain page symbol.
+A Finder-like explorer for reading and editing files without a terminal. It starts at *Home*, the instance's managed root, which shows `rooms/` and shortcuts to the agents' configuration (Claude Code, Codex, OpenCode); `data/` and `repositories/` are never shown. `rooms/` lists the rooms, newest first, by number and title; a room lists its worktrees and its `.atreon/` folder. The explorer shows the real folders, so a path copied from a terminal can be pasted in the address bar and opened with Enter; a path outside these areas is refused with a message, and the current folder stays on screen. *Back* (also Alt+Left) returns to the previous folder, *Up* goes to the folder above while it is still in the explorer, and *Home* returns to the managed root. Folders open with a double-click or Enter; a single click on a file opens it in the editor.
 
-The editor on the right is CodeMirror 6 in the app's light colours, with highlighting for JavaScript, TypeScript, Rust, HTML (also used for Svelte and Vue), CSS, JSON, Markdown, Python, YAML and TOML, loaded on first use. The header shows the root and path, a dot while there are unsaved changes, a *Read-only* badge where editing is not allowed, *Preview* for Markdown and *Save* (also Ctrl+S or Cmd+S). Opening another file, reloading or closing the browser tab with unsaved changes asks first; the open file and its unsaved text survive a visit to another place. If the file changed on disk since it was opened, saving is refused and a notice offers *Reload*.
+Two views: *Icons*, a grid of medium icons (32 px) with names below, and *List*, with names and sizes. The view and the width of the folder pane are remembered in the browser. The line between the folder and the editor can be dragged left and right, or moved with the arrow keys when focused. The status bar shows the number of items and *Read-only* where files cannot be edited. Files show a code, text or plain page symbol; a shortcut or symbolic link has a small link mark.
+
+The editor on the right is CodeMirror 6 in the app's light colours, with highlighting for JavaScript, TypeScript, Rust, HTML (also used for Svelte and Vue), CSS, JSON, Markdown, Python, YAML and TOML, loaded on first use. The header shows the file's full path, a dot while there are unsaved changes, a *Read-only* badge where editing is not allowed, *Preview* for Markdown and *Save* (also Ctrl+S or Cmd+S). Opening another file, reloading or closing the browser tab with unsaved changes asks first; the open file and its unsaved text survive a visit to another place. If the file changed on disk since it was opened, saving is refused and a notice offers *Reload*.
 
 The Markdown preview is rendered with raw HTML disabled, so HTML in a file is shown as text and never runs; links open in a new tab, and images show as their alternative text instead of being fetched. HTML files are shown as source only. The room window's worktree rows have an *Open in Files* button.
 
@@ -93,7 +93,7 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 - Session activity is judged from terminal timing only (see `GET /activity`): output within 0.4 s of a keystroke or resize counts as an echo, output in the last 3 s as working, and output before the first keystroke (the welcome screen) never needs review. An agent that redraws a spinner while waiting, or prints nothing while thinking, can be shown wrongly. The server never reads the output for this.
 - Pull requests are read with `gh pr list` as the service user, once a minute. Without `gh`, or for repositories without a GitHub remote, none are shown; a signed-out `gh` shows a note in the left panel.
 
-- The file explorer cannot create, delete or rename files, opens text files up to 2 MiB only, and treats any file that is not UTF-8 (or has a NUL byte near its start) as binary. `.git` is hidden, room `.atreon/` folders are read-only, and in the agents' configuration only the files listed in [the file explorer boundaries](ARCHITECTURE.md#file-explorer-boundaries) are shown, without credential-like names. Symlinks that lead out of their root are not listed. Saving replaces the file (a new inode), which breaks hard links.
+- The file explorer cannot create, delete or rename files, opens text files up to 2 MiB only, and treats any file that is not UTF-8 (or has a NUL byte near its start) as binary. `.git` is hidden, room `.atreon/` folders are read-only, and in the agents' configuration only the files listed in [the file explorer boundaries](ARCHITECTURE.md#file-explorer-boundaries) are shown, without credential-like names. Symlinks that lead out of their folder are not listed. Folders that are not part of a room or of the agents' configuration (such as a future instance-wide folder) cannot be opened yet. Saving replaces the file (a new inode), which breaks hard links.
 - There is no dark theme for the interface yet; only the terminals are dark.
 - On a light terminal some agent colours can be hard to read; switch back to dark or set the agent's own theme (for example `/theme` in Claude Code). OpenCode cannot use a light terminal.
 - The design has not been verified with automated screenshots: the development host has no browser.
