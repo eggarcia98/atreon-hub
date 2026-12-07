@@ -512,6 +512,47 @@ export const api = {
       rows: 10,
       cols: 120,
     }),
+
+  fileRoots: () => request<{ roots: FileRoot[] }>('GET', '/files/roots'),
+  listDir: (root: string, path: string) =>
+    request<Listing>('GET', `/files/list?${new URLSearchParams({ root, path })}`),
+  readFile: (root: string, path: string) =>
+    request<FileData>('GET', `/files/file?${new URLSearchParams({ root, path })}`),
+  /** Fails with 409 `file_changed` when the file is no longer `version`. */
+  writeFile: (root: string, path: string, version: string, content: string) =>
+    request<{ version: string; size: number }>('PUT', '/files/file', {
+      root,
+      path,
+      version,
+      content,
+    }),
+};
+
+/** A folder the file explorer may show, defined by the server. */
+export type FileRoot = {
+  /** `room:<id>:<repo>`, `room:<id>:private` or `agent:<tool>`. */
+  id: string;
+  label: string;
+  kind: 'worktree' | 'private' | 'agent';
+  room: number | null;
+  writable: boolean;
+};
+
+export type FileEntry = {
+  name: string;
+  kind: 'dir' | 'file';
+  size: number | null;
+  link: boolean;
+};
+
+export type Listing = { entries: FileEntry[]; truncated: boolean };
+
+export type FileData = {
+  kind: 'text' | 'binary' | 'too_large';
+  size: number;
+  content: string | null;
+  version: string | null;
+  writable: boolean;
 };
 
 export function terminalUrl(runId: string): string {

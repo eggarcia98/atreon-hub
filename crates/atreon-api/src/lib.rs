@@ -11,6 +11,7 @@
 mod auth;
 mod dto;
 mod error;
+mod files;
 mod findings;
 mod github;
 mod integrations;

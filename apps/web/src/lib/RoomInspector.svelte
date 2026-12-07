@@ -24,7 +24,7 @@
   import FindingsCard from './FindingsCard.svelte';
   import HandoffCard from './HandoffCard.svelte';
   import Icon from './Icon.svelte';
-  import { openSession } from './router.svelte';
+  import { openFiles, openSession } from './router.svelte';
   import StateBadge from './StateBadge.svelte';
 
   let { id, onclose }: { id: number; onclose: () => void } = $props();
@@ -336,6 +336,16 @@
               <span class="mono branch">{m.branch}</span>
               <span class="muted small mono grow-text">from {m.base_ref} · {m.base_commit.slice(0, 7)}</span>
               {#if m.state !== 'created'}<StateBadge state={m.state} />{/if}
+              {#if m.state === 'created'}
+                <button
+                  class="icon"
+                  title="Open in Files"
+                  aria-label="Open {m.repo_id} in Files"
+                  onclick={() => openFiles(`room:${id}:${m.repo_id}`)}
+                >
+                  <Icon name="files" size={14} />
+                </button>
+              {/if}
             </li>
           {/each}
         </ul>

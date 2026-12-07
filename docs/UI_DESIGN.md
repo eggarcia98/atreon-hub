@@ -13,8 +13,9 @@ One developer at a desk in daylight, often for hours, switching between a few ro
 │ Atreon        │ [agent] Room title ×  [agent] Other room ×    │  session tabs
 │ prod · 0.1.0  ├──────────────────────────────────────────────┤
 │               │                                              │
-│ Overview      │  Overview, a session, Repositories or Agents │
-│ Repositories  │                                              │
+│ Overview      │  Overview, a session, Repositories, Files,   │
+│ Repositories  │  Agents or Integrations                      │
+│ Files         │                                              │
 │ Agents        │                                              │
 │ Integrations  │                                              │
 │───────────────│                                              │
@@ -30,11 +31,32 @@ One developer at a desk in daylight, often for hours, switching between a few ro
 └───────────────┴──────────────────────────────────────────────┘
 ```
 
-- **Left panel.** It shows the instance (a mark in the accent for `prod`, amber for any other instance, then name and version) and the four places: Overview, Repositories, Agents and Integrations. Below them is every room, with the open ones first and the closed ones folded away. A room row shows the state, the title and `#ID`, then the branch and, when there is one, the newest pull request of that branch with GitHub's symbol and colour for its state (open, draft, merged, closed); the number links to it. Under it is the room's live agent session (the console is always beside it, so it is not listed), with its logo and what it appears to be doing: *Working* (writing to its terminal now), *Review* in amber (it worked after your last input, went quiet, and you have not opened or touched its session since) or *Open*. Opening the session, or moving the pointer, clicking, scrolling or typing in it, clears *Review*; a session left open on screen while you are away stays amber. *Review* covers both a finished turn and an agent stopped on a question or an approval: from terminal timing alone the two look the same. A session waiting for review also shows an amber dot on its tab, and the browser tab's title starts with how many are waiting, for example `(2) Atreon · dev`. The list button in the Rooms header hides the sessions; a hidden room keeps a small activity dot. A room row opens the room window; a session row opens its session.
+- **Left panel.** It shows the instance (a mark in the accent for `prod`, amber for any other instance, then name and version) and the five places: Overview, Repositories, Files, Agents and Integrations. Below them is every room, with the open ones first and the closed ones folded away. A room row shows the state, the title and `#ID`, then the branch and, when there is one, the newest pull request of that branch with GitHub's symbol and colour for its state (open, draft, merged, closed); the number links to it. Under it is the room's live agent session (the console is always beside it, so it is not listed), with its logo and what it appears to be doing: *Working* (writing to its terminal now), *Review* in amber (it worked after your last input, went quiet, and you have not opened or touched its session since) or *Open*. Opening the session, or moving the pointer, clicking, scrolling or typing in it, clears *Review*; a session left open on screen while you are away stays amber. *Review* covers both a finished turn and an agent stopped on a question or an approval: from terminal timing alone the two look the same. A session waiting for review also shows an amber dot on its tab, and the browser tab's title starts with how many are waiting, for example `(2) Atreon · dev`. The list button in the Rooms header hides the sessions; a hidden room keeps a small activity dot. A room row opens the room window; a session row opens its session.
 - **Rooms have no address.** New rooms and existing ones open in windows (modals) over the current view: *New room*, and the compact room window. The shell is not offered as an agent and console runs are not listed: a console is always available beside the agent. Its header carries the state, title, number, kind and branches; its tabs are Overview (start an agent, the three most recent conversations, worktrees), Conversations (newest first, three at a time with *Show all*, then a folded run log), Findings, Azure (the linked work item and its descendants, see [integrations](INTEGRATIONS.md)) and Handoff. Lifecycle actions sit in the window's footer. Starting or resuming an agent closes the window and opens the session.
-- **Sessions are tabs.** Each opened run is a tab, remembered in this browser. Closing a tab never stops the run. The address of the work area is `#/`, `#/runs/<id>`, `#/repositories`, `#/agents` or `#/integrations`; an old `#/rooms/<id>` link opens that room's window.
+- **Sessions are tabs.** Each opened run is a tab, remembered in this browser. Closing a tab never stops the run. The address of the work area is `#/`, `#/runs/<id>`, `#/repositories`, `#/files`, `#/agents` or `#/integrations`; an old `#/rooms/<id>` link opens that room's window.
 - **Integrations.** One panel per service. Azure DevOps takes the organization, project and a token in a password field; a saved token is never shown again.
 - **Overview.** It is shown when no session is in view: what is running now, the rooms active most recently, and whether agents and repositories are ready.
+
+## Files
+
+```text
+┌──────────────────────┬──────────────────────────────────────────────┐
+│ Files              ⟳ │ ▤ #7 · frontend / src/app.ts   ● Preview Save │
+│ #7 Fix login         ├──────────────────────────────────────────────┤
+│ ⌄ ▭ frontend         │  1  import { … }                             │
+│   › ▭ src            │  2                                           │
+│     ▤ README.md      │                                              │
+│ › ▭ .atreon          │                                              │
+│ Agent config         │                                              │
+│ › ▭ Claude Code      │                                              │
+└──────────────────────┴──────────────────────────────────────────────┘
+```
+
+A Finder-like explorer for reading and editing files without a terminal. The tree on the left lists each open room (newest first) with its worktrees and its `.atreon/` folder, then *Agent config* (Claude Code, Codex, OpenCode). Folders load when first opened and are read again each time they open. Files show a code, text or plain page symbol.
+
+The editor on the right is CodeMirror 6 in the app's light colours, with highlighting for JavaScript, TypeScript, Rust, HTML (also used for Svelte and Vue), CSS, JSON, Markdown, Python, YAML and TOML, loaded on first use. The header shows the root and path, a dot while there are unsaved changes, a *Read-only* badge where editing is not allowed, *Preview* for Markdown and *Save* (also Ctrl+S or Cmd+S). Opening another file, reloading or closing the browser tab with unsaved changes asks first; the open file and its unsaved text survive a visit to another place. If the file changed on disk since it was opened, saving is refused and a notice offers *Reload*.
+
+The Markdown preview is rendered with raw HTML disabled, so HTML in a file is shown as text and never runs; links open in a new tab, and images show as their alternative text instead of being fetched. HTML files are shown as source only. The room window's worktree rows have an *Open in Files* button.
 
 ## Tokens
 
@@ -71,6 +93,7 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 - Session activity is judged from terminal timing only (see `GET /activity`): output within 0.4 s of a keystroke or resize counts as an echo, output in the last 3 s as working, and output before the first keystroke (the welcome screen) never needs review. An agent that redraws a spinner while waiting, or prints nothing while thinking, can be shown wrongly. The server never reads the output for this.
 - Pull requests are read with `gh pr list` as the service user, once a minute. Without `gh`, or for repositories without a GitHub remote, none are shown; a signed-out `gh` shows a note in the left panel.
 
+- The file explorer cannot create, delete or rename files, opens text files up to 2 MiB only, and treats any file that is not UTF-8 (or has a NUL byte near its start) as binary. `.git` is hidden, room `.atreon/` folders are read-only, and in the agents' configuration only the files listed in [the file explorer boundaries](ARCHITECTURE.md#file-explorer-boundaries) are shown, without credential-like names. Symlinks that lead out of their root are not listed. Saving replaces the file (a new inode), which breaks hard links.
 - There is no dark theme for the interface yet; only the terminals are dark.
 - On a light terminal some agent colours can be hard to read; switch back to dark or set the agent's own theme (for example `/theme` in Claude Code). OpenCode cannot use a light terminal.
 - The design has not been verified with automated screenshots: the development host has no browser.
