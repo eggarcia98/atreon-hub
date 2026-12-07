@@ -32,7 +32,6 @@
     'chevron-down': ['M4.5 6.5 8 10l3.5-3.5'],
     'chevron-right': ['M6.5 4.5 10 8l-3.5 3.5'],
     'arrow-left': ['M13 8H3', 'M7 4 3 8l4 4'],
-    'arrow-up': ['M8 13V3', 'M4 7l4-4 4 4'],
     grid: ['M2.5 2.5h4.5v4.5H2.5Z', 'M9 2.5h4.5v4.5H9Z', 'M2.5 9h4.5v4.5H2.5Z', 'M9 9h4.5v4.5H9Z'],
     more: ['M3.75 8h.01M8 8h.01M12.25 8h.01'],
     'panel-bottom': [

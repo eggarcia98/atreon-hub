@@ -19,7 +19,6 @@
   const doc = $state({
     file: null as OpenFile | null,
     folder: null as string | null,
-    history: [] as string[],
   });
 
   const CODE = new Set([
@@ -61,6 +60,7 @@
   let selectedName = $state<string | null>(null);
   let view = $state<'list' | 'grid'>(localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid');
   let width = $state(Number(localStorage.getItem(WIDTH_KEY)) || 420);
+  let resizing = $state(false);
   let layout = $state<HTMLDivElement>();
 
   let editorError = $state('');
@@ -79,12 +79,10 @@
   const atHome = $derived(!!places && folder?.path === places.home);
 
   $effect(() => localStorage.setItem(VIEW_KEY, view));
-  $effect(() => localStorage.setItem(WIDTH_KEY, String(Math.round(width))));
 
   const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `${dir}/${name}`);
 
-  /** Opens a folder; `remember` keeps the current one for Back. */
-  async function go(path: string, remember = true) {
+  async function go(path: string) {
     const target = path.trim();
     if (!target) return;
     loading = true;
@@ -93,7 +91,6 @@
     const timer = setTimeout(() => (slow = true), 3000);
     try {
       const got = await api.listDir(target);
-      if (remember && folder && folder.path !== got.path) doc.history.push(folder.path);
       folder = got;
       doc.folder = got.path;
       address = got.path;
@@ -107,14 +104,10 @@
     }
   }
 
-  function back() {
-    const prev = doc.history.pop();
-    if (prev) go(prev, false);
-  }
-
   const home = () => places && go(places.home);
+  /** Back to the folder that contains this one. */
   const up = () => folder?.parent && go(folder.parent);
-  const refresh = () => folder && go(folder.path, false);
+  const refresh = () => folder && go(folder.path);
 
   function entryPath(e: FileEntry): string {
     return e.target ?? join(folder!.path, e.name);
@@ -139,26 +132,43 @@
     }
   }
 
-  // Resizing the browser and the editor, along the x axis.
+  // Resizing the browser and the editor, along the x axis: one update per
+  // frame, no text selection while dragging, and the width saved at the end.
   function startResize(e: PointerEvent) {
+    e.preventDefault();
     const handle = e.currentTarget as HTMLElement;
     handle.setPointerCapture(e.pointerId);
     const left = layout?.getBoundingClientRect().left ?? 0;
     const total = layout?.clientWidth ?? 1200;
+    resizing = true;
+    let frame = 0;
+    let x = e.clientX;
     const move = (m: PointerEvent) => {
-      width = Math.min(Math.max(m.clientX - left, 220), total - 320);
+      x = m.clientX;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        width = Math.min(Math.max(x - left, 220), total - 320);
+      });
     };
     const stop = () => {
+      cancelAnimationFrame(frame);
+      resizing = false;
+      localStorage.setItem(WIDTH_KEY, String(Math.round(width)));
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', stop);
+      handle.removeEventListener('pointercancel', stop);
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
   }
 
   function resizeKey(e: KeyboardEvent) {
     if (e.key === 'ArrowLeft') width = Math.max(width - 24, 220);
     else if (e.key === 'ArrowRight') width = width + 24;
+    else return;
+    localStorage.setItem(WIDTH_KEY, String(Math.round(width)));
   }
 
   function confirmDiscard(): boolean {
@@ -239,10 +249,10 @@
       e.preventDefault();
       save();
     }
-    // Alt+Left goes back, as in a browser or a file manager.
-    if (e.altKey && e.key === 'ArrowLeft' && doc.history.length) {
+    // Alt+Left or Alt+Up goes back to the containing folder.
+    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowUp') && folder?.parent) {
       e.preventDefault();
-      back();
+      up();
     }
   }
 
@@ -295,7 +305,7 @@
       folderError = errorMessage(e);
     }
     const start = reveal ?? doc.folder ?? places?.home;
-    if (start) await go(start, !!reveal);
+    if (start) await go(start);
     await show();
   });
 
@@ -304,14 +314,11 @@
 
 <svelte:window {onkeydown} {onbeforeunload} />
 
-<div class="files" bind:this={layout} style:--browser="{width}px">
+<div class="files" class:resizing bind:this={layout} style:--browser="{width}px">
   <section class="browser" aria-label="Folder">
     <div class="toolbar">
-      <button class="icon" title="Back (Alt+Left)" aria-label="Back" disabled={!doc.history.length} onclick={back}>
+      <button class="icon" title="Back to the containing folder (Alt+Left)" aria-label="Back to the containing folder" disabled={!folder?.parent} onclick={up}>
         <Icon name="arrow-left" size={15} />
-      </button>
-      <button class="icon" title="Up" aria-label="Up" disabled={!folder?.parent} onclick={up}>
-        <Icon name="arrow-up" size={15} />
       </button>
       <button class="icon" title="Home" aria-label="Home" disabled={!places || atHome} onclick={home}>
         <Icon name="home" size={15} />
@@ -382,7 +389,6 @@
       <div class="status">
         <span>{folder.entries.length} item{folder.entries.length === 1 ? '' : 's'}</span>
         {#if !folder.writable}<span class="ro"><Icon name="lock" size={11} />Read-only</span>{/if}
-        <span class="hint">Double-click a folder to open it</span>
       </div>
     {/if}
   </section>
@@ -533,8 +539,8 @@
 
   .entries.grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
-    gap: 4px;
+    grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+    gap: 0;
   }
 
   .entries.grid .empty {
@@ -552,11 +558,13 @@
     border: 0;
     border-radius: var(--r-sm);
     background: none;
+    box-shadow: none;
     color: var(--ink-2);
     font: inherit;
     font-size: var(--fs-base);
     text-align: left;
     cursor: default;
+    user-select: none;
   }
 
   .entry:hover {
@@ -572,9 +580,9 @@
   .grid .entry {
     flex-direction: column;
     justify-content: flex-start;
-    gap: 4px;
+    gap: 2px;
     height: auto;
-    padding: 8px 4px 6px;
+    padding: 4px 2px;
     text-align: center;
   }
 
@@ -667,8 +675,14 @@
     gap: 3px;
   }
 
-  .status .hint {
-    margin-left: auto;
+  .files.resizing {
+    cursor: col-resize;
+    user-select: none;
+  }
+
+  /* The editor and its iframes must not take the pointer while dragging. */
+  .files.resizing .pane {
+    pointer-events: none;
   }
 
   .splitter {

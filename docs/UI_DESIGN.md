@@ -41,18 +41,18 @@ One developer at a desk in daylight, often for hours, switching between a few ro
 
 ```text
 ┌─────────────────────────────────────────┬┬──────────────────────────────────────┐
-│ ← ↑ ⌂ [/srv/atreon/rooms/room-7/frontend] ▦ ☰ ⟳ ││ ▤ …/room-7/frontend/src/app.ts ● Save │
+│ ← ⌂ [/srv/atreon/rooms/room-7/frontend]  ▦ ☰ ⟳ ││ ▤ …/room-7/frontend/src/app.ts ● Save │
 ├─────────────────────────────────────────┤├──────────────────────────────────────┤
 │  ▭        ▭        ▤                    ││  1  import { … }                     │
 │  src      docs     README.md            ││  2                                   │
 ├─────────────────────────────────────────┤│                                      │
-│ 3 items                 Double-click…   ││                                      │
+│ 3 items                                 ││                                      │
 └─────────────────────────────────────────┴┴──────────────────────────────────────┘
 ```
 
-A Finder-like explorer for reading and editing files without a terminal. It starts at *Home*, the instance's managed root, which shows `rooms/` and shortcuts to the agents' configuration (Claude Code, Codex, OpenCode); `data/` and `repositories/` are never shown. `rooms/` lists the rooms, newest first, by number and title; a room lists its worktrees and its `.atreon/` folder. The explorer shows the real folders, so a path copied from a terminal can be pasted in the address bar and opened with Enter; a path outside these areas is refused with a message, and the current folder stays on screen. *Back* (also Alt+Left) returns to the previous folder, *Up* goes to the folder above while it is still in the explorer, and *Home* returns to the managed root. Folders open with a double-click or Enter; a single click on a file opens it in the editor.
+A Finder-like explorer for reading and editing files without a terminal. It starts at *Home*, the instance's managed root, which shows `rooms/` and shortcuts to the agents' configuration (Claude Code, Codex, OpenCode); `data/` and `repositories/` are never shown. `rooms/` lists the rooms, newest first, by number and title; a room lists its worktrees and its `.atreon/` folder. The explorer shows the real folders, so a path copied from a terminal can be pasted in the address bar and opened with Enter; a path outside these areas is refused with a message, and the current folder stays on screen. *Back* (also Alt+Left) goes to the folder that contains the current one, while that is still in the explorer, and *Home* returns to the managed root. Folders open with a double-click or Enter; a single click on a file opens it in the editor.
 
-Two views: *Icons*, a grid of medium icons (32 px) with names below, and *List*, with names and sizes. The view and the width of the folder pane are remembered in the browser. The line between the folder and the editor can be dragged left and right, or moved with the arrow keys when focused. The status bar shows the number of items and *Read-only* where files cannot be edited. Files show a code, text or plain page symbol; a shortcut or symbolic link has a small link mark.
+Two views: *Icons*, a grid of medium icons (32 px) with names below, and *List*, with names and sizes. The view and the width of the folder pane are remembered in the browser. The line between the folder and the editor can be dragged left and right (text is not selected while dragging), or moved with the arrow keys when focused. The status bar shows the number of items and *Read-only* where files cannot be edited. Files show a code, text or plain page symbol; a shortcut or symbolic link has a small link mark.
 
 The editor on the right is CodeMirror 6 in the app's light colours, with highlighting for JavaScript, TypeScript, Rust, HTML (also used for Svelte and Vue), CSS, JSON, Markdown, Python, YAML and TOML, loaded on first use. The header shows the file's full path, a dot while there are unsaved changes, a *Read-only* badge where editing is not allowed, *Preview* for Markdown and *Save* (also Ctrl+S or Cmd+S). Opening another file, reloading or closing the browser tab with unsaved changes asks first; the open file and its unsaved text survive a visit to another place. If the file changed on disk since it was opened, saving is refused and a notice offers *Reload*.
 
