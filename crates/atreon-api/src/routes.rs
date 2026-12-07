@@ -608,13 +608,12 @@ fn launch_blocking(
     let members: Vec<RepoId> = record.members.iter().map(|m| m.repo_id.clone()).collect();
     let append_system = match &inner.tools.agent_cli {
         Some(cli) if body.agent_instructions => {
-            let mut text = atreon_findings::agent_instructions(&cli.program, room, &members);
-            // Broken or missing settings only leave the Azure part out.
-            if let Ok(Some(azure)) = atreon_azure::Settings::load(&ws.root().data_dir()) {
-                text.push_str("\n\n");
-                text.push_str(&atreon_azure::agent_instructions(&cli.program, &azure));
-            }
-            Some(text)
+            // Azure DevOps is taught by the global `atreon-azure` skill.
+            Some(atreon_findings::agent_instructions(
+                &cli.program,
+                room,
+                &members,
+            ))
         }
         _ => None,
     };

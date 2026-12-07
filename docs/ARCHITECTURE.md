@@ -63,7 +63,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `POST /runs/{id}/seen` | The operator opened or interacted with the run's view; finished work stops waiting for review |
 | `GET /pull-requests` | The newest pull request of each room branch, read with `gh` (cached for a minute; read-only) |
 | `GET /integrations` | Which integrations are set up; Azure DevOps organization and project, never the token |
-| `PUT /integrations/azure-devops`, `DELETE …` | Save (the token may be left out to keep the saved one) or remove the Azure DevOps settings |
+| `PUT /integrations/azure-devops`, `DELETE …` | Save (the token may be left out to keep the saved one) or remove the Azure DevOps settings; saving writes the global `atreon-azure` agent skill and removing deletes it |
 | `POST /integrations/azure-devops/test` | Test settings without saving them; returns the project's work item types |
 | `GET /rooms/{id}/azure`, `POST …`, `DELETE …` | The room's linked work items (a snapshot); link one by ID, with or without its descendants; unlink |
 | `POST /rooms/{id}/azure/refresh` | Read the linked work items again |

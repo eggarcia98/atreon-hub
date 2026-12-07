@@ -34,7 +34,46 @@ impl From<AzureError> for ApiError {
 #[derive(Serialize)]
 pub(crate) struct IntegrationsDto {
     /// `None` when Azure DevOps is not set up.
-    azure_devops: Option<SettingsStatus>,
+    azure_devops: Option<AzureDto>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct AzureDto {
+    #[serde(flatten)]
+    status: SettingsStatus,
+    /// Folders of the `atreon-azure` skill the hub wrote; empty when it is
+    /// not installed.
+    skill_locations: Vec<String>,
+    /// Why the skill could not be written by this save.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skill_error: Option<String>,
+}
+
+fn skill_locations(inner: &StateInner) -> Vec<String> {
+    atreon_adapters::managed_skill_locations(
+        &inner.tools.home,
+        inner.tools.config_home.as_deref(),
+        atreon_azure::SKILL_NAME,
+    )
+}
+
+/// Writes or rewrites the global `atreon-azure` skill, which teaches every
+/// agent the `atreon azure` commands.
+fn install_skill(inner: &StateInner) -> Result<Vec<String>, String> {
+    let Some(cli) = &inner.tools.agent_cli else {
+        return Err("the atreon command is not available to agents on this instance".into());
+    };
+    let body = atreon_azure::skill_body(&cli.program);
+    atreon_adapters::install_managed_skill(
+        &inner.tools.home,
+        inner.tools.config_home.as_deref(),
+        &atreon_adapters::ManagedSkill {
+            name: atreon_azure::SKILL_NAME,
+            description: atreon_azure::SKILL_DESCRIPTION,
+            body: &body,
+        },
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -86,7 +125,11 @@ fn settings_from(inner: &StateInner, body: AzureSettingsBody) -> Result<Settings
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Json<IntegrationsDto>, ApiError> {
     blocking(&state, |inner| {
         Ok(Json(IntegrationsDto {
-            azure_devops: Settings::load(&data_dir(inner))?.map(|s| s.status()),
+            azure_devops: Settings::load(&data_dir(inner))?.map(|s| AzureDto {
+                status: s.status(),
+                skill_locations: skill_locations(inner),
+                skill_error: None,
+            }),
         }))
     })
     .await
@@ -95,11 +138,20 @@ pub(crate) async fn list(State(state): State<AppState>) -> Result<Json<Integrati
 pub(crate) async fn save_azure(
     State(state): State<AppState>,
     Json(body): Json<AzureSettingsBody>,
-) -> Result<Json<SettingsStatus>, ApiError> {
+) -> Result<Json<AzureDto>, ApiError> {
     blocking(&state, move |inner| {
         let settings = settings_from(inner, body)?;
         settings.save(&data_dir(inner))?;
-        Ok(Json(settings.status()))
+        // The connection is saved even when the skill cannot be written.
+        let (skill_locations, skill_error) = match install_skill(inner) {
+            Ok(locations) => (locations, None),
+            Err(e) => (skill_locations(inner), Some(e)),
+        };
+        Ok(Json(AzureDto {
+            status: settings.status(),
+            skill_locations,
+            skill_error,
+        }))
     })
     .await
 }
@@ -107,6 +159,13 @@ pub(crate) async fn save_azure(
 pub(crate) async fn remove_azure(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
     blocking(&state, |inner| {
         Settings::remove(&data_dir(inner))?;
+        // Only the copies the hub wrote; a skill of the operator's stays.
+        atreon_adapters::remove_managed_skill(
+            &inner.tools.home,
+            inner.tools.config_home.as_deref(),
+            atreon_azure::SKILL_NAME,
+        )
+        .map_err(|e| ApiError::internal(e.to_string()))?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

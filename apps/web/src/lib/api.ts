@@ -264,7 +264,15 @@ export type ReleasePlan = {
 };
 
 /** Azure DevOps connection, without the token. */
-export type AzureSettings = { organization: string; project: string; token_set: boolean };
+export type AzureSettings = {
+  organization: string;
+  project: string;
+  token_set: boolean;
+  /** Folders of the global `atreon-azure` agent skill; empty when not installed. */
+  skill_locations: string[];
+  /** Why saving could not write the skill. */
+  skill_error?: string;
+};
 
 export type Integrations = { azure_devops: AzureSettings | null };
 

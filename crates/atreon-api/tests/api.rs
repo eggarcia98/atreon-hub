@@ -1623,3 +1623,35 @@ async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
         .await;
     assert_eq!(s, 403, "{err}");
 }
+
+#[tokio::test]
+async fn azure_connection_installs_the_agent_skill() {
+    let server = start().await;
+    let home = server.tmp.path().join("skills-home");
+    let token = "a".repeat(52);
+    let settings = json!({"organization": "contoso", "project": "Web App", "pat": token});
+    let (s, body) = server.put("/integrations/azure-devops", settings).await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(
+        body["skill_locations"],
+        json!([
+            "~/.claude/skills/atreon-azure",
+            "~/.agents/skills/atreon-azure"
+        ])
+    );
+    let text = fs::read_to_string(home.join(".claude/skills/atreon-azure/SKILL.md")).unwrap();
+    assert!(text.contains("name: atreon-azure"), "{text}");
+    assert!(text.contains(" azure show"), "{text}");
+    assert!(!text.contains(&token), "the token never reaches the skill");
+
+    let (_, list) = server.get("/integrations").await;
+    let locations = list["azure_devops"]["skill_locations"].as_array().unwrap();
+    assert_eq!(locations.len(), 2, "{list}");
+
+    let (s, _) = server
+        .delete("/integrations/azure-devops", json!(null))
+        .await;
+    assert_eq!(s, 204);
+    assert!(!home.join(".claude/skills/atreon-azure").exists());
+    assert!(!home.join(".agents/skills/atreon-azure").exists());
+}

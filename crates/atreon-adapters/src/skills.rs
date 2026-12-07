@@ -664,6 +664,127 @@ fn remove_copy(dir: &Path) -> Result<(), SkillError> {
     }
 }
 
+/// First line of the body of a skill the hub writes and keeps up to date
+/// itself. Only skills that carry it are rewritten or removed.
+pub const MANAGED_MARKER: &str = "<!-- Managed by Atreon Hub: rewritten when the integration is saved and removed when it is removed. Edits made here are lost. -->";
+
+/// A skill the hub owns, such as the guide to `atreon azure`.
+#[derive(Debug, Clone)]
+pub struct ManagedSkill<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    /// Markdown after the front matter, without the marker.
+    pub body: &'a str,
+}
+
+/// The folders a managed skill goes to: Claude Code's and the shared
+/// `~/.agents/skills` (Codex), which OpenCode reads too.
+fn managed_roots(home: &Path, config_home: Option<&Path>) -> Vec<SkillRoot> {
+    let mut roots = skill_roots(home, config_home);
+    roots.truncate(2);
+    roots
+}
+
+/// Whether `dir` is a real folder whose `SKILL.md` carries the marker.
+fn is_managed(dir: &Path) -> bool {
+    let meta = std::fs::symlink_metadata(dir);
+    if !meta.is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    std::fs::read_to_string(dir.join("SKILL.md")).is_ok_and(|t| t.contains(MANAGED_MARKER))
+}
+
+/// Writes or rewrites a managed skill so Claude Code, Codex and OpenCode see
+/// it, and returns its directories as shown to the operator. A skill of the
+/// same name that the hub did not write is never replaced: nothing is
+/// written then.
+pub fn install_managed_skill(
+    home: &Path,
+    config_home: Option<&Path>,
+    skill: &ManagedSkill<'_>,
+) -> Result<Vec<String>, SkillError> {
+    let description = check_text(skill.description, skill.body)?;
+    let destinations = managed_roots(home, config_home);
+    // Every folder an agent reads, so a skill of the operator's with the
+    // same name, anywhere, is left alone.
+    let roots = skill_roots(home, config_home);
+    for root in &roots {
+        let dir = root.path.join(skill.name);
+        let ours = destinations.iter().any(|d| d.path == root.path) && is_managed(&dir);
+        if std::fs::symlink_metadata(&dir).is_ok() && !ours {
+            return Err(SkillError::Exists {
+                name: skill.name.to_owned(),
+                location: display(home, &dir),
+            });
+        }
+    }
+    if let Some(other) = scan(home, &roots)
+        .into_iter()
+        .find(|s| s.name == skill.name)
+        .and_then(|s| {
+            s.locations.into_iter().find(|l| {
+                !destinations
+                    .iter()
+                    .any(|d| *l == display(home, &d.path.join(skill.name)))
+            })
+        })
+    {
+        return Err(SkillError::Exists {
+            name: skill.name.to_owned(),
+            location: other,
+        });
+    }
+
+    let body = format!(
+        "{MANAGED_MARKER}\n\n{}",
+        skill.body.trim_start_matches(['\n', '\r'])
+    );
+    let text = compose(&[format!("name: {}", skill.name)], description, &body);
+    let mut out = Vec::new();
+    for root in &destinations {
+        let dir = root.path.join(skill.name);
+        std::fs::create_dir_all(&dir).map_err(|source| SkillError::Io {
+            path: dir.clone(),
+            source,
+        })?;
+        write_atomic(&dir.join("SKILL.md"), &text)?;
+        out.push(display(home, &dir));
+    }
+    Ok(out)
+}
+
+/// The directories of a managed skill the hub wrote, as shown to the
+/// operator.
+pub fn managed_skill_locations(home: &Path, config_home: Option<&Path>, name: &str) -> Vec<String> {
+    managed_roots(home, config_home)
+        .iter()
+        .map(|r| r.path.join(name))
+        .filter(|d| is_managed(d))
+        .map(|d| display(home, &d))
+        .collect()
+}
+
+/// Removes the copies of a managed skill that carry the marker and returns
+/// them. A folder with other files keeps them: only `SKILL.md` goes.
+pub fn remove_managed_skill(
+    home: &Path,
+    config_home: Option<&Path>,
+    name: &str,
+) -> Result<Vec<String>, SkillError> {
+    let mut out = Vec::new();
+    for root in managed_roots(home, config_home) {
+        let dir = root.path.join(name);
+        if !is_managed(&dir) {
+            continue;
+        }
+        let file = dir.join("SKILL.md");
+        std::fs::remove_file(&file).map_err(|source| SkillError::Io { path: file, source })?;
+        let _ = std::fs::remove_dir(&dir);
+        out.push(display(home, &dir));
+    }
+    Ok(out)
+}
+
 /// Replaces `path` with `text` through a temporary file in the same folder.
 fn write_atomic(path: &Path, text: &str) -> Result<(), SkillError> {
     let io = |source| SkillError::Io {
@@ -786,6 +907,65 @@ fn unquote(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_skill_is_written_rewritten_and_removed() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let skill = |body| ManagedSkill {
+            name: "atreon-azure",
+            description: "Use Azure DevOps",
+            body,
+        };
+        let locations = install_managed_skill(h, None, &skill("one")).unwrap();
+        assert_eq!(
+            locations,
+            [
+                "~/.claude/skills/atreon-azure",
+                "~/.agents/skills/atreon-azure"
+            ]
+        );
+        install_managed_skill(h, None, &skill("two")).unwrap();
+        let text = std::fs::read_to_string(h.join(".agents/skills/atreon-azure/SKILL.md")).unwrap();
+        assert!(text.contains(MANAGED_MARKER) && text.ends_with("two\n"));
+        assert_eq!(managed_skill_locations(h, None, "atreon-azure").len(), 2);
+        assert_eq!(
+            remove_managed_skill(h, None, "atreon-azure").unwrap().len(),
+            2
+        );
+        assert!(!h.join(".claude/skills/atreon-azure").exists());
+        assert!(managed_skill_locations(h, None, "atreon-azure").is_empty());
+    }
+
+    #[test]
+    fn managed_skill_never_replaces_the_operators() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let dir = h.join(".config/opencode/skills/atreon-azure");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: atreon-azure\ndescription: mine\n---\nmine\n",
+        )
+        .unwrap();
+        let skill = ManagedSkill {
+            name: "atreon-azure",
+            description: "Use Azure DevOps",
+            body: "x",
+        };
+        assert!(matches!(
+            install_managed_skill(h, None, &skill),
+            Err(SkillError::Exists { .. })
+        ));
+        assert!(!h.join(".claude/skills/atreon-azure").exists());
+        // Removing leaves it too.
+        assert!(
+            remove_managed_skill(h, None, "atreon-azure")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(dir.join("SKILL.md").exists());
+    }
 
     fn skill(dir: &Path, name: &str, body: &str) {
         let d = dir.join(name);

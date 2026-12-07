@@ -20,9 +20,10 @@ pub use codex::{Codex, CodexSession, TESTED_CODEX_VERSIONS};
 pub use opencode::{OpenCode, OpenCodeSession, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
 pub use skills::{
-    NewSkill, Skill, SkillChange, SkillCopy, SkillDetail, SkillError, SkillRoot, SkillUpdate,
-    add_skill, delete_skill, read_skill, scan as scan_skills, skill_destinations, skill_roots,
-    update_skill,
+    MANAGED_MARKER, ManagedSkill, NewSkill, Skill, SkillChange, SkillCopy, SkillDetail, SkillError,
+    SkillRoot, SkillUpdate, add_skill, delete_skill, install_managed_skill,
+    managed_skill_locations, read_skill, remove_managed_skill, scan as scan_skills,
+    skill_destinations, skill_roots, update_skill,
 };
 
 /// Whether `version` matches one of the tested version patterns.

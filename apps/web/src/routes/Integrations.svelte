@@ -63,7 +63,8 @@
       azure = await api.saveAzure(organization, project, pat.trim() || undefined);
       pat = '';
       editing = false;
-      notice = 'Saved.';
+      if (azure.skill_error) error = `Saved, but the agent skill was not written: ${azure.skill_error}`;
+      else notice = 'Saved. Agents can use the atreon-azure skill in new sessions.';
     });
   };
 
@@ -141,7 +142,19 @@
             <dt>Organization</dt><dd class="mono">{azure.organization}</dd>
             <dt>Project</dt><dd>{azure.project}</dd>
             <dt>Token</dt><dd><Icon name="lock" size={13} /> Saved</dd>
+            <dt>Agent skill</dt>
+            <dd class="skill">
+              {#if azure.skill_locations.length}
+                <span><code>atreon-azure</code> in {#each azure.skill_locations as l, i}{i ? ', ' : ''}<code>{l}</code>{/each}</span>
+              {:else}
+                <span class="warn">Not installed{azure.skill_error ? `: ${azure.skill_error}` : ''}. Save again to retry.</span>
+              {/if}
+            </dd>
           </dl>
+          <p class="hint">
+            The <code>atreon-azure</code> skill teaches Claude Code, Codex and OpenCode the <code>atreon azure</code>
+            commands. Ask an agent about a work item, for example <em>“read story 1234 with its tasks”</em>.
+          </p>
           <div class="buttons">
             <button disabled={busy} onclick={test}>Test connection</button>
             <button disabled={busy} onclick={edit}><Icon name="pencil" size={14} />Edit</button>
@@ -196,6 +209,14 @@
     display: flex;
     align-items: center;
     gap: 5px;
+  }
+
+  dd.skill {
+    flex-wrap: wrap;
+  }
+
+  .warn {
+    color: var(--danger);
   }
 
   .badge.ok {
