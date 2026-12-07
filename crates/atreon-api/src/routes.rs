@@ -111,7 +111,8 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
                 .put(files::write_file)
                 .layer(DefaultBodyLimit::max(FILE_BODY_LIMIT)),
         )
-        .route("/files/download", get(files::download))
+        .route("/files/download", post(files::download_link))
+        .route("/files/search", get(files::search))
         // The upload streams its body and enforces its own limit.
         .route(
             "/files/upload",
@@ -124,6 +125,9 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             auth::require_token,
         ))
         .route("/runs/{id}/terminal", get(terminal::upgrade))
+        // A one-time link made by POST /files/download; the browser opens it
+        // without the token, so it can save the file as it arrives.
+        .route("/files/download/{ticket}", get(files::download))
         .fallback(api_not_found);
 
     let app = Router::new().nest("/api/v1", api).with_state(state);

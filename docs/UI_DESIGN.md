@@ -41,11 +41,12 @@ One developer at a desk in daylight, often for hours, switching between a few ro
 
 ```text
 ┌─────────────────────────────────────────┬┬──────────────────────────────────────┐
-│ ← ⌂ [/srv/atreon/rooms/room-7/frontend]  ▦ ☰ ⟳ ││ ▤ …/room-7/frontend/src/app.ts ● Save │
+│ ← ⌂ [/srv/atreon/rooms/room-7/frontend] ☰ ▦ ↓ ⟳ ││ ▤ …/room-7/frontend/src/app.ts ● Save │
 ├─────────────────────────────────────────┤├──────────────────────────────────────┤
 │  ▭        ▭        ▤                    ││  1  import { … }                     │
 │  src      docs     README.md            ││  2                                   │
 ├─────────────────────────────────────────┤│                                      │
+│ ⌕ Search in frontend                    ││                                      │
 │ 3 items                                 ││                                      │
 └─────────────────────────────────────────┴┴──────────────────────────────────────┘
 ```
@@ -54,7 +55,9 @@ A Finder-like explorer for reading and editing files without a terminal. It star
 
 Two views: *List* (the default), with names and sizes, and *Icons*, a grid of medium icons (32 px) with names below. The view and the width of the folder pane are remembered in the browser. The line between the folder and the editor can be dragged left and right (text is not selected while dragging), or moved with the arrow keys when focused. The status bar shows the number of items and *Read-only* where files cannot be edited. Files show a code, text or plain page symbol; a shortcut or symbolic link has a small link mark.
 
-Files move between the server and the operator's computer. *Upload* (or dropping files on the folder) sends files to the open folder when it can be edited, one after another with progress, up to 512 MiB each; a file with the same name is replaced only after the operator confirms, and a dropped folder is skipped with a message. *Download* saves the selected file, or the open one from the editor header, through the browser; any file the explorer can open can be downloaded, including binary and large ones.
+Files move between the server and the operator's computer. Dropping files or folders from the computer on the folder pane uploads them to the open folder when it can be edited, keeping the dropped folders' structure, one file after another with progress, up to 512 MiB per file; if some already exist the operator is asked once whether to replace them or keep them. *Download* saves the selected file or folder, or the open folder when nothing is selected; a folder (or a whole room) comes as a ZIP archive. The browser saves the download as it arrives.
+
+The search field at the bottom looks for names, as you type, in the open folder and everything below it; results show where they are, and open like any entry. In Home and the rooms list it filters what is shown.
 
 The editor on the right is CodeMirror 6 in the app's light colours, with highlighting for JavaScript, TypeScript, Rust, HTML (also used for Svelte and Vue), CSS, JSON, Markdown, Python, YAML and TOML, loaded on first use. The header shows the file's full path, a dot while there are unsaved changes, a *Read-only* badge where editing is not allowed, *Preview* for Markdown and *Save* (also Ctrl+S or Cmd+S). Opening another file, reloading or closing the browser tab with unsaved changes asks first; the open file and its unsaved text survive a visit to another place. If the file changed on disk since it was opened, saving is refused and a notice offers *Reload*.
 
@@ -95,7 +98,7 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 - Session activity is judged from terminal timing only (see `GET /activity`): output within 0.4 s of a keystroke or resize counts as an echo, output in the last 3 s as working, and output before the first keystroke (the welcome screen) never needs review. An agent that redraws a spinner while waiting, or prints nothing while thinking, can be shown wrongly. The server never reads the output for this.
 - Pull requests are read with `gh pr list` as the service user, once a minute. Without `gh`, or for repositories without a GitHub remote, none are shown; a signed-out `gh` shows a note in the left panel.
 
-- The file explorer cannot delete or rename files or create folders, uploads files one at a time (no folders) up to 512 MiB each, opens text files up to 2 MiB only, and treats any file that is not UTF-8 (or has a NUL byte near its start) as binary. `.git` is hidden, room `.atreon/` folders are read-only, and in the agents' configuration only the files listed in [the file explorer boundaries](ARCHITECTURE.md#file-explorer-boundaries) are shown, without credential-like names. Symlinks that lead out of their folder are not listed. Folders that are not part of a room or of the agents' configuration (such as a future instance-wide folder) cannot be opened yet. Saving replaces the file (a new inode), which breaks hard links.
+- The file explorer cannot delete or rename files or create empty folders (empty folders in an upload are skipped), uploads files one at a time up to 512 MiB each, downloads folders as uncompressed ZIP archives up to 60,000 entries and 3.5 GiB, searches by name only (not content), opens text files up to 2 MiB only, and treats any file that is not UTF-8 (or has a NUL byte near its start) as binary. `.git` is hidden, room `.atreon/` folders are read-only, and in the agents' configuration only the files listed in [the file explorer boundaries](ARCHITECTURE.md#file-explorer-boundaries) are shown, without credential-like names. Symlinks that lead out of their folder are not listed. Folders that are not part of a room or of the agents' configuration (such as a future instance-wide folder) cannot be opened yet. Saving replaces the file (a new inode), which breaks hard links.
 - There is no dark theme for the interface yet; only the terminals are dark.
 - On a light terminal some agent colours can be hard to read; switch back to dark or set the agent's own theme (for example `/theme` in Claude Code). OpenCode cannot use a light terminal.
 - The design has not been verified with automated screenshots: the development host has no browser.

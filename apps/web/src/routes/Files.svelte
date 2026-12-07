@@ -54,6 +54,7 @@
     errorMessage,
     uploadFile,
     type FileEntry,
+    type FileSearch,
     type FilePlaces,
     type Folder,
   } from '../lib/api';
@@ -67,18 +68,24 @@
   let loading = $state(false);
   let slow = $state(false);
   let folderError = $state('');
-  let selectedName = $state<string | null>(null);
+  /** The selected file or folder, as an absolute path. */
+  let selected = $state<string | null>(null);
   let view = $state<'list' | 'grid'>(localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list');
   let width = $state(Number(localStorage.getItem(WIDTH_KEY)) || 420);
   let resizing = $state(false);
   let layout = $state<HTMLDivElement>();
 
   // Transfers between this computer and the server.
-  let picker = $state<HTMLInputElement>();
   let dragging = $state(false);
   let upload = $state<{ name: string; index: number; count: number; fraction: number } | null>(null);
   let notice = $state('');
   let downloading = $state(false);
+
+  // Search under the open folder.
+  let query = $state('');
+  let results = $state<FileSearch | null>(null);
+  let searching = $state(false);
+  let searchTimer = 0;
 
   let editorError = $state('');
   let fileError = $state('');
@@ -114,7 +121,8 @@
       folder = got;
       doc.folder = got.path;
       address = got.path;
-      selectedName = null;
+      selected = null;
+      clearSearch();
     } catch (e) {
       folderError = errorMessage(e);
       // Keep the folder on screen and the typed address, to fix it.
@@ -139,30 +147,44 @@
   }
 
   function select(e: FileEntry) {
-    selectedName = e.name;
+    selected = entryPath(e);
     if (e.kind === 'file') open(entryPath(e));
   }
 
-  const selectedEntry = $derived(folder?.entries.find((e) => e.name === selectedName) ?? null);
+  // Home and the list of rooms are listings, not folders: nothing there can
+  // be downloaded, and search only filters what is shown.
+  const isListing = (path: string | undefined) =>
+    !!places && (path === places.home || path === places.rooms);
+  const downloadTarget = $derived(selected ?? folder?.path ?? null);
+  const canDownload = $derived(!!downloadTarget && !isListing(downloadTarget) && !downloading);
   const canUpload = $derived(!!folder?.writable && !upload);
 
+  type Upload = { file: File; name: string };
+
   /** Sends files to the open folder, one after another. */
-  async function sendFiles(files: File[]) {
+  async function sendFiles(files: Upload[]) {
     if (!folder || !folder.writable || files.length === 0) return;
     const dir = folder.path;
     folderError = '';
     notice = '';
     let done = 0;
+    // Asked once per upload: replace existing files, or keep them.
+    let replace: boolean | null = null;
     try {
       for (const [index, f] of files.entries()) {
         upload = { name: f.name, index, count: files.length, fraction: 0 };
         const progress = (fraction: number) => upload && (upload.fraction = fraction);
         try {
-          await uploadFile(dir, f, false, progress);
+          await uploadFile(dir, f.name, f.file, false, progress);
         } catch (e) {
           if (!(e instanceof ApiError && e.code === 'file_exists')) throw e;
-          if (!confirm(`${f.name} already exists in this folder. Replace it?`)) continue;
-          await uploadFile(dir, f, true, progress);
+          replace ??= confirm(
+            files.length === 1
+              ? `${f.name} already exists in this folder. Replace it?`
+              : `${f.name} already exists. Replace the files that already exist? Cancel keeps them and uploads only the new ones.`,
+          );
+          if (!replace) continue;
+          await uploadFile(dir, f.name, f.file, true, progress);
           if (file?.path === join(dir, f.name)) open(file.path, true);
         }
         done++;
@@ -176,11 +198,22 @@
     }
   }
 
-  function picked(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const files = [...(input.files ?? [])];
-    input.value = '';
-    sendFiles(files);
+  /** Every file under a dropped entry, with its path from the drop. */
+  async function filesOf(entry: FileSystemEntry, base = ''): Promise<Upload[]> {
+    const name = base + entry.name;
+    if (entry.isFile) {
+      const f = await new Promise<File>((ok, fail) => (entry as FileSystemFileEntry).file(ok, fail));
+      return [{ file: f, name }];
+    }
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    const out: Upload[] = [];
+    // readEntries returns the children in batches, then an empty one.
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((ok, fail) => reader.readEntries(ok, fail));
+      if (batch.length === 0) break;
+      for (const child of batch) out.push(...(await filesOf(child, `${name}/`)));
+    }
+    return out;
   }
 
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
@@ -197,19 +230,76 @@
     e.preventDefault();
     dragging = false;
     if (!canUpload) return;
-    // Only files are uploaded; a dropped folder is skipped and named.
-    const files: File[] = [];
-    const folders: string[] = [];
+    // The entries must be taken now: the drop's data is gone after it.
+    const entries: FileSystemEntry[] = [];
+    const plain: Upload[] = [];
     for (const item of e.dataTransfer?.items ?? []) {
       if (item.kind !== 'file') continue;
       const entry = item.webkitGetAsEntry?.();
       const f = item.getAsFile();
-      if (entry?.isDirectory) folders.push(entry.name);
-      else if (f) files.push(f);
+      if (entry) entries.push(entry);
+      else if (f) plain.push({ file: f, name: f.name });
     }
-    sendFiles(files).then(() => {
-      if (folders.length) folderError = `Folders are not uploaded: ${folders.join(', ')}. Upload the files inside them.`;
-    });
+    Promise.all(entries.map((entry) => filesOf(entry)))
+      .then((found) => sendFiles([...plain, ...found.flat()]))
+      .catch((err) => (folderError = `The dropped files could not be read: ${errorMessage(err)}`));
+  }
+
+  // Search: under the open folder, as you type. In Home and the rooms list
+  // it filters what is shown.
+  function clearSearch() {
+    clearTimeout(searchTimer);
+    query = '';
+    results = null;
+    searching = false;
+  }
+
+  function onSearch() {
+    clearTimeout(searchTimer);
+    const q = query.trim();
+    if (!q || !folder || isListing(folder.path)) {
+      results = null;
+      searching = false;
+      return;
+    }
+    searching = true;
+    const dir = folder.path;
+    searchTimer = window.setTimeout(async () => {
+      try {
+        const got = await api.searchFiles(dir, q);
+        if (query.trim() === q && folder?.path === dir) results = got;
+      } catch (e) {
+        folderError = errorMessage(e);
+      } finally {
+        if (query.trim() === q) searching = false;
+      }
+    }, 250);
+  }
+
+  const shownEntries = $derived.by(() => {
+    if (!folder) return [];
+    const q = query.trim().toLowerCase();
+    if (!q || !isListing(folder.path)) return folder.entries;
+    return folder.entries.filter((e) => (e.label ?? e.name).toLowerCase().includes(q));
+  });
+  const searchActive = $derived(!!query.trim() && !!folder && !isListing(folder.path));
+
+  /** Where a hit is, relative to the open folder. */
+  function hitDir(path: string): string {
+    const base = folder ? join(folder.path, '') : '';
+    const rel = path.startsWith(base) ? path.slice(base.length) : path;
+    const cut = rel.lastIndexOf('/');
+    return cut < 0 ? '' : rel.slice(0, cut);
+  }
+
+  function pickHit(h: FileSearch['hits'][number]) {
+    selected = h.path;
+    if (h.kind === 'file') open(h.path);
+  }
+
+  function openHit(h: FileSearch['hits'][number]) {
+    if (h.kind === 'dir') go(h.path);
+    else open(h.path);
   }
 
   async function download(path: string) {
@@ -416,7 +506,14 @@
 <svelte:window {onkeydown} {onbeforeunload} />
 
 <div class="files" class:resizing bind:this={layout} style:--browser="{width}px">
-  <section class="browser" aria-label="Folder">
+  <!-- Dropping files or folders from the computer uploads them here. -->
+  <section
+    class="browser"
+    aria-label="Folder"
+    ondragover={dragOver}
+    ondragleave={(e) => !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node) && (dragging = false)}
+    ondrop={drop}
+  >
     <div class="toolbar">
       <button class="icon" title="Back to the containing folder (Alt+Left)" aria-label="Back to the containing folder" disabled={!folder?.parent} onclick={up}>
         <Icon name="arrow-left" size={15} />
@@ -444,26 +541,16 @@
       </div>
       <button
         class="icon"
-        title={folder?.writable ? 'Upload files to this folder (or drop them here)' : 'This folder is read-only'}
-        aria-label="Upload files"
-        disabled={!canUpload}
-        onclick={() => picker?.click()}
-      >
-        <Icon name="upload" size={15} />
-      </button>
-      <button
-        class="icon"
-        title={selectedEntry?.kind === 'file' ? `Download ${selectedEntry.name}` : 'Select a file to download it'}
-        aria-label="Download the selected file"
-        disabled={selectedEntry?.kind !== 'file' || downloading}
-        onclick={() => selectedEntry && download(entryPath(selectedEntry))}
+        title={canDownload ? `Download ${downloadTarget?.split('/').pop()}${selected ? '' : ' (this folder)'}; folders come as ZIP` : 'Open a room or a folder inside one to download it'}
+        aria-label="Download"
+        disabled={!canDownload}
+        onclick={() => downloadTarget && download(downloadTarget)}
       >
         <Icon name="download" size={15} />
       </button>
       <button class="icon" title="Refresh" aria-label="Refresh" disabled={!folder || loading} onclick={refresh}>
         <Icon name="refresh" size={14} />
       </button>
-      <input bind:this={picker} type="file" multiple hidden onchange={picked} />
     </div>
 
     {#if upload}
@@ -483,29 +570,50 @@
       </div>
     {/if}
 
-    <!-- Dropping files from the computer uploads them to this folder. -->
     <div
       class="entries"
       class:grid={view === 'grid'}
       class:dropping={dragging}
       aria-busy={loading}
       role="list"
-      ondragover={dragOver}
-      ondragleave={() => (dragging = false)}
-      ondrop={drop}
     >
       {#if loading && !folder}
         <p class="empty"><span class="spinner"></span>{slow ? 'Still loading…' : 'Loading…'}</p>
+      {:else if folder && searchActive}
+        {#if results}
+          {#each results.hits as h (h.path)}
+            <button
+              type="button"
+              class="entry"
+              class:selected={selected === h.path || file?.path === h.path}
+              title={h.path}
+              onclick={() => pickHit(h)}
+              ondblclick={() => h.kind === 'dir' && openHit(h)}
+              onkeydown={(k) => k.key === 'Enter' && openHit(h)}
+            >
+              <span class="ico" class:dir={h.kind === 'dir'}>
+                <Icon name={h.kind === 'dir' ? 'folder' : fileIcon(h.name)} size={view === 'grid' ? 32 : 15} />
+              </span>
+              <span class="name">{h.name}{#if view === 'list' && hitDir(h.path)}<span class="in">{hitDir(h.path)}</span>{/if}</span>
+              {#if view === 'list'}<span class="size">{h.size !== null ? size(h.size) : ''}</span>{/if}
+            </button>
+          {:else}
+            <p class="empty">{searching ? 'Searching…' : 'Nothing found in this folder.'}</p>
+          {/each}
+          {#if results.truncated}<p class="empty">Only the first results are shown; type more of the name.</p>{/if}
+        {:else}
+          <p class="empty"><span class="spinner"></span>Searching…</p>
+        {/if}
       {:else if folder}
         {#if loading && slow}<p class="empty"><span class="spinner"></span>Still loading…</p>{/if}
         {#if view === 'list'}
           <div class="row head" aria-hidden="true"><span>Name</span><span class="size">Size</span></div>
         {/if}
-        {#each folder.entries as e (e.name)}
+        {#each shownEntries as e (e.name)}
           <button
             type="button"
             class="entry"
-            class:selected={selectedName === e.name || (e.kind === 'file' && file?.path === entryPath(e))}
+            class:selected={selected === entryPath(e) || (e.kind === 'file' && file?.path === entryPath(e))}
             title={e.label ? `${e.label}\n${entryPath(e)}` : entryPath(e)}
             onclick={() => select(e)}
             ondblclick={() => e.kind === 'dir' && activate(e)}
@@ -519,15 +627,33 @@
             {#if view === 'list'}<span class="size">{e.size !== null ? size(e.size) : ''}</span>{/if}
           </button>
         {:else}
-          <p class="empty">This folder is empty.</p>
+          <p class="empty">{query.trim() ? 'Nothing matches.' : 'This folder is empty.'}</p>
         {/each}
         {#if folder.truncated}<p class="empty">Only the first 5,000 entries are shown.</p>{/if}
       {/if}
     </div>
 
     {#if folder}
+      <div class="search">
+        <Icon name="search" size={13} />
+        <input
+          type="search"
+          bind:value={query}
+          oninput={onSearch}
+          onkeydown={(k) => k.key === 'Escape' && clearSearch()}
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Search in this folder"
+          placeholder="Search in {folder.path.split('/').pop() || '/'}"
+        />
+        {#if searching}<span class="spinner"></span>{/if}
+      </div>
       <div class="status">
-        <span>{folder.entries.length} item{folder.entries.length === 1 ? '' : 's'}</span>
+        {#if searchActive && results}
+          <span>{results.hits.length}{results.truncated ? '+' : ''} found</span>
+        {:else}
+          <span>{shownEntries.length} item{shownEntries.length === 1 ? '' : 's'}</span>
+        {/if}
         {#if !folder.writable}<span class="ro"><Icon name="lock" size={11} />Read-only</span>{/if}
       </div>
     {/if}
@@ -571,14 +697,6 @@
               <Icon name="eye" size={14} />Preview
             </button>
           {/if}
-          <button
-            class="ghost small"
-            title="Download this file to your computer"
-            disabled={downloading}
-            onclick={() => file && download(file.path)}
-          >
-            <Icon name="download" size={14} />Download
-          </button>
           {#if file.writable}
             <button
               class="primary small"
@@ -810,6 +928,30 @@
     margin: 10px 8px;
     color: var(--ink-3);
     font-size: var(--fs-sm);
+  }
+
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 8px 0 10px;
+    border-top: 1px solid var(--line);
+    color: var(--ink-3);
+  }
+
+  .search input {
+    flex: 1;
+    min-width: 0;
+    height: 26px;
+    padding: 0 8px;
+    font-size: var(--fs-sm);
+  }
+
+  .name .in {
+    margin-left: 8px;
+    color: var(--ink-3);
+    font-size: var(--fs-xs);
   }
 
   .status {

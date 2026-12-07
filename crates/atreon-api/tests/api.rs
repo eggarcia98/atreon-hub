@@ -1724,7 +1724,6 @@ async fn the_file_explorer_uploads_and_downloads_files() {
         (room_dir.join(".atreon"), "x.txt", 403),
         (room_dir.clone(), "x.txt", 403),
         (worktree.clone(), ".git", 403),
-        (worktree.clone(), "a/b", 422),
         (worktree.clone(), "..", 422),
     ] {
         let (s, body) = upload(&dir, name, false, b"x".to_vec()).await;
@@ -1738,16 +1737,32 @@ async fn the_file_explorer_uploads_and_downloads_files() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
 
-    let r = server
-        .http
-        .get(server.url(&format!(
-            "/files/download?path={}",
-            q(&worktree.join("logo one.bin"))
-        )))
-        .bearer_auth(&server.token)
-        .send()
-        .await
-        .unwrap();
+    // Files may name subfolders, which are created; they keep the rules.
+    let (s, body) = upload(&worktree, "assets/img/a.txt", false, b"a".to_vec()).await;
+    assert_eq!(s, 201, "{body}");
+    assert_eq!(
+        fs::read_to_string(worktree.join("assets/img/a.txt")).unwrap(),
+        "a"
+    );
+    let (s, _) = upload(&worktree, "assets/.git/x", false, b"x".to_vec()).await;
+    assert_eq!(s, 403);
+    let (s, _) = upload(&worktree, "assets/../x", false, b"x".to_vec()).await;
+    assert_eq!(s, 422);
+
+    // A download is a one-time link fetched without the token.
+    let server = &server;
+    let link = |path: std::path::PathBuf| async move {
+        server
+            .post(
+                "/files/download",
+                json!({ "path": path.display().to_string() }),
+            )
+            .await
+    };
+    let (s, body) = link(worktree.join("logo one.bin")).await;
+    assert_eq!(s, 200, "{body}");
+    let url = format!("http://{}{}", server.addr, body["url"].as_str().unwrap());
+    let r = server.http.get(&url).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 200);
     let disposition = r.headers()["content-disposition"]
         .to_str()
@@ -1758,14 +1773,75 @@ async fn the_file_explorer_uploads_and_downloads_files() {
         "{disposition}"
     );
     assert_eq!(r.bytes().await.unwrap().to_vec(), bytes);
+    let again = server.http.get(&url).send().await.unwrap();
+    assert_eq!(again.status().as_u16(), 404);
 
-    let (s, _) = server
+    let (s, _) = link(worktree.join(".git/config")).await;
+    assert_eq!(s, 403);
+    let (s, _) = link(server.tmp.path().join("root/rooms")).await;
+    assert_eq!(s, 422);
+
+    // A folder comes as a ZIP archive, without `.git`.
+    let (s, body) = link(worktree.clone()).await;
+    assert_eq!(s, 200, "{body}");
+    let url = format!("http://{}{}", server.addr, body["url"].as_str().unwrap());
+    let zip = server
+        .http
+        .get(&url)
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(&zip[..4], b"PK\x03\x04");
+    assert_eq!(&zip[zip.len() - 22..zip.len() - 18], b"PK\x05\x06");
+    let text = String::from_utf8_lossy(&zip);
+    assert!(text.contains("frontend/assets/img/a.txt"));
+    assert!(text.contains("frontend/README.md"));
+    assert!(!text.contains("frontend/.git"));
+    let saved = server.tmp.path().join("frontend.zip");
+    fs::write(&saved, &zip).unwrap();
+    if let Ok(out) = std::process::Command::new("python3")
+        .args(["-c", "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(z.read('frontend/assets/img/a.txt').decode())"])
+        .arg(&saved)
+        .output()
+    {
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "a", "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    // A whole room, too.
+    let (s, body) = link(room_dir.clone()).await;
+    assert_eq!(s, 200, "{body}");
+    let url = format!("http://{}{}", server.addr, body["url"].as_str().unwrap());
+    let zip = server
+        .http
+        .get(&url)
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&zip).contains(&format!("room-{room}/frontend/README.md")));
+
+    // Search looks under the folder only.
+    let (s, body) = server
         .get(&format!(
-            "/files/download?path={}",
-            q(&worktree.join(".git/config"))
+            "/files/search?path={}&q=A.TX",
+            q(&worktree.join("assets"))
         ))
         .await;
-    assert_eq!(s, 403);
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(
+        body["hits"][0]["path"],
+        worktree.join("assets/img/a.txt").display().to_string()
+    );
+    assert_eq!(body["hits"].as_array().unwrap().len(), 1);
+    let (_, body) = server
+        .get(&format!("/files/search?path={}&q=config", q(&worktree)))
+        .await;
+    assert_eq!(body["hits"], json!([]), "{body}");
 }
 
 #[tokio::test]

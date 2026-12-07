@@ -561,6 +561,9 @@ export const api = {
   readFile: (path: string) =>
     request<FileData>('GET', `/files/file?${new URLSearchParams({ path })}`, undefined, QUICK_TIMEOUT_MS),
   /** Fails with 409 `file_changed` when the file is no longer `version`. */
+  /** Files and folders under `path` whose name contains `q`. */
+  searchFiles: (path: string, q: string) =>
+    request<FileSearch>('GET', `/files/search?${new URLSearchParams({ path, q })}`),
   writeFile: (path: string, version: string, content: string) =>
     request<{ version: string; size: number }>('PUT', '/files/file', { path, version, content }),
 };
@@ -584,6 +587,12 @@ export type FileEntry = {
   label?: string;
 };
 
+export type FileSearch = {
+  hits: { path: string; name: string; kind: 'dir' | 'file'; size: number | null }[];
+  /** The search stopped early; there may be more. */
+  truncated: boolean;
+};
+
 export type Folder = {
   path: string;
   /** The folder above, while it is still in the explorer. */
@@ -601,40 +610,36 @@ export type FileData = {
   writable: boolean;
 };
 
-/** Saves a file from the server to this computer, through the browser. */
+/**
+ * Saves a file, or a folder as a ZIP archive, from the server to this
+ * computer. The server checks it and returns a one-time link, which the
+ * browser downloads as it arrives.
+ */
 export async function downloadFile(path: string): Promise<void> {
-  const res = await fetch(`/api/v1/files/download?${new URLSearchParams({ path })}`, {
-    headers: { Authorization: `Bearer ${currentToken()}` },
-  }).catch((e) => {
-    throw new ApiError(0, 'network', `Could not reach the server (${e instanceof Error ? e.message : e}).`);
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, data?.error?.code ?? 'http_error', data?.error?.message ?? res.statusText);
-  }
-  const url = URL.createObjectURL(await res.blob());
+  const { url } = await request<{ url: string }>('POST', '/files/download', { path });
   const a = document.createElement('a');
   a.href = url;
-  a.download = path.split('/').pop() || 'download';
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /**
- * Sends a file from this computer to a folder on the server. Fails with 409
- * `file_exists` when a file of that name exists and `replace` is false.
+ * Sends a file from this computer to a folder on the server, at `name`,
+ * which may include subfolders (`assets/logo.png`); missing ones are
+ * created. Fails with 409 `file_exists` when the file exists and `replace`
+ * is false.
  */
 export function uploadFile(
   dir: string,
+  name: string,
   file: File,
   replace: boolean,
   onProgress?: (fraction: number) => void,
 ): Promise<{ path: string; size: number }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const query = new URLSearchParams({ dir, name: file.name, replace: String(replace) });
+    const query = new URLSearchParams({ dir, name, replace: String(replace) });
     xhr.open('POST', `/api/v1/files/upload?${query}`);
     xhr.setRequestHeader('Authorization', `Bearer ${currentToken()}`);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');

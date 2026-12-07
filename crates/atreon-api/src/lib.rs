@@ -8,6 +8,7 @@
 //!
 //! See `docs/ARCHITECTURE.md` ("Connection and trust").
 
+mod archive;
 mod auth;
 mod dto;
 mod error;

@@ -30,10 +30,16 @@
 //!   keeps its mode, and only succeeds when the file still has the version
 //!   the client loaded.
 //! - Any file that can be read can be downloaded, whatever its size or
-//!   kind. Uploads go to folders that can be edited, up to
-//!   [`MAX_UPLOAD_BYTES`]: the body is written to a temporary file in the
-//!   target folder and then linked in, so an existing file is replaced only
-//!   when the client asks for it. Files are never deleted or renamed.
+//!   kind, and a folder (or a whole room) as a ZIP archive with the same
+//!   rules (see [`crate::archive`]). A download is asked for with the token
+//!   and then fetched once, within a minute, through a random link, so the
+//!   browser saves it as it arrives.
+//! - Uploads go to folders that can be edited, up to [`MAX_UPLOAD_BYTES`]
+//!   per file; a file may name subfolders, which are created. The body is
+//!   written to a temporary file in the target folder and then linked in,
+//!   so an existing file is replaced only when the client asks for it.
+//!   Files are never deleted or renamed.
+//! - Search looks for names under a folder, with the same rules.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -41,6 +47,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use atreon_core::RoomId;
 use axum::Json;
@@ -48,6 +55,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
+use crate::archive;
 use crate::routes::{blocking, repo_id};
 use crate::state::StateInner;
 use crate::{ApiError, AppState};
@@ -156,7 +164,7 @@ pub(crate) fn is_secret_name(name: &str) -> bool {
 
 impl Root {
     /// Whether `name`, `depth` levels below the root, may be shown.
-    fn shows(&self, name: &str, depth: usize) -> bool {
+    pub(crate) fn shows(&self, name: &str, depth: usize) -> bool {
         if self.hide_git && name == ".git" {
             return false;
         }
@@ -171,7 +179,7 @@ impl Root {
         true
     }
 
-    fn canonical_base(&self) -> Result<PathBuf, FileError> {
+    pub(crate) fn canonical_base(&self) -> Result<PathBuf, FileError> {
         let base = fs::canonicalize(&self.base).map_err(|e| io_error(&self.base, &e))?;
         if !base.is_dir() {
             return Err(FileError::NotFound(format!(
@@ -184,7 +192,7 @@ impl Root {
 
     /// Checks that `canonical`, a resolved path, is inside the root and that
     /// every name on the way may be shown.
-    fn check_resolved(&self, base: &Path, canonical: &Path) -> Result<(), FileError> {
+    pub(crate) fn check_resolved(&self, base: &Path, canonical: &Path) -> Result<(), FileError> {
         let rel = canonical
             .strip_prefix(base)
             .map_err(|_| FileError::Forbidden("the path leaves its root through a link".into()))?;
@@ -970,34 +978,203 @@ pub(crate) async fn write_file(
 // ---------------------------------------------------------------------------
 // Download and upload
 
-pub(crate) async fn download(
-    State(state): State<AppState>,
-    Query(q): Query<Location>,
-) -> Result<axum::response::Response, ApiError> {
-    let (file, size, name) = blocking(&state, move |inner| {
-        let (root, rel) = file_place(inner, &q.path)?;
-        let path = root.resolve(&rel)?;
-        if path.is_dir() {
-            return Err(FileError::Invalid(format!("{rel} is a folder")).into());
+/// What a download link serves.
+enum Plan {
+    File {
+        path: PathBuf,
+        name: String,
+    },
+    Zip {
+        name: String,
+        items: Vec<archive::Item>,
+    },
+}
+
+/// Download links not yet used, by random ID; each lives a minute and
+/// serves once. They name what was checked when the link was made.
+static TICKETS: Mutex<Vec<(String, Instant, Plan)>> = Mutex::new(Vec::new());
+const TICKET_TTL: Duration = Duration::from_secs(60);
+
+/// The folders under `path` and the names they get, for a folder download
+/// or a search: a folder inside a worktree, `.atreon` or agent folder, or
+/// a whole room. `prefix` turns each folder's shown path into the names.
+fn folder_sources(
+    inner: &StateInner,
+    path: &Path,
+) -> Result<Vec<(Root, String, PathBuf)>, ApiError> {
+    match locate(inner, path)? {
+        Place::In(root, rel, base) => {
+            guard(inner, &root, &rel)?;
+            let shown = if rel.is_empty() {
+                base
+            } else {
+                base.join(&rel)
+            };
+            Ok(vec![(root, rel, shown)])
         }
-        let (file, meta) = open_checked(&path)?;
-        let name = rel.rsplit('/').next().unwrap_or("download").to_owned();
-        Ok((file, meta.len(), name))
-    })
-    .await?;
-    let file = tokio::fs::File::from_std(file);
-    let stream = futures_util::stream::unfold(Some(file), |file| async move {
-        use tokio::io::AsyncReadExt;
-        let mut file = file?;
-        let mut buf = vec![0u8; 64 * 1024];
-        match file.read(&mut buf).await {
-            Ok(0) => None,
-            Ok(n) => {
-                buf.truncate(n);
-                Some((Ok::<_, io::Error>(buf), Some(file)))
+        Place::Room(room) => {
+            let ws = inner.workspace();
+            let record = ws.room(room)?;
+            let dir = ws.root().rooms_dir().join(room.dir_name());
+            let mut out: Vec<_> = record
+                .members
+                .iter()
+                .map(|m| {
+                    (
+                        worktree_root(ws.worktree_path(room, &m.repo_id)),
+                        String::new(),
+                        dir.join(m.repo_id.as_str()),
+                    )
+                })
+                .filter(|(r, _, _)| is_real_dir(&r.base))
+                .collect();
+            if is_real_dir(&ws.private_dir(room)) {
+                out.push((
+                    private_root(ws.private_dir(room)),
+                    String::new(),
+                    dir.join(".atreon"),
+                ));
             }
-            Err(e) => Some((Err(e), None)),
+            Ok(out)
         }
+        Place::Home | Place::Rooms => Err(FileError::Invalid(
+            "open a room or a folder inside one; this listing cannot be downloaded or searched"
+                .into(),
+        )
+        .into()),
+    }
+}
+
+fn plan_download(inner: &StateInner, raw: &str) -> Result<Plan, ApiError> {
+    let path = normalize(raw, &inner.tools.home)?;
+    let top = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "download".into());
+    if let Place::In(root, rel, _) = locate(inner, &path)?
+        && !rel.is_empty()
+    {
+        guard(inner, &root, &rel)?;
+        let resolved = root.resolve(&rel)?;
+        if !resolved.is_dir() {
+            open_checked(&resolved)?;
+            return Ok(Plan::File {
+                path: resolved,
+                name: top,
+            });
+        }
+    }
+    let forbidden = forbidden(inner);
+    let mut items = Vec::new();
+    let mut visit = archive::collect_into(&mut items, &archive::ARCHIVE_LIMITS);
+    for (root, rel, shown) in folder_sources(inner, &path)? {
+        let sub = shown.strip_prefix(&path).unwrap_or(Path::new(""));
+        let mut prefix = format!("{top}/");
+        if !sub.as_os_str().is_empty() {
+            prefix.push_str(&format!("{}/", sub.display()));
+            visit(archive::Item {
+                name: prefix.clone(),
+                path: None,
+                size: 0,
+                mode: 0o755,
+                modified: std::time::SystemTime::now(),
+            })?;
+        }
+        archive::walk(&root, &rel, &prefix, &forbidden, &mut visit)?;
+    }
+    drop(visit);
+    items.insert(
+        0,
+        archive::Item {
+            name: format!("{top}/"),
+            path: None,
+            size: 0,
+            mode: 0o755,
+            modified: std::time::SystemTime::now(),
+        },
+    );
+    Ok(Plan::Zip {
+        name: format!("{top}.zip"),
+        items,
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct DownloadLinkDto {
+    /// Fetch it once, within a minute, without the token.
+    pub(crate) url: String,
+}
+
+/// Checks a file or folder and returns a one-time link that serves it.
+pub(crate) async fn download_link(
+    State(state): State<AppState>,
+    Json(q): Json<Location>,
+) -> Result<Json<DownloadLinkDto>, ApiError> {
+    let plan = blocking(&state, move |inner| plan_download(inner, &q.path)).await?;
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).map_err(|e| ApiError::internal(e.to_string()))?;
+    let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let mut tickets = TICKETS.lock().unwrap_or_else(|p| p.into_inner());
+    tickets.retain(|(_, made, _)| made.elapsed() < TICKET_TTL);
+    if tickets.len() >= 64 {
+        tickets.remove(0);
+    }
+    tickets.push((id.clone(), Instant::now(), plan));
+    Ok(Json(DownloadLinkDto {
+        url: format!("/api/v1/files/download/{id}"),
+    }))
+}
+
+/// Serves a download link once. It needs no token: the link is the proof.
+pub(crate) async fn download(
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<axum::response::Response, ApiError> {
+    let plan = {
+        let mut tickets = TICKETS.lock().unwrap_or_else(|p| p.into_inner());
+        tickets.retain(|(_, made, _)| made.elapsed() < TICKET_TTL);
+        let at = tickets
+            .iter()
+            .position(|(t, _, _)| *t == id)
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "not_found",
+                    "this download link was used or has expired; download again",
+                )
+            })?;
+        tickets.remove(at).2
+    };
+    let name = match &plan {
+        Plan::File { name, .. } | Plan::Zip { name, .. } => name.clone(),
+    };
+    let (tx, rx) = tokio::sync::mpsc::channel::<io::Result<Vec<u8>>>(8);
+    let len = match plan {
+        Plan::File { path, .. } => {
+            let (file, meta) = tokio::task::spawn_blocking(move || open_checked(&path))
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))??;
+            let size = meta.len();
+            tokio::task::spawn_blocking(move || {
+                let mut sink = ChunkSink::new(tx);
+                let r = io::copy(&mut file.take(size), &mut sink).and_then(|_| sink.flush());
+                if let Err(e) = r {
+                    sink.fail(e);
+                }
+            });
+            Some(size)
+        }
+        Plan::Zip { items, .. } => {
+            tokio::task::spawn_blocking(move || {
+                let mut sink = ChunkSink::new(tx);
+                if let Err(e) = archive::write_zip(&items, &mut sink) {
+                    sink.fail(e);
+                }
+            });
+            None
+        }
+    };
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|chunk| (chunk, rx))
     });
     let disposition = format!(
         "attachment; filename=\"{}\"; filename*=UTF-8''{}",
@@ -1007,14 +1184,154 @@ pub(crate) async fn download(
         ),
         percent_encode(&name)
     );
-    axum::response::Response::builder()
-        .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
-        .header(axum::http::header::CONTENT_LENGTH, size)
+    let mut response = axum::response::Response::builder()
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            if len.is_none() {
+                "application/zip"
+            } else {
+                "application/octet-stream"
+            },
+        )
         .header(axum::http::header::CONTENT_DISPOSITION, disposition)
         .header("X-Content-Type-Options", "nosniff")
-        .header(axum::http::header::CACHE_CONTROL, "no-store")
+        .header(axum::http::header::CACHE_CONTROL, "no-store");
+    if let Some(len) = len {
+        response = response.header(axum::http::header::CONTENT_LENGTH, len);
+    }
+    response
         .body(axum::body::Body::from_stream(stream))
         .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+/// Sends what is written, in 64 KiB chunks, to a response body.
+struct ChunkSink {
+    tx: tokio::sync::mpsc::Sender<io::Result<Vec<u8>>>,
+    buf: Vec<u8>,
+}
+
+impl ChunkSink {
+    const CHUNK: usize = 64 * 1024;
+
+    fn new(tx: tokio::sync::mpsc::Sender<io::Result<Vec<u8>>>) -> Self {
+        Self {
+            tx,
+            buf: Vec::with_capacity(Self::CHUNK),
+        }
+    }
+
+    /// Ends the body with an error, so the browser reports a failed download
+    /// instead of saving a cut file.
+    fn fail(&self, e: io::Error) {
+        let _ = self.tx.blocking_send(Err(e));
+    }
+
+    fn send(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let chunk = std::mem::replace(&mut self.buf, Vec::with_capacity(Self::CHUNK));
+        self.tx
+            .blocking_send(Ok(chunk))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the download was cancelled"))
+    }
+}
+
+impl Write for ChunkSink {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.buf.extend_from_slice(data);
+        if self.buf.len() >= Self::CHUNK {
+            self.send()?;
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.send()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Search
+
+/// The most results one search returns.
+const MAX_SEARCH_RESULTS: usize = 200;
+/// The most files and folders one search looks at.
+const MAX_SEARCH_VISITS: usize = 50_000;
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SearchQuery {
+    path: String,
+    q: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SearchHitDto {
+    pub(crate) path: String,
+    pub(crate) name: String,
+    pub(crate) kind: EntryKind,
+    pub(crate) size: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SearchDto {
+    pub(crate) hits: Vec<SearchHitDto>,
+    /// The search stopped before looking everywhere.
+    pub(crate) truncated: bool,
+}
+
+/// Finds files and folders under `path` whose name contains `q`, ignoring
+/// case.
+pub(crate) async fn search(
+    State(state): State<AppState>,
+    Query(q): Query<SearchQuery>,
+) -> Result<Json<SearchDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let needle = q.q.trim().to_lowercase();
+        if needle.is_empty() || needle.len() > 255 {
+            return Err(FileError::Invalid("enter a name to look for".into()).into());
+        }
+        let path = normalize(&q.path, &inner.tools.home)?;
+        let forbidden = forbidden(inner);
+        let mut hits = Vec::new();
+        let mut visits = 0usize;
+        let truncated = std::cell::Cell::new(false);
+        let mut visit = |item: archive::Item| -> Result<bool, FileError> {
+            visits += 1;
+            let full = item.name.trim_end_matches('/');
+            let name = full.rsplit('/').next().unwrap_or(full);
+            if name.to_lowercase().contains(&needle) {
+                hits.push(SearchHitDto {
+                    path: full.to_owned(),
+                    name: name.to_owned(),
+                    kind: if item.path.is_some() {
+                        EntryKind::File
+                    } else {
+                        EntryKind::Dir
+                    },
+                    size: item.path.is_some().then_some(item.size),
+                });
+            }
+            if hits.len() >= MAX_SEARCH_RESULTS || visits >= MAX_SEARCH_VISITS {
+                truncated.set(true);
+                return Ok(false);
+            }
+            Ok(true)
+        };
+        for (root, rel, shown) in folder_sources(inner, &path)? {
+            let prefix = format!("{}/", shown.display());
+            archive::walk(&root, &rel, &prefix, &forbidden, &mut visit)?;
+            if truncated.get() {
+                break;
+            }
+        }
+        drop(visit);
+        Ok(Json(SearchDto {
+            hits,
+            truncated: truncated.get(),
+        }))
+    })
+    .await
 }
 
 fn percent_encode(s: &str) -> String {
@@ -1032,7 +1349,8 @@ fn percent_encode(s: &str) -> String {
 pub(crate) struct UploadQuery {
     /// The folder, as an absolute path.
     dir: String,
-    /// The new file's name.
+    /// The new file's name, or a `/`-separated path below `dir` whose
+    /// missing folders are created.
     name: String,
     /// Replace a file of the same name.
     #[serde(default)]
@@ -1064,24 +1382,47 @@ fn upload_target(
             FileError::ReadOnly("this folder is read-only in the file explorer".into()).into(),
         );
     }
-    let name = q.name.as_str();
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.len() > 255
-        || name.contains(['/', '\0'])
-    {
-        return Err(FileError::Invalid(format!("{name:?} is not a file name")).into());
-    }
+    let parts = split(&q.name)?;
+    let Some((name, folders)) = parts.split_last() else {
+        return Err(FileError::Invalid("the file has no name".into()).into());
+    };
+    let name = *name;
     guard(inner, &root, &rel)?;
-    let resolved = root.resolve(&rel)?;
+    let mut resolved = root.resolve(&rel)?;
     if !resolved.is_dir() {
         return Err(FileError::Invalid(format!("{} is not a folder", dir.display())).into());
     }
-    let depth = split(&rel)?.len();
-    if !root.shows(name, depth) {
-        return Err(FileError::Forbidden(format!("{name} cannot be added here")).into());
+    for (depth, part) in (split(&rel)?.len()..).zip(parts.iter()) {
+        if part.len() > 255 || !root.shows(part, depth) {
+            return Err(FileError::Forbidden(format!("{part} cannot be added here")).into());
+        }
     }
+    // Missing folders are created; an existing one must be a real folder.
+    let mut folder_rel = rel.clone();
+    for part in folders {
+        let next = resolved.join(part);
+        match fs::symlink_metadata(&next) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => {
+                return Err(
+                    FileError::Forbidden(format!("{part} exists and is not a folder")).into(),
+                );
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match fs::create_dir(&next) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(io_error(&next, &e).into()),
+            },
+            Err(e) => return Err(io_error(&next, &e).into()),
+        }
+        folder_rel = if folder_rel.is_empty() {
+            (*part).to_owned()
+        } else {
+            format!("{folder_rel}/{part}")
+        };
+        resolved = root.resolve(&folder_rel)?;
+    }
+    guard(inner, &root, &folder_rel)?;
     let dest = resolved.join(name);
     let mode = match fs::symlink_metadata(&dest) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -1102,7 +1443,7 @@ fn upload_target(
     } else {
         base.join(&rel)
     }
-    .join(name);
+    .join(&q.name);
     Ok((dest, shown, mode))
 }
 
