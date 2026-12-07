@@ -111,6 +111,12 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
                 .put(files::write_file)
                 .layer(DefaultBodyLimit::max(FILE_BODY_LIMIT)),
         )
+        .route("/files/download", get(files::download))
+        // The upload streams its body and enforces its own limit.
+        .route(
+            "/files/upload",
+            post(files::upload).layer(DefaultBodyLimit::disable()),
+        )
         // Applies to every route above; the terminal route below
         // authenticates with its first WebSocket message instead.
         .route_layer(middleware::from_fn_with_state(

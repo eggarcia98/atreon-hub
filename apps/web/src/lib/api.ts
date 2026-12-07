@@ -601,6 +601,59 @@ export type FileData = {
   writable: boolean;
 };
 
+/** Saves a file from the server to this computer, through the browser. */
+export async function downloadFile(path: string): Promise<void> {
+  const res = await fetch(`/api/v1/files/download?${new URLSearchParams({ path })}`, {
+    headers: { Authorization: `Bearer ${currentToken()}` },
+  }).catch((e) => {
+    throw new ApiError(0, 'network', `Could not reach the server (${e instanceof Error ? e.message : e}).`);
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.error?.code ?? 'http_error', data?.error?.message ?? res.statusText);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = path.split('/').pop() || 'download';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
+ * Sends a file from this computer to a folder on the server. Fails with 409
+ * `file_exists` when a file of that name exists and `replace` is false.
+ */
+export function uploadFile(
+  dir: string,
+  file: File,
+  replace: boolean,
+  onProgress?: (fraction: number) => void,
+): Promise<{ path: string; size: number }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const query = new URLSearchParams({ dir, name: file.name, replace: String(replace) });
+    xhr.open('POST', `/api/v1/files/upload?${query}`);
+    xhr.setRequestHeader('Authorization', `Bearer ${currentToken()}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    xhr.onerror = () => reject(new ApiError(0, 'network', 'The upload could not reach the server.'));
+    xhr.onload = () => {
+      let data: any = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        // Not JSON; the status says enough.
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new ApiError(xhr.status, data?.error?.code ?? 'http_error', data?.error?.message ?? xhr.statusText));
+    };
+    xhr.send(file);
+  });
+}
+
 export function terminalUrl(runId: string): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${scheme}://${location.host}/api/v1/runs/${encodeURIComponent(runId)}/terminal`;

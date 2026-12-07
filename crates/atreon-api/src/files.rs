@@ -28,7 +28,12 @@
 //!   binary files are reported, not returned.
 //! - A write replaces the file atomically (temporary file, then rename),
 //!   keeps its mode, and only succeeds when the file still has the version
-//!   the client loaded. Files are never created, deleted or renamed.
+//!   the client loaded.
+//! - Any file that can be read can be downloaded, whatever its size or
+//!   kind. Uploads go to folders that can be edited, up to
+//!   [`MAX_UPLOAD_BYTES`]: the body is written to a temporary file in the
+//!   target folder and then linked in, so an existing file is replaced only
+//!   when the client asks for it. Files are never deleted or renamed.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -49,6 +54,8 @@ use crate::{ApiError, AppState};
 
 /// The largest file the explorer reads or writes.
 pub(crate) const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// The largest file uploaded through the explorer.
+pub(crate) const MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
 /// The most entries one directory listing returns.
 pub(crate) const MAX_ENTRIES: usize = 5000;
 /// The longest relative path accepted.
@@ -87,7 +94,11 @@ pub(crate) enum FileError {
     ReadOnly(String),
     TooLarge(u64),
     NotText,
-    Changed { current: String },
+    Changed {
+        current: String,
+    },
+    /// An upload would replace a file and the client did not ask for it.
+    Exists(String),
     Io(String),
 }
 
@@ -98,12 +109,12 @@ impl From<FileError> for ApiError {
             FileError::NotFound(m) => ApiError::new(StatusCode::NOT_FOUND, "not_found", m),
             FileError::Forbidden(m) => ApiError::new(StatusCode::FORBIDDEN, "forbidden", m),
             FileError::ReadOnly(m) => ApiError::new(StatusCode::FORBIDDEN, "read_only", m),
-            FileError::TooLarge(size) => ApiError::new(
+            FileError::TooLarge(limit) => ApiError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "too_large",
                 format!(
-                    "{size} bytes is over the {} MiB limit of the file explorer",
-                    MAX_FILE_BYTES / 1024 / 1024
+                    "the file is over the {} MiB limit of the file explorer",
+                    limit / 1024 / 1024
                 ),
             ),
             FileError::NotText => ApiError::new(
@@ -116,6 +127,7 @@ impl From<FileError> for ApiError {
                 "file_changed",
                 "the file changed since it was opened: reload it before saving",
             ),
+            FileError::Exists(m) => ApiError::new(StatusCode::CONFLICT, "file_exists", m),
             FileError::Io(m) => ApiError::internal(m),
         }
     }
@@ -452,7 +464,7 @@ pub(crate) fn write(
         ));
     }
     if content.len() as u64 > MAX_FILE_BYTES {
-        return Err(FileError::TooLarge(content.len() as u64));
+        return Err(FileError::TooLarge(MAX_FILE_BYTES));
     }
     let path = root.resolve(rel)?;
     if path.is_dir() {
@@ -461,7 +473,7 @@ pub(crate) fn write(
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let (bytes, meta) = read_limited(&path)?;
     let Some(bytes) = bytes else {
-        return Err(FileError::TooLarge(meta.len()));
+        return Err(FileError::TooLarge(MAX_FILE_BYTES));
     };
     if !is_text(&bytes) {
         return Err(FileError::NotText);
@@ -953,6 +965,241 @@ pub(crate) async fn write_file(
         Ok(Json(write(&root, &rel, &body.version, &body.content)?))
     })
     .await
+}
+
+// ---------------------------------------------------------------------------
+// Download and upload
+
+pub(crate) async fn download(
+    State(state): State<AppState>,
+    Query(q): Query<Location>,
+) -> Result<axum::response::Response, ApiError> {
+    let (file, size, name) = blocking(&state, move |inner| {
+        let (root, rel) = file_place(inner, &q.path)?;
+        let path = root.resolve(&rel)?;
+        if path.is_dir() {
+            return Err(FileError::Invalid(format!("{rel} is a folder")).into());
+        }
+        let (file, meta) = open_checked(&path)?;
+        let name = rel.rsplit('/').next().unwrap_or("download").to_owned();
+        Ok((file, meta.len(), name))
+    })
+    .await?;
+    let file = tokio::fs::File::from_std(file);
+    let stream = futures_util::stream::unfold(Some(file), |file| async move {
+        use tokio::io::AsyncReadExt;
+        let mut file = file?;
+        let mut buf = vec![0u8; 64 * 1024];
+        match file.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok::<_, io::Error>(buf), Some(file)))
+            }
+            Err(e) => Some((Err(e), None)),
+        }
+    });
+    let disposition = format!(
+        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+        name.replace(
+            |c: char| !c.is_ascii_graphic() || c == '"' || c == '\\',
+            "_"
+        ),
+        percent_encode(&name)
+    );
+    axum::response::Response::builder()
+        .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
+        .header(axum::http::header::CONTENT_LENGTH, size)
+        .header(axum::http::header::CONTENT_DISPOSITION, disposition)
+        .header("X-Content-Type-Options", "nosniff")
+        .header(axum::http::header::CACHE_CONTROL, "no-store")
+        .body(axum::body::Body::from_stream(stream))
+        .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct UploadQuery {
+    /// The folder, as an absolute path.
+    dir: String,
+    /// The new file's name.
+    name: String,
+    /// Replace a file of the same name.
+    #[serde(default)]
+    replace: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct UploadedDto {
+    pub(crate) path: String,
+    pub(crate) size: u64,
+}
+
+/// Where an upload goes: the resolved destination, the path as shown, and
+/// the mode of the file it replaces.
+fn upload_target(
+    inner: &StateInner,
+    q: &UploadQuery,
+) -> Result<(PathBuf, PathBuf, Option<u32>), ApiError> {
+    let dir = normalize(&q.dir, &inner.tools.home)?;
+    let Place::In(root, rel, base) = locate(inner, &dir)? else {
+        return Err(FileError::ReadOnly(format!(
+            "{} is not a folder files can be added to; open a worktree",
+            dir.display()
+        ))
+        .into());
+    };
+    if !root.writable {
+        return Err(
+            FileError::ReadOnly("this folder is read-only in the file explorer".into()).into(),
+        );
+    }
+    let name = q.name.as_str();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.len() > 255
+        || name.contains(['/', '\0'])
+    {
+        return Err(FileError::Invalid(format!("{name:?} is not a file name")).into());
+    }
+    guard(inner, &root, &rel)?;
+    let resolved = root.resolve(&rel)?;
+    if !resolved.is_dir() {
+        return Err(FileError::Invalid(format!("{} is not a folder", dir.display())).into());
+    }
+    let depth = split(&rel)?.len();
+    if !root.shows(name, depth) {
+        return Err(FileError::Forbidden(format!("{name} cannot be added here")).into());
+    }
+    let dest = resolved.join(name);
+    let mode = match fs::symlink_metadata(&dest) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(io_error(&dest, &e).into()),
+        Ok(_) if !q.replace => {
+            return Err(FileError::Exists(format!("{name} already exists in this folder")).into());
+        }
+        Ok(meta) if meta.is_file() => Some(meta.permissions().mode() & 0o7777),
+        Ok(_) => {
+            return Err(FileError::Forbidden(format!(
+                "{name} exists and is not a regular file; it is not replaced"
+            ))
+            .into());
+        }
+    };
+    let shown = if rel.is_empty() {
+        base
+    } else {
+        base.join(&rel)
+    }
+    .join(name);
+    Ok((dest, shown, mode))
+}
+
+pub(crate) async fn upload(
+    State(state): State<AppState>,
+    Query(q): Query<UploadQuery>,
+    body: axum::body::Body,
+) -> Result<(StatusCode, Json<UploadedDto>), ApiError> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let replace = q.replace;
+    let (dest, shown, mode) = blocking(&state, move |inner| upload_target(inner, &q)).await?;
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let tmp = dest.with_file_name(format!(
+        ".{}.atreon-upload-{}-{}",
+        dest.file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default(),
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written: Result<u64, ApiError> = async {
+        let io = |e: io::Error| ApiError::from(io_error(&dest, &e));
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .await
+            .map_err(io)?;
+        let mut size = 0u64;
+        let mut stream = body.into_data_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| ApiError::invalid(format!("the upload was cut: {e}")))?;
+            size += chunk.len() as u64;
+            if size > MAX_UPLOAD_BYTES {
+                return Err(FileError::TooLarge(MAX_UPLOAD_BYTES).into());
+            }
+            file.write_all(&chunk).await.map_err(io)?;
+        }
+        file.set_permissions(fs::Permissions::from_mode(mode.unwrap_or(0o644)))
+            .await
+            .map_err(io)?;
+        file.sync_all().await.map_err(io)?;
+        Ok(size)
+    }
+    .await;
+    let size = match written {
+        Ok(size) => size,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e);
+        }
+    };
+    let finish = {
+        let (tmp, dest) = (tmp.clone(), dest.clone());
+        tokio::task::spawn_blocking(move || -> Result<(), FileError> {
+            let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            if replace {
+                fs::rename(&tmp, &dest).map_err(|e| io_error(&dest, &e))?;
+            } else {
+                // A hard link fails when the name exists, so a file that
+                // appeared meanwhile is never replaced.
+                fs::hard_link(&tmp, &dest).map_err(|e| {
+                    if e.kind() == io::ErrorKind::AlreadyExists {
+                        FileError::Exists(format!(
+                            "{} already exists in this folder",
+                            dest.file_name()
+                                .map(|n| n.to_string_lossy())
+                                .unwrap_or_default()
+                        ))
+                    } else {
+                        io_error(&dest, &e)
+                    }
+                })?;
+                let _ = fs::remove_file(&tmp);
+            }
+            if let Some(dir) = dest.parent() {
+                let _ = File::open(dir).and_then(|d| d.sync_all());
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+    };
+    if let Err(e) = finish {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(e.into());
+    }
+    Ok((
+        StatusCode::CREATED,
+        Json(UploadedDto {
+            path: shown.display().to_string(),
+            size,
+        }),
+    ))
 }
 
 #[cfg(test)]

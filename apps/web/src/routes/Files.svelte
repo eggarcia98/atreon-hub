@@ -36,7 +36,8 @@
     return 'file';
   }
 
-  const VIEW_KEY = 'atreon.files.view';
+  // Saved only when the operator picks a view; list is the default.
+  const VIEW_KEY = 'atreon.files.view-mode';
   const WIDTH_KEY = 'atreon.files.width';
 </script>
 
@@ -46,7 +47,16 @@
   // an editor beside it. The server decides what may be shown or edited.
   import MarkdownIt from 'markdown-it';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { ApiError, api, errorMessage, type FileEntry, type FilePlaces, type Folder } from '../lib/api';
+  import {
+    ApiError,
+    api,
+    downloadFile,
+    errorMessage,
+    uploadFile,
+    type FileEntry,
+    type FilePlaces,
+    type Folder,
+  } from '../lib/api';
   import { createEditor, languageOf, type CodeEditor } from '../lib/codeEditor';
   import Icon from '../lib/Icon.svelte';
   import { ui } from '../lib/router.svelte';
@@ -58,10 +68,17 @@
   let slow = $state(false);
   let folderError = $state('');
   let selectedName = $state<string | null>(null);
-  let view = $state<'list' | 'grid'>(localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid');
+  let view = $state<'list' | 'grid'>(localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list');
   let width = $state(Number(localStorage.getItem(WIDTH_KEY)) || 420);
   let resizing = $state(false);
   let layout = $state<HTMLDivElement>();
+
+  // Transfers between this computer and the server.
+  let picker = $state<HTMLInputElement>();
+  let dragging = $state(false);
+  let upload = $state<{ name: string; index: number; count: number; fraction: number } | null>(null);
+  let notice = $state('');
+  let downloading = $state(false);
 
   let editorError = $state('');
   let fileError = $state('');
@@ -78,7 +95,10 @@
   const isMarkdown = $derived(!!file && languageOf(file.name) === 'md');
   const atHome = $derived(!!places && folder?.path === places.home);
 
-  $effect(() => localStorage.setItem(VIEW_KEY, view));
+  function setView(v: 'list' | 'grid') {
+    view = v;
+    localStorage.setItem(VIEW_KEY, v);
+  }
 
   const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `${dir}/${name}`);
 
@@ -121,6 +141,87 @@
   function select(e: FileEntry) {
     selectedName = e.name;
     if (e.kind === 'file') open(entryPath(e));
+  }
+
+  const selectedEntry = $derived(folder?.entries.find((e) => e.name === selectedName) ?? null);
+  const canUpload = $derived(!!folder?.writable && !upload);
+
+  /** Sends files to the open folder, one after another. */
+  async function sendFiles(files: File[]) {
+    if (!folder || !folder.writable || files.length === 0) return;
+    const dir = folder.path;
+    folderError = '';
+    notice = '';
+    let done = 0;
+    try {
+      for (const [index, f] of files.entries()) {
+        upload = { name: f.name, index, count: files.length, fraction: 0 };
+        const progress = (fraction: number) => upload && (upload.fraction = fraction);
+        try {
+          await uploadFile(dir, f, false, progress);
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === 'file_exists')) throw e;
+          if (!confirm(`${f.name} already exists in this folder. Replace it?`)) continue;
+          await uploadFile(dir, f, true, progress);
+          if (file?.path === join(dir, f.name)) open(file.path, true);
+        }
+        done++;
+      }
+      notice = `Uploaded ${done} file${done === 1 ? '' : 's'}.`;
+    } catch (e) {
+      folderError = `Upload of ${upload?.name} failed: ${errorMessage(e)}`;
+    } finally {
+      upload = null;
+      if (folder?.path === dir) await go(dir);
+    }
+  }
+
+  function picked(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const files = [...(input.files ?? [])];
+    input.value = '';
+    sendFiles(files);
+  }
+
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+
+  function dragOver(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = canUpload ? 'copy' : 'none';
+    dragging = canUpload;
+  }
+
+  function drop(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragging = false;
+    if (!canUpload) return;
+    // Only files are uploaded; a dropped folder is skipped and named.
+    const files: File[] = [];
+    const folders: string[] = [];
+    for (const item of e.dataTransfer?.items ?? []) {
+      if (item.kind !== 'file') continue;
+      const entry = item.webkitGetAsEntry?.();
+      const f = item.getAsFile();
+      if (entry?.isDirectory) folders.push(entry.name);
+      else if (f) files.push(f);
+    }
+    sendFiles(files).then(() => {
+      if (folders.length) folderError = `Folders are not uploaded: ${folders.join(', ')}. Upload the files inside them.`;
+    });
+  }
+
+  async function download(path: string) {
+    downloading = true;
+    folderError = '';
+    try {
+      await downloadFile(path);
+    } catch (e) {
+      folderError = `Download failed: ${errorMessage(e)}`;
+    } finally {
+      downloading = false;
+    }
   }
 
   function onAddressKey(e: KeyboardEvent) {
@@ -334,18 +435,47 @@
         placeholder="Paste a folder path and press Enter"
       />
       <div class="seg" role="group" aria-label="View">
-        <button class="icon" class:on={view === 'grid'} aria-pressed={view === 'grid'} title="Icons" aria-label="Icons" onclick={() => (view = 'grid')}>
-          <Icon name="grid" size={14} />
-        </button>
-        <button class="icon" class:on={view === 'list'} aria-pressed={view === 'list'} title="List" aria-label="List" onclick={() => (view = 'list')}>
+        <button class="icon" class:on={view === 'list'} aria-pressed={view === 'list'} title="List" aria-label="List" onclick={() => setView('list')}>
           <Icon name="list" size={14} />
         </button>
+        <button class="icon" class:on={view === 'grid'} aria-pressed={view === 'grid'} title="Icons" aria-label="Icons" onclick={() => setView('grid')}>
+          <Icon name="grid" size={14} />
+        </button>
       </div>
+      <button
+        class="icon"
+        title={folder?.writable ? 'Upload files to this folder (or drop them here)' : 'This folder is read-only'}
+        aria-label="Upload files"
+        disabled={!canUpload}
+        onclick={() => picker?.click()}
+      >
+        <Icon name="upload" size={15} />
+      </button>
+      <button
+        class="icon"
+        title={selectedEntry?.kind === 'file' ? `Download ${selectedEntry.name}` : 'Select a file to download it'}
+        aria-label="Download the selected file"
+        disabled={selectedEntry?.kind !== 'file' || downloading}
+        onclick={() => selectedEntry && download(entryPath(selectedEntry))}
+      >
+        <Icon name="download" size={15} />
+      </button>
       <button class="icon" title="Refresh" aria-label="Refresh" disabled={!folder || loading} onclick={refresh}>
         <Icon name="refresh" size={14} />
       </button>
+      <input bind:this={picker} type="file" multiple hidden onchange={picked} />
     </div>
 
+    {#if upload}
+      <div class="banner info">
+        <span class="spinner"></span>
+        <span>
+          Uploading {upload.name}{upload.count > 1 ? ` (${upload.index + 1} of ${upload.count})` : ''} · {Math.round(upload.fraction * 100)}%
+        </span>
+      </div>
+    {:else if notice}
+      <div class="banner ok"><Icon name="check-circle" size={14} /><span>{notice}</span></div>
+    {/if}
     {#if folderError}
       <div class="banner bad">
         <Icon name="alert-circle" size={14} /><span>{folderError}</span>
@@ -353,7 +483,17 @@
       </div>
     {/if}
 
-    <div class="entries" class:grid={view === 'grid'} aria-busy={loading}>
+    <!-- Dropping files from the computer uploads them to this folder. -->
+    <div
+      class="entries"
+      class:grid={view === 'grid'}
+      class:dropping={dragging}
+      aria-busy={loading}
+      role="list"
+      ondragover={dragOver}
+      ondragleave={() => (dragging = false)}
+      ondrop={drop}
+    >
       {#if loading && !folder}
         <p class="empty"><span class="spinner"></span>{slow ? 'Still loading…' : 'Loading…'}</p>
       {:else if folder}
@@ -431,6 +571,14 @@
               <Icon name="eye" size={14} />Preview
             </button>
           {/if}
+          <button
+            class="ghost small"
+            title="Download this file to your computer"
+            disabled={downloading}
+            onclick={() => file && download(file.path)}
+          >
+            <Icon name="download" size={14} />Download
+          </button>
           {#if file.writable}
             <button
               class="primary small"
@@ -535,6 +683,12 @@
     overflow: auto;
     padding: 6px;
     align-content: start;
+  }
+
+  .entries.dropping {
+    outline: 2px dashed var(--accent);
+    outline-offset: -6px;
+    background: var(--accent-soft);
   }
 
   .entries.grid {
@@ -788,6 +942,14 @@
   .banner.warn {
     background: var(--warn-soft);
     color: var(--warn);
+  }
+
+  .banner.info {
+    color: var(--ink-2);
+  }
+
+  .banner.ok {
+    color: var(--ok);
   }
 
   .banner.bad {

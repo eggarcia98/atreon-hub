@@ -1679,6 +1679,95 @@ async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
     assert_eq!(s, 403, "{err}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_file_explorer_uploads_and_downloads_files() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let room_dir = server.tmp.path().join(format!("root/rooms/room-{room}"));
+    let worktree = room_dir.join("frontend");
+    let upload = |dir: &std::path::Path, name: &str, replace: bool, body: Vec<u8>| {
+        let url = server.url(&format!(
+            "/files/upload?dir={}&name={}&replace={replace}",
+            q(dir),
+            url_encode(name)
+        ));
+        let req = server.http.post(url).bearer_auth(&server.token).body(body);
+        async move {
+            let r = req.send().await.unwrap();
+            let status = r.status().as_u16();
+            (status, r.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(200_000).collect();
+    let (s, body) = upload(&worktree, "logo one.bin", false, bytes.clone()).await;
+    assert_eq!(s, 201, "{body}");
+    assert_eq!(body["size"], 200_000);
+    assert_eq!(fs::read(worktree.join("logo one.bin")).unwrap(), bytes);
+
+    // An existing file is replaced only when asked.
+    let (s, body) = upload(&worktree, "README.md", false, b"new".to_vec()).await;
+    assert_eq!(s, 409, "{body}");
+    assert_eq!(body["error"]["code"], "file_exists");
+    assert_eq!(
+        fs::read_to_string(worktree.join("README.md")).unwrap(),
+        "hi\n"
+    );
+    let (s, _) = upload(&worktree, "README.md", true, b"new".to_vec()).await;
+    assert_eq!(s, 201);
+    assert_eq!(
+        fs::read_to_string(worktree.join("README.md")).unwrap(),
+        "new"
+    );
+
+    for (dir, name, code) in [
+        (room_dir.join(".atreon"), "x.txt", 403),
+        (room_dir.clone(), "x.txt", 403),
+        (worktree.clone(), ".git", 403),
+        (worktree.clone(), "a/b", 422),
+        (worktree.clone(), "..", 422),
+    ] {
+        let (s, body) = upload(&dir, name, false, b"x".to_vec()).await;
+        assert_eq!(s, code, "{} {name}: {body}", dir.display());
+    }
+    // No temporary file is left behind.
+    let left: Vec<_> = fs::read_dir(&worktree)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.contains("atreon-upload"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    let r = server
+        .http
+        .get(server.url(&format!(
+            "/files/download?path={}",
+            q(&worktree.join("logo one.bin"))
+        )))
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    let disposition = r.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        disposition.contains("filename*=UTF-8''logo%20one.bin"),
+        "{disposition}"
+    );
+    assert_eq!(r.bytes().await.unwrap().to_vec(), bytes);
+
+    let (s, _) = server
+        .get(&format!(
+            "/files/download?path={}",
+            q(&worktree.join(".git/config"))
+        ))
+        .await;
+    assert_eq!(s, 403);
+}
+
 #[tokio::test]
 async fn azure_connection_installs_the_agent_skill() {
     let server = start().await;
