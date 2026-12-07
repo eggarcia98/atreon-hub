@@ -228,6 +228,10 @@ async fn connect(
         .title(format!("Atreon · {}", profile.name.trim()))
         .inner_size(1360.0, 860.0)
         .min_inner_size(900.0, 560.0)
+        // Tauri takes files dropped on a window for itself by default, so
+        // the page never sees them. The UI handles drops (uploads in Files),
+        // so the page gets them, as in a browser.
+        .disable_drag_drop_handler()
         // Only the instance's own pages load in the window; any other link
         // (a pull request, documentation) opens in the default browser.
         .on_navigation(move |url| {
