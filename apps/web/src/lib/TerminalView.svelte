@@ -48,7 +48,9 @@
   let outcome = $state<Outcome | null>(null);
   let connected = $state(false);
   let notice = $state('');
-  let pasting = $state(false);
+  /** Files being sent to the server, after a paste or drop. */
+  let pasting = $state(0);
+  let dropping = $state(false);
 
   const encoder = new TextEncoder();
 
@@ -139,34 +141,77 @@
   }
 
   /**
-   * An image pasted here (from any screenshot tool or copied file) cannot
-   * reach the agent's clipboard, which is the server's. It is saved in the
-   * room on the server instead, and its path is pasted, which the agents
-   * attach as an image. Text pastes are left to the terminal.
+   * The agent reads the server's clipboard and files, not this computer's.
+   * So an image pasted here (from any screenshot tool), a file copied and
+   * pasted, or files dropped on the terminal are saved in the room on the
+   * server, and their paths are pasted instead. The agents attach images
+   * given as paths and can open any other file. Text pastes are left to the
+   * terminal.
    */
-  async function onPaste(e: ClipboardEvent) {
-    const data = e.clipboardData;
-    if (!data) return;
-    const image =
-      Array.from(data.items)
-        .find((i) => i.kind === 'file' && i.type.startsWith('image/'))
-        ?.getAsFile() ?? Array.from(data.files).find((f) => f.type.startsWith('image/'));
-    if (!image) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (controller !== 'me' || outcome) return;
-    pasting = true;
+  /** `name` keeps a file's name; without it, an image is a screenshot. */
+  type Sent = { file: File; name?: string };
+
+  async function sendFiles(files: Sent[]) {
+    if (controller !== 'me' || outcome || files.length === 0) return;
+    pasting = files.length;
     notice = '';
     try {
-      const path = await pasteImage(runId, image);
-      term.paste(path);
+      const paths: string[] = [];
+      for (const f of files) paths.push(await pasteImage(runId, f.file, f.name));
+      term.paste(paths.join(' '));
       term.focus();
     } catch (err) {
-      notice = `Image not pasted: ${errorMessage(err)}`;
+      notice = `Not pasted: ${errorMessage(err)}`;
       setTimeout(() => (notice = ''), 6000);
     } finally {
-      pasting = false;
+      pasting = 0;
     }
+  }
+
+  function onPaste(e: ClipboardEvent) {
+    const data = e.clipboardData;
+    if (!data) return;
+    const files = Array.from(data.items)
+      .filter((i) => i.kind === 'file')
+      .map((i) => i.getAsFile())
+      .filter((f): f is File => !!f);
+    if (files.length === 0) return;
+    // Captured before the terminal's own handler, so the files are not lost.
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    // A lone pasted image is a screenshot; copied files keep their names.
+    const screenshot = files.length === 1 && files[0].type.startsWith('image/');
+    sendFiles(files.map((file) => (screenshot ? { file } : { file, name: file.name })));
+  }
+
+  const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+  function onDragOver(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const ok = controller === 'me' && !outcome;
+    if (e.dataTransfer) e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+    dropping = ok;
+  }
+
+  function onDrop(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropping = false;
+    const files: Sent[] = [];
+    const folders: string[] = [];
+    for (const item of Array.from(e.dataTransfer?.items ?? [])) {
+      if (item.kind !== 'file') continue;
+      const entry = item.webkitGetAsEntry?.();
+      const f = item.getAsFile();
+      if (entry?.isDirectory) folders.push(entry.name);
+      else if (f) files.push({ file: f, name: f.name });
+    }
+    if (folders.length) {
+      notice = `Folders are not sent to the agent (${folders.join(', ')}); upload them in Files.`;
+      setTimeout(() => (notice = ''), 6000);
+    }
+    sendFiles(files);
   }
 
   /** Takes control when nobody has it and the run is still live. */
@@ -219,12 +264,20 @@
   });
 </script>
 
-<div class="view">
+<!-- Files dropped here are saved in the room and their paths pasted. -->
+<div
+  class="view"
+  class:dropping
+  role="presentation"
+  ondragover={onDragOver}
+  ondragleave={() => (dropping = false)}
+  ondrop={onDrop}
+>
   <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
   {#if outcome || !connected || controller !== 'me' || notice || pasting}
     <div class="float {theme}" role="status">
       {#if pasting}
-        <span class="spinner"></span>Uploading image…
+        <span class="spinner"></span>Sending {pasting === 1 ? 'file' : `${pasting} files`} to the server…
       {:else if notice}
         <span class="bad"><Icon name="alert-circle" size={13} />{notice}</span>
       {:else if outcome}
@@ -245,6 +298,15 @@
   .view {
     height: 100%;
     position: relative;
+  }
+
+  .view.dropping::after {
+    content: '';
+    position: absolute;
+    inset: 4px;
+    border: 2px dashed var(--accent);
+    border-radius: var(--r-lg);
+    pointer-events: none;
   }
 
   .terminal {

@@ -1348,10 +1348,9 @@ async fn pasted_images_are_saved_in_the_room() {
     let (s, body) = paste(png).await;
     assert_eq!(s, 201, "{body}");
     let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
-    let pastes = server
-        .tmp
-        .path()
-        .join(format!("root/rooms/room-{room}/.atreon/pastes"));
+    let pastes = server.tmp.path().join(format!(
+        "root/rooms/room-{room}/.atreon/uploads/screenshots"
+    ));
     assert_eq!(path.parent().unwrap(), pastes);
     assert!(path.extension().is_some_and(|e| e == "png"));
     assert_eq!(fs::read(&path).unwrap(), png);
@@ -1360,6 +1359,32 @@ async fn pasted_images_are_saved_in_the_room() {
 
     let (s, _) = paste(b"<svg onload=alert(1)>").await;
     assert_eq!(s, 422);
+
+    // A dropped file keeps a safe form of its name and may be any kind.
+    let r = server
+        .http
+        .post(server.url(&format!(
+            "/runs/{}/paste?name={}",
+            run["id"].as_str().unwrap(),
+            url_encode("my data.json")
+        )))
+        .bearer_auth(&server.token)
+        .body(r#"{"a":1}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 201);
+    let body: Value = r.json().await.unwrap();
+    let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
+    assert_eq!(
+        path.parent().unwrap(),
+        pastes.parent().unwrap().join("files")
+    );
+    assert!(
+        path.to_str().unwrap().ends_with("-my_data.json"),
+        "{path:?}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"a":1}"#);
 }
 
 #[tokio::test]

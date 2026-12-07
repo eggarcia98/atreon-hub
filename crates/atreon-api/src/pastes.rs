@@ -1,14 +1,18 @@
-//! Images pasted into a terminal.
+//! Images pasted into a terminal, and files dropped on it.
 //!
-//! An agent reads the clipboard of the machine it runs on, the server, which
-//! has none. So the client sends a pasted image here; it is saved in the
-//! room's `.atreon/pastes/`, and the client pastes the saved file's path into
-//! the terminal, which Claude Code, Codex and OpenCode take as an image.
+//! An agent reads the clipboard and the files of the machine it runs on, the
+//! server. So the client sends a pasted image, or a file dropped from the
+//! operator's computer, here; it is saved in the room's `.atreon/uploads/`
+//! (`screenshots/` for pasted images, `files/` for files),
+//! and the client pastes the saved file's path into the terminal. Claude
+//! Code, Codex and OpenCode attach an image given as a path, and can open
+//! any other file at that path.
 //!
-//! Only PNG, JPEG, GIF and WebP images (checked by their first bytes) up to
-//! [`MAX_PASTE_BYTES`] are kept. Each paste gets a new file (never
-//! replacing one), owner-only. Nothing deletes them; they stay with the
-//! room.
+//! A pasted image (no name) must be PNG, JPEG, GIF or WebP, checked by its
+//! first bytes. A dropped file keeps its name, reduced to safe characters,
+//! and may be of any kind. Both are limited to [`MAX_PASTE_BYTES`]. Each
+//! gets a new file (never replacing one), owner-only. Nothing deletes
+//! them; they stay with the room.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -17,14 +21,14 @@ use std::path::PathBuf;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::routes::{blocking, run_id};
 use crate::{ApiError, AppState};
 
-/// The largest image a paste may send.
+/// The largest image or file a paste or drop may send.
 pub(crate) const MAX_PASTE_BYTES: usize = 20 * 1024 * 1024;
 
 /// The file extension for an image, from its first bytes.
@@ -42,24 +46,68 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// A name safe to paste unquoted into a shell or prompt: letters, digits,
+/// `.`, `_` and `-`, at most 100 characters, never hidden.
+fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let mut out: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    out = out.trim_start_matches('.').to_owned();
+    if out.len() > 100 {
+        // Keep the extension.
+        let ext = out
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_owned())
+            .filter(|e| e.len() <= 10);
+        out.truncate(100 - ext.as_ref().map_or(0, |e| e.len() + 1));
+        if let Some(ext) = ext {
+            out = format!("{out}.{ext}");
+        }
+    }
+    if out.is_empty() { "file".into() } else { out }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PasteQuery {
+    /// The dropped file's name; absent for a pasted image.
+    name: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct PastedDto {
     /// The saved image, as an absolute path on the server.
     pub(crate) path: String,
 }
 
-/// Saves an image pasted into a run's terminal in its room.
+/// Saves an image pasted into a run's terminal, or a file dropped on it, in
+/// its room.
 pub(crate) async fn paste_image(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<PasteQuery>,
     body: Bytes,
 ) -> Result<(StatusCode, Json<PastedDto>), ApiError> {
     blocking(&state, move |inner| {
         let id = run_id(&id)?;
-        let Some(ext) = image_extension(&body) else {
-            return Err(ApiError::invalid(
-                "only PNG, JPEG, GIF and WebP images can be pasted",
-            ));
+        // Screenshots and files are kept apart.
+        let (kind, name) = match &q.name {
+            Some(name) => ("files", safe_name(name)),
+            None => match image_extension(&body) {
+                Some(ext) => ("screenshots", format!("screenshot.{ext}")),
+                None => {
+                    return Err(ApiError::invalid(
+                        "only PNG, JPEG, GIF and WebP images can be pasted",
+                    ));
+                }
+            },
         };
         let ws = inner.workspace();
         let run = ws
@@ -75,19 +123,22 @@ pub(crate) async fn paste_image(
                 private.display()
             )));
         }
-        let dir = private.join("pastes");
-        match fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(ApiError::internal(format!("{}: {e}", dir.display()))),
+        let uploads = private.join("uploads");
+        let dir = uploads.join(kind);
+        for d in [&uploads, &dir] {
+            match fs::DirBuilder::new().mode(0o700).create(d) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(ApiError::internal(format!("{}: {e}", d.display()))),
+            }
+            if !fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()) {
+                return Err(ApiError::internal(format!(
+                    "{} is not a folder",
+                    d.display()
+                )));
+            }
         }
-        if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-            return Err(ApiError::internal(format!(
-                "{} is not a folder",
-                dir.display()
-            )));
-        }
-        let path = new_file(&dir, ext, &body)?;
+        let path = new_file(&dir, &name, &body)?;
         Ok((
             StatusCode::CREATED,
             Json(PastedDto {
@@ -98,9 +149,9 @@ pub(crate) async fn paste_image(
     .await
 }
 
-/// Writes `bytes` to a new file in `dir`, named by the time and a random
-/// suffix, without ever replacing one.
-fn new_file(dir: &std::path::Path, ext: &str, bytes: &[u8]) -> Result<PathBuf, ApiError> {
+/// Writes `bytes` to a new file in `dir`, named by the time, a random
+/// suffix and `name`, without ever replacing one.
+fn new_file(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<PathBuf, ApiError> {
     let now = time::OffsetDateTime::now_utc();
     let stamp = format!(
         "{:04}{:02}{:02}-{:02}{:02}{:02}",
@@ -115,7 +166,7 @@ fn new_file(dir: &std::path::Path, ext: &str, bytes: &[u8]) -> Result<PathBuf, A
         let mut suffix = [0u8; 3];
         getrandom::fill(&mut suffix).map_err(|e| ApiError::internal(e.to_string()))?;
         let suffix: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
-        let path = dir.join(format!("paste-{stamp}-{suffix}.{ext}"));
+        let path = dir.join(format!("{stamp}-{suffix}-{name}"));
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -148,5 +199,18 @@ mod tests {
         assert_eq!(image_extension(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
         assert_eq!(image_extension(b"<svg"), None);
         assert_eq!(image_extension(b""), None);
+    }
+
+    #[test]
+    fn dropped_names_are_safe_to_paste() {
+        assert_eq!(safe_name("data.json"), "data.json");
+        assert_eq!(safe_name("my file (1).json"), "my_file__1_.json");
+        assert_eq!(safe_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_name("C:\\x\\a b.txt"), "a_b.txt");
+        assert_eq!(safe_name(".env"), "env");
+        assert_eq!(safe_name("$(rm -rf).sh"), "__rm_-rf_.sh");
+        assert_eq!(safe_name(""), "file");
+        let long = safe_name(&format!("{}.json", "a".repeat(300)));
+        assert!(long.len() <= 100 && long.ends_with(".json"), "{long}");
     }
 }

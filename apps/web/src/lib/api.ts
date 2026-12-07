@@ -660,13 +660,15 @@ export function uploadFile(
 }
 
 /**
- * Saves an image pasted into a run's terminal in its room, and returns the
- * saved file's path on the server.
+ * Saves an image pasted into a run's terminal, or a file dropped on it
+ * (`name` given), in its room, and returns the saved file's path on the
+ * server.
  */
-export async function pasteImage(runId: string, image: Blob): Promise<string> {
+export async function pasteImage(runId: string, image: Blob, name?: string): Promise<string> {
   let res: Response;
+  const query = name ? `?${new URLSearchParams({ name })}` : '';
   try {
-    res = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/paste`, {
+    res = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/paste${query}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${currentToken()}`, 'Content-Type': 'application/octet-stream' },
       body: image,
