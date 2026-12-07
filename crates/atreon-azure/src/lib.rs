@@ -122,7 +122,11 @@ replaces any earlier link.
 {p} azure unlink                   # remove the link; nothing changes in Azure DevOps
 ```
 
-Link or unlink only when the operator asks.
+After reading work items in a room, offer to link them: list the IDs you read, with their \
+type and title, and ask the operator which one to link (and whether with its descendants). \
+A room links one work item, so pick the top of the hierarchy when one is the parent of the \
+others. If the room already has a link, say which item it is, because linking replaces it. \
+Link only the ID the operator chooses; unlink only when they ask.
 
 ## Comment
 
