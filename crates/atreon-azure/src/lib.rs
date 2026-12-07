@@ -21,7 +21,9 @@ mod text;
 pub use client::MAX_COMMENT_BYTES;
 pub use client::{Client, Comment, WorkItem};
 pub use settings::{Settings, SettingsStatus};
-pub use snapshot::{MAX_TREE_DEPTH, MAX_TREE_ITEMS, Snapshot, SnapshotItem, summary};
+pub use snapshot::{
+    MAX_LINKS, MAX_TREE_DEPTH, MAX_TREE_ITEMS, RoomLinks, Snapshot, SnapshotItem, summary,
+};
 pub use text::html_to_text;
 
 use std::path::PathBuf;
@@ -95,7 +97,7 @@ or pass `--room <id>` to the room commands.
 
 ## Start here
 
-Check whether this room already has a linked work item:
+See which work items this room already links:
 
 ```sh
 {p} azure show
@@ -113,20 +115,20 @@ Check whether this room already has a linked work item:
 
 ## Link to the room
 
-The room keeps a snapshot of one linked work item, shown in the room's Azure tab. Linking \
-replaces any earlier link.
+A room links any number of work items, related or not (up to 20), each with its \
+descendants when asked. They show in the room's Azure tab. Linking one keeps the others.
 
 ```sh
-{p} azure link <id> [--tree]       # link it, with its descendants when --tree
-{p} azure refresh                  # read the linked item again
-{p} azure unlink                   # remove the link; nothing changes in Azure DevOps
+{p} azure link <id> [--tree]       # add it, with its descendants when --tree
+{p} azure refresh [<id>]           # read every linked item (or one) again
+{p} azure unlink <id>              # remove one link; nothing changes in Azure DevOps
 ```
 
-After reading work items in a room, offer to link them: list the IDs you read, with their \
-type and title, and ask the operator which one to link (and whether with its descendants). \
-A room links one work item, so pick the top of the hierarchy when one is the parent of the \
-others. If the room already has a link, say which item it is, because linking replaces it. \
-Link only the ID the operator chooses; unlink only when they ask.
+After reading work items in a room, offer to link them: list the IDs you read that the room \
+does not link yet, with their type and title, and ask the operator which ones to link and \
+whether with their descendants. When an item is a descendant of another one in the list, \
+linking the parent with `--tree` already includes it. Link only the IDs the operator \
+chooses; unlink only when they ask.
 
 ## Comment
 

@@ -1,20 +1,22 @@
 <script lang="ts">
-  // The room's Azure tab: the linked work item and its descendants, as a
-  // snapshot. Work item text is shown as plain text, never as HTML.
+  // The room's Azure tab: the linked work items, each with its descendants,
+  // as snapshots. Work item text is shown as plain text, never as HTML.
   import { onMount } from 'svelte';
-  import { api, errorMessage, type AzureSnapshot } from './api';
+  import { api, errorMessage, type AzureLinks, type AzureSnapshot } from './api';
   import Icon from './Icon.svelte';
   import { go } from './router.svelte';
 
   let { roomId }: { roomId: number } = $props();
 
-  let snapshot = $state<AzureSnapshot | null>(null);
+  let links = $state<AzureSnapshot[]>([]);
   let configured = $state(true);
   let loaded = $state(false);
   let busy = $state(false);
   let error = $state('');
   let itemId = $state('');
   let tree = $state(true);
+  /** Roots whose descendants are folded away. */
+  let folded = $state<Record<number, boolean>>({});
 
   // Azure's own colours per work item type; others are grey.
   const COLORS: Record<string, string> = {
@@ -29,16 +31,17 @@
     Impediment: '#b4009e',
   };
   const color = (kind: string) => COLORS[kind] ?? 'var(--ink-3)';
+  const isDone = (state: string) => /^(done|closed|resolved|removed|completed)$/i.test(state);
 
-  const root = $derived(snapshot?.items[0] ?? null);
-  const rest = $derived(snapshot?.items.slice(1) ?? []);
-  const done = $derived(rest.filter((i) => /^(done|closed|resolved|removed|completed)$/i.test(i.state)).length);
+  function show(r: AzureLinks) {
+    links = r.links;
+  }
 
   async function load() {
     try {
-      const [integrations, snap] = await Promise.all([api.integrations(), api.roomAzure(roomId)]);
+      const [integrations, r] = await Promise.all([api.integrations(), api.roomAzure(roomId)]);
       configured = integrations.azure_devops !== null;
-      snapshot = snap;
+      show(r);
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -66,33 +69,29 @@
       return;
     }
     return act(async () => {
-      snapshot = await api.linkAzure(roomId, id, tree);
+      show(await api.linkAzure(roomId, id, tree));
       itemId = '';
     });
   };
 
-  const refresh = () => act(async () => void (snapshot = await api.refreshAzure(roomId)));
+  const refresh = () => act(async () => show(await api.refreshAzure(roomId)));
 
-  const unlink = () => {
-    if (!confirm('Remove the link from this room? Nothing changes in Azure DevOps.')) return;
-    return act(async () => {
-      await api.unlinkAzure(roomId);
-      snapshot = null;
-    });
+  const unlink = (s: AzureSnapshot) => {
+    if (!confirm(`Remove #${s.root} from this room? Nothing changes in Azure DevOps.`)) return;
+    return act(async () => show(await api.unlinkAzure(roomId, s.root)));
   };
 
   const when = (iso: string) => new Date(iso).toLocaleString();
 
   // Agents link, refresh and unlink with `atreon azure` while this tab is
-  // open, so the snapshot (a small local file) is read again every few
+  // open, so the links (a small local file) are read again every few
   // seconds while the page is visible.
+  const key = (l: AzureSnapshot[]) => l.map((s) => `${s.root}@${s.fetched_at}`).join(',');
   async function poll() {
     if (busy || document.hidden) return;
     try {
-      const snap = await api.roomAzure(roomId);
-      if (busy) return;
-      const key = (s: AzureSnapshot | null) => (s ? `${s.root}\n${s.fetched_at}` : '');
-      if (key(snap) !== key(snapshot)) snapshot = snap;
+      const r = await api.roomAzure(roomId);
+      if (!busy && key(r.links) !== key(links)) show(r);
     } catch {
       // The next poll tries again; actions still report their errors.
     }
@@ -109,63 +108,82 @@
 
 {#if !loaded}
   <p class="muted">Loading…</p>
-{:else if !configured && !snapshot}
+{:else if !configured && links.length === 0}
   <div class="empty">
     <p>Azure DevOps is not connected to this instance.</p>
     <button class="small" onclick={() => go('/integrations')}><Icon name="plug" size={14} />Set up in Integrations</button>
   </div>
-{:else if !snapshot || !root}
-  <form class="link-form" onsubmit={link}>
-    <p class="muted">
-      Link an epic, story, bug or task to this room. Agents can also do it when you ask them, with
-      <code>atreon azure link &lt;id&gt; --tree</code>.
-    </p>
-    <div class="row">
-      <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={itemId} placeholder="Work item ID" inputmode="numeric" autofocus />
-      <label class="check"><input type="checkbox" bind:checked={tree} />With its children</label>
-      <button class="primary" disabled={busy || !itemId.trim()}>{busy ? 'Reading…' : 'Link'}</button>
-    </div>
-  </form>
 {:else}
-  <section class="root">
-    <div class="head">
-      <span class="kind" style:--c={color(root.kind)}>{root.kind}</span>
-      <a class="id" href={root.url} target="_blank" rel="noreferrer noopener">#{root.id}<Icon name="external" size={12} /></a>
-      <span class="state">{root.state}</span>
+  {#if links.length > 0}
+    <div class="bar">
+      <span class="muted small">{links.length} linked work item{links.length === 1 ? '' : 's'}</span>
       <span class="spacer"></span>
-      <button class="icon" disabled={busy} title="Read again from Azure DevOps" aria-label="Refresh" onclick={refresh}><Icon name="refresh" /></button>
-      <button class="icon danger" disabled={busy} title="Remove the link" aria-label="Unlink" onclick={unlink}><Icon name="x" /></button>
+      <button class="small" disabled={busy} title="Read every linked work item again from Azure DevOps" onclick={refresh}>
+        <Icon name="refresh" size={14} />{busy ? 'Reading…' : 'Refresh all'}
+      </button>
     </div>
-    <h3>{root.title}</h3>
-    {#if root.assigned_to}<p class="muted small">Assigned to {root.assigned_to}</p>{/if}
-    {#if root.summary}<div class="summary">{root.summary}</div>{/if}
-  </section>
-
-  {#if rest.length > 0}
-    <div class="list-head">
-      <span>Linked work items</span>
-      <span class="muted">{done} of {rest.length} done</span>
-    </div>
-    <ul class="items">
-      {#each rest as item (item.id)}
-        <li style:padding-left="{(item.depth - 1) * 18 + 8}px">
-          <span class="dot" style:--c={color(item.kind)} title={item.kind}></span>
-          <a class="id" href={item.url} target="_blank" rel="noreferrer noopener">#{item.id}</a>
-          <span class="title" title={item.title}>{item.title}</span>
-          {#if item.assigned_to}<span class="who" title={item.assigned_to}>{item.assigned_to}</span>{/if}
-          <span class="state">{item.state}</span>
-        </li>
-      {/each}
-    </ul>
-    {#if snapshot.truncated}<p class="muted small">Only the first {snapshot.items.length} work items are shown.</p>{/if}
-  {:else if snapshot.tree}
-    <p class="muted small">No child work items.</p>
   {/if}
 
-  <p class="muted small foot">
-    {snapshot.organization}/{snapshot.project} · read {when(snapshot.fetched_at)}
-  </p>
+  {#each links as s (s.root)}
+    {@const root = s.items[0]}
+    {@const rest = s.items.slice(1)}
+    {@const done = rest.filter((i) => isDone(i.state)).length}
+    <section class="root">
+      <div class="head">
+        <span class="kind" style:--c={color(root.kind)}>{root.kind}</span>
+        <a class="id" href={root.url} target="_blank" rel="noreferrer noopener">#{root.id}<Icon name="external" size={12} /></a>
+        <span class="state">{root.state}</span>
+        <span class="spacer"></span>
+        <button class="icon danger" disabled={busy} title="Remove this link" aria-label="Unlink #{root.id}" onclick={() => unlink(s)}><Icon name="x" /></button>
+      </div>
+      <h3>{root.title}</h3>
+      {#if root.assigned_to}<p class="muted small">Assigned to {root.assigned_to}</p>{/if}
+      {#if root.summary}<div class="summary">{root.summary}</div>{/if}
+
+      {#if rest.length > 0}
+        <button class="list-head" onclick={() => (folded[s.root] = !folded[s.root])} aria-expanded={!folded[s.root]}>
+          <span><Icon name={folded[s.root] ? 'chevron-right' : 'chevron-down'} size={12} />Children</span>
+          <span class="muted">{done} of {rest.length} done</span>
+        </button>
+        {#if !folded[s.root]}
+          <ul class="items">
+            {#each rest as item (item.id)}
+              <li style:padding-left="{(item.depth - 1) * 18 + 8}px">
+                <span class="dot" style:--c={color(item.kind)} title={item.kind}></span>
+                <a class="id" href={item.url} target="_blank" rel="noreferrer noopener">#{item.id}</a>
+                <span class="title" title={item.title}>{item.title}</span>
+                {#if item.assigned_to}<span class="who" title={item.assigned_to}>{item.assigned_to}</span>{/if}
+                <span class="state">{item.state}</span>
+              </li>
+            {/each}
+          </ul>
+          {#if s.truncated}<p class="muted small">Only the first {s.items.length} work items are shown.</p>{/if}
+        {/if}
+      {:else if s.tree}
+        <p class="muted small">No child work items.</p>
+      {/if}
+
+      <p class="muted small foot">{s.organization}/{s.project} · read {when(s.fetched_at)}</p>
+    </section>
+  {/each}
+
+  {#if configured}
+    <form class="link-form" onsubmit={link}>
+      <p class="muted">
+        {#if links.length === 0}
+          Link epics, stories, bugs or tasks to this room; they need not be related. Agents offer to link the work
+          items they read, with <code>atreon azure link &lt;id&gt; --tree</code>.
+        {:else}
+          Link another work item.
+        {/if}
+      </p>
+      <div class="row">
+        <input bind:value={itemId} placeholder="Work item ID" inputmode="numeric" />
+        <label class="check"><input type="checkbox" bind:checked={tree} />With its children</label>
+        <button class="primary" disabled={busy || !itemId.trim()}>{busy ? 'Reading…' : 'Link'}</button>
+      </div>
+    </form>
+  {/if}
 {/if}
 
 <style>
@@ -257,12 +275,47 @@
     overflow: auto;
   }
 
+  .bar {
+    display: flex;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+
+  .root {
+    padding: 12px 0 4px;
+    border-top: 1px solid var(--line);
+  }
+
+  .root:first-of-type {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .link-form {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+
   .list-head {
     display: flex;
     justify-content: space-between;
-    margin: 18px 0 6px;
+    width: 100%;
+    margin: 14px 0 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
     font-weight: 600;
     font-size: var(--fs-sm);
+    text-align: left;
+  }
+
+  .list-head span:first-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .items {

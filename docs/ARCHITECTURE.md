@@ -65,8 +65,9 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET /integrations` | Which integrations are set up; Azure DevOps organization and project, never the token |
 | `PUT /integrations/azure-devops`, `DELETE …` | Save (the token may be left out to keep the saved one) or remove the Azure DevOps settings; saving writes the global `atreon-azure` agent skill and removing deletes it |
 | `POST /integrations/azure-devops/test` | Test settings without saving them; returns the project's work item types |
-| `GET /rooms/{id}/azure`, `POST …`, `DELETE …` | The room's linked work items (a snapshot); link one by ID, with or without its descendants; unlink |
-| `POST /rooms/{id}/azure/refresh` | Read the linked work items again |
+| `GET /rooms/{id}/azure`, `POST …` | The room's linked work items (a snapshot each); add a link by ID, with or without its descendants |
+| `DELETE /rooms/{id}/azure/{item}` | Remove one link |
+| `POST /rooms/{id}/azure/refresh` | Read every linked work item again |
 | `GET /files/roots` | The file explorer's roots: each room worktree (`room:<id>:<repo>`, read and write), each room's `.atreon/` (`room:<id>:private`, read-only) and the agents' global configuration (`agent:claude`, `agent:codex`, `agent:opencode`, read and write) |
 | `GET /files/list?root=&path=` | One folder of a root: folders, then files, with sizes; at most 5,000 entries. `.git` and, in agent roots, credential-like names are left out |
 | `GET /files/file?root=&path=` | A file: its text and a `version` when it is UTF-8 text of at most 2 MiB, else only its kind (`binary`, `too_large`) and size |

@@ -77,11 +77,13 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         )
         .route(
             "/rooms/{id}/azure",
-            get(integrations::room_azure)
-                .post(integrations::link)
-                .delete(integrations::unlink),
+            get(integrations::room_azure).post(integrations::link),
         )
         .route("/rooms/{id}/azure/refresh", post(integrations::refresh))
+        .route(
+            "/rooms/{id}/azure/{item}",
+            axum::routing::delete(integrations::unlink),
+        )
         .route("/tools", get(list_tools))
         .route(
             "/tools/{name}/sign-in",

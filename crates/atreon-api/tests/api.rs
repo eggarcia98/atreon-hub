@@ -1655,3 +1655,46 @@ async fn azure_connection_installs_the_agent_skill() {
     assert!(!home.join(".claude/skills/atreon-azure").exists());
     assert!(!home.join(".agents/skills/atreon-azure").exists());
 }
+
+#[tokio::test]
+async fn room_azure_links_are_listed_and_removed_one_by_one() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let (s, body) = server.get(&format!("/rooms/{room}/azure")).await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(body, json!({"links": []}));
+
+    // A link written by `atreon azure link`, in the format of one link.
+    let private = server
+        .tmp
+        .path()
+        .join(format!("root/rooms/room-{room}/.atreon"));
+    let snapshot = |root: u32| {
+        json!({"root": root, "tree": false, "organization": "contoso", "project": "Web",
+               "fetched_at": "2026-12-07T00:00:00Z", "items": [
+                   {"id": root, "kind": "Bug", "title": "t", "state": "New", "assigned_to": null,
+                    "parent": null, "depth": 0, "url": "u", "summary": null}]})
+    };
+    fs::write(
+        private.join("azure.json"),
+        json!({"links": [snapshot(1), snapshot(2)]}).to_string(),
+    )
+    .unwrap();
+
+    let (_, body) = server.get(&format!("/rooms/{room}/azure")).await;
+    assert_eq!(body["links"].as_array().unwrap().len(), 2, "{body}");
+    let (s, body) = server
+        .delete(&format!("/rooms/{room}/azure/1"), json!(null))
+        .await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(body["links"][0]["root"], 2);
+    let (s, _) = server
+        .delete(&format!("/rooms/{room}/azure/1"), json!(null))
+        .await;
+    assert_eq!(s, 404);
+    let (s, _) = server
+        .delete(&format!("/rooms/{room}/azure/2"), json!(null))
+        .await;
+    assert_eq!(s, 200);
+    assert!(!private.join("azure.json").exists());
+}

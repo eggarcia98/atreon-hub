@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use atreon_azure::{Client, Settings, Snapshot, WorkItem, html_to_text, summary};
+use atreon_azure::{Client, RoomLinks, Settings, Snapshot, WorkItem, html_to_text, summary};
 use atreon_core::RoomId;
 use atreon_instance::ManagedRoot;
 use clap::Subcommand;
@@ -34,8 +34,8 @@ pub(crate) enum AzureCommand {
         json: bool,
     },
     /// Link a work item to the room (of the current directory, or --room)
-    /// and save a snapshot of it, with its descendants when --tree. Replaces
-    /// any earlier link.
+    /// and save a snapshot of it, with its descendants when --tree. Other
+    /// links stay; linking the same item again reads it again.
     Link {
         id: u32,
         #[arg(long)]
@@ -43,8 +43,9 @@ pub(crate) enum AzureCommand {
         #[arg(long)]
         room: Option<u64>,
     },
-    /// Read the linked work item again and replace the snapshot.
+    /// Read the linked work items again (only <id> when given).
     Refresh {
+        id: Option<u32>,
         #[arg(long)]
         room: Option<u64>,
     },
@@ -53,8 +54,13 @@ pub(crate) enum AzureCommand {
         #[arg(long)]
         room: Option<u64>,
     },
-    /// Remove the room's link (nothing changes in Azure DevOps).
+    /// Remove one link, or every link with --all (nothing changes in Azure
+    /// DevOps).
     Unlink {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        id: Option<u32>,
+        #[arg(long)]
+        all: bool,
         #[arg(long)]
         room: Option<u64>,
     },
@@ -143,71 +149,94 @@ pub(crate) fn run(config: &Path, cmd: AzureCommand) -> Result<ExitCode> {
         }
         AzureCommand::Link { id, tree, room } => {
             let room = room_of(room)?;
+            let dir = private_dir(&root, room);
+            let mut links = RoomLinks::load(&dir)?;
             let snapshot =
                 Snapshot::fetch(&client, &settings.organization, &settings.project, id, tree)?;
-            snapshot.save(&private_dir(&root, room))?;
+            let (kind, count) = (snapshot.items[0].kind.clone(), snapshot.items.len());
+            links.put(snapshot)?;
+            links.save(&dir)?;
             println!(
-                "Linked {} #{} to room {room} ({} work item{}).",
-                snapshot.items[0].kind,
-                id,
-                snapshot.items.len(),
-                if snapshot.items.len() == 1 { "" } else { "s" }
+                "Linked {kind} #{id} to room {room} ({count} work item{}); the room links {} now.",
+                if count == 1 { "" } else { "s" },
+                links.links.len()
             );
         }
-        AzureCommand::Refresh { room } => {
+        AzureCommand::Refresh { id, room } => {
             let room = room_of(room)?;
             let dir = private_dir(&root, room);
-            let Some(old) = Snapshot::load(&dir)? else {
-                bail!("room {room} has no linked work item");
+            let mut links = RoomLinks::load(&dir)?;
+            let roots: Vec<(u32, bool)> = match id {
+                Some(id) => {
+                    let Some(link) = links.get(id) else {
+                        bail!("work item #{id} is not linked to room {room}");
+                    };
+                    vec![(link.root, link.tree)]
+                }
+                None => links.links.iter().map(|l| (l.root, l.tree)).collect(),
             };
-            let snapshot = Snapshot::fetch(
-                &client,
-                &settings.organization,
-                &settings.project,
-                old.root,
-                old.tree,
-            )?;
-            snapshot.save(&dir)?;
-            println!(
-                "Refreshed #{} ({} work items).",
-                old.root,
-                snapshot.items.len()
-            );
+            if roots.is_empty() {
+                bail!("room {room} has no linked work item");
+            }
+            for (id, tree) in roots {
+                let snapshot =
+                    Snapshot::fetch(&client, &settings.organization, &settings.project, id, tree)?;
+                println!("Refreshed #{id} ({} work items).", snapshot.items.len());
+                links.put(snapshot)?;
+            }
+            links.save(&dir)?;
         }
         AzureCommand::Show { room } => {
             let room = room_of(room)?;
-            match Snapshot::load(&private_dir(&root, room))? {
-                None => println!("Room {room} has no linked work item."),
-                Some(s) => {
+            let links = RoomLinks::load(&private_dir(&root, room))?;
+            if links.links.is_empty() {
+                println!("Room {room} has no linked work item.");
+            }
+            for (n, s) in links.links.iter().enumerate() {
+                if n > 0 {
+                    println!();
+                }
+                println!(
+                    "Linked from {}/{} at {}:",
+                    s.organization, s.project, s.fetched_at
+                );
+                for item in &s.items {
+                    let who = item
+                        .assigned_to
+                        .as_deref()
+                        .map(|a| format!(" ({a})"))
+                        .unwrap_or_default();
                     println!(
-                        "Linked from {}/{} at {}:",
-                        s.organization, s.project, s.fetched_at
+                        "{}#{} {} · {} · {}{who}",
+                        "  ".repeat(item.depth),
+                        item.id,
+                        item.kind,
+                        item.state,
+                        item.title
                     );
-                    for item in &s.items {
-                        let who = item
-                            .assigned_to
-                            .as_deref()
-                            .map(|a| format!(" ({a})"))
-                            .unwrap_or_default();
-                        println!(
-                            "{}#{} {} · {} · {}{who}",
-                            "  ".repeat(item.depth),
-                            item.id,
-                            item.kind,
-                            item.state,
-                            item.title
-                        );
-                    }
-                    if let Some(text) = &s.items[0].summary {
-                        println!("\n{text}");
-                    }
+                }
+                if let Some(text) = &s.items[0].summary {
+                    println!("\n{text}");
                 }
             }
         }
-        AzureCommand::Unlink { room } => {
+        AzureCommand::Unlink { id, all, room } => {
             let room = room_of(room)?;
-            Snapshot::remove(&private_dir(&root, room))?;
-            println!("Room {room} has no linked work item now.");
+            let dir = private_dir(&root, room);
+            let mut links = RoomLinks::load(&dir)?;
+            match id {
+                Some(id) if !all => {
+                    if !links.remove(id) {
+                        bail!("work item #{id} is not linked to room {room}");
+                    }
+                    println!("Unlinked #{id} from room {room}.");
+                }
+                _ => {
+                    links.links.clear();
+                    println!("Room {room} has no linked work item now.");
+                }
+            }
+            links.save(&dir)?;
         }
         AzureCommand::Comments { id, json } => {
             let comments = client.comments(id)?;

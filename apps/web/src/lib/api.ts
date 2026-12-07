@@ -276,7 +276,10 @@ export type AzureSettings = {
 
 export type Integrations = { azure_devops: AzureSettings | null };
 
-/** The work items linked to a room: a snapshot, refreshed on request. */
+/** Every work item linked to a room, in the order they were linked. */
+export type AzureLinks = { links: AzureSnapshot[] };
+
+/** One linked work item: a snapshot, refreshed on request. */
 export type AzureSnapshot = {
   root: number;
   tree: boolean;
@@ -519,11 +522,12 @@ export const api = {
       project,
       pat,
     }),
-  roomAzure: (roomId: number) => request<AzureSnapshot | null>('GET', `/rooms/${roomId}/azure`),
+  roomAzure: (roomId: number) => request<AzureLinks>('GET', `/rooms/${roomId}/azure`),
   linkAzure: (roomId: number, id: number, tree: boolean) =>
-    request<AzureSnapshot>('POST', `/rooms/${roomId}/azure`, { id, tree }),
-  refreshAzure: (roomId: number) => request<AzureSnapshot>('POST', `/rooms/${roomId}/azure/refresh`),
-  unlinkAzure: (roomId: number) => request<void>('DELETE', `/rooms/${roomId}/azure`),
+    request<AzureLinks>('POST', `/rooms/${roomId}/azure`, { id, tree }),
+  refreshAzure: (roomId: number) => request<AzureLinks>('POST', `/rooms/${roomId}/azure/refresh`),
+  unlinkAzure: (roomId: number, id: number) =>
+    request<AzureLinks>('DELETE', `/rooms/${roomId}/azure/${id}`),
   /** Opens the room's console: a shell in one worktree, beside the agent. */
   openConsole: (roomId: number, anchor: string, idempotencyKey: string) =>
     request<Run>('POST', `/rooms/${roomId}/console`, {

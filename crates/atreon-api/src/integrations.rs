@@ -2,7 +2,7 @@
 //!
 //! Azure calls run on the blocking pool without holding the workspace lock.
 
-use atreon_azure::{AzureError, Client, Settings, SettingsStatus, Snapshot};
+use atreon_azure::{AzureError, Client, RoomLinks, Settings, SettingsStatus, Snapshot};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -196,18 +196,19 @@ fn room_private_dir(inner: &StateInner, id: u64) -> Result<std::path::PathBuf, A
 pub(crate) async fn room_azure(
     State(state): State<AppState>,
     Path(id): Path<u64>,
-) -> Result<Json<Option<Snapshot>>, ApiError> {
+) -> Result<Json<RoomLinks>, ApiError> {
     blocking(&state, move |inner| {
-        Ok(Json(Snapshot::load(&room_private_dir(inner, id)?)?))
+        Ok(Json(RoomLinks::load(&room_private_dir(inner, id)?)?))
     })
     .await
 }
 
+/// Adds a link (or reads an already linked item again); other links stay.
 pub(crate) async fn link(
     State(state): State<AppState>,
     Path(id): Path<u64>,
     Json(body): Json<LinkBody>,
-) -> Result<Json<Snapshot>, ApiError> {
+) -> Result<Json<RoomLinks>, ApiError> {
     blocking(&state, move |inner| {
         let dir = room_private_dir(inner, id)?;
         let settings = Settings::require(&data_dir(inner))?;
@@ -219,42 +220,60 @@ pub(crate) async fn link(
             body.id,
             body.tree,
         )?;
-        snapshot.save(&dir)?;
-        Ok(Json(snapshot))
+        let mut links = RoomLinks::load(&dir)?;
+        links.put(snapshot)?;
+        links.save(&dir)?;
+        Ok(Json(links))
     })
     .await
 }
 
+/// Reads every linked work item again.
 pub(crate) async fn refresh(
     State(state): State<AppState>,
     Path(id): Path<u64>,
-) -> Result<Json<Snapshot>, ApiError> {
+) -> Result<Json<RoomLinks>, ApiError> {
     blocking(&state, move |inner| {
         let dir = room_private_dir(inner, id)?;
-        let old = Snapshot::load(&dir)?
-            .ok_or_else(|| ApiError::not_found("this room has no linked work item".into()))?;
+        let mut links = RoomLinks::load(&dir)?;
+        if links.links.is_empty() {
+            return Err(ApiError::not_found(
+                "this room has no linked work item".into(),
+            ));
+        }
         let settings = Settings::require(&data_dir(inner))?;
         let client = Client::new(&settings)?;
-        let snapshot = Snapshot::fetch(
-            &client,
-            &settings.organization,
-            &settings.project,
-            old.root,
-            old.tree,
-        )?;
-        snapshot.save(&dir)?;
-        Ok(Json(snapshot))
+        let roots: Vec<(u32, bool)> = links.links.iter().map(|l| (l.root, l.tree)).collect();
+        for (root, tree) in roots {
+            links.put(Snapshot::fetch(
+                &client,
+                &settings.organization,
+                &settings.project,
+                root,
+                tree,
+            )?)?;
+        }
+        links.save(&dir)?;
+        Ok(Json(links))
     })
     .await
 }
 
+/// Removes one link; nothing changes in Azure DevOps.
 pub(crate) async fn unlink(
     State(state): State<AppState>,
-    Path(id): Path<u64>,
-) -> Result<StatusCode, ApiError> {
+    Path((id, item)): Path<(u64, u32)>,
+) -> Result<Json<RoomLinks>, ApiError> {
     blocking(&state, move |inner| {
-        Snapshot::remove(&room_private_dir(inner, id)?)?;
-        Ok(StatusCode::NO_CONTENT)
+        let dir = room_private_dir(inner, id)?;
+        let mut links = RoomLinks::load(&dir)?;
+        if !links.remove(item) {
+            return Err(ApiError::not_found(format!(
+                "work item #{item} is not linked to this room"
+            )));
+        }
+        links.save(&dir)?;
+        Ok(Json(links))
     })
     .await
 }

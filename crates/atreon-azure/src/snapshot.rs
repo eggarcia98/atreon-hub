@@ -1,8 +1,9 @@
 //! The work items linked to a room: `<room>/.atreon/azure.json`.
 //!
-//! A room links one work item (an epic, a story, a bug or a task) and, when
-//! asked, its descendants. The file is a snapshot taken when the link was
-//! made or refreshed; it is not kept in sync with Azure.
+//! A room links any number of work items (epics, stories, bugs, tasks), up
+//! to [`MAX_LINKS`], each with its descendants when asked. They need not be
+//! related in Azure. Each link is a snapshot taken when it was made or
+//! refreshed; it is not kept in sync with Azure.
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +18,8 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_TREE_DEPTH: usize = 3;
 /// The most work items one snapshot holds.
 pub const MAX_TREE_ITEMS: usize = 300;
+/// The most work items one room links.
+pub const MAX_LINKS: usize = 20;
 /// Plain-text fields are cut to this many characters in the snapshot.
 const MAX_TEXT_CHARS: usize = 8_000;
 
@@ -54,31 +57,6 @@ pub struct SnapshotItem {
 }
 
 impl Snapshot {
-    /// `private_dir` is the room's `.atreon/` directory.
-    pub fn path(private_dir: &Path) -> PathBuf {
-        private_dir.join(FILE)
-    }
-
-    pub fn load(private_dir: &Path) -> Result<Option<Self>, AzureError> {
-        let path = Self::path(private_dir);
-        let Some(bytes) = files::read_small(&path, MAX_FILE_BYTES)? else {
-            return Ok(None);
-        };
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| AzureError::Invalid(format!("{}: {e}", path.display())))
-    }
-
-    pub fn save(&self, private_dir: &Path) -> Result<(), AzureError> {
-        let json =
-            serde_json::to_vec_pretty(self).map_err(|e| AzureError::Invalid(e.to_string()))?;
-        files::write_atomic(&Self::path(private_dir), &json)
-    }
-
-    pub fn remove(private_dir: &Path) -> Result<(), AzureError> {
-        files::remove(&Self::path(private_dir))
-    }
-
     /// Reads `root` (and its descendants when `tree`) from Azure.
     pub fn fetch(
         client: &Client,
@@ -104,6 +82,78 @@ impl Snapshot {
                 .map(|(item, depth)| SnapshotItem::from_item(item, depth))
                 .collect(),
         })
+    }
+}
+
+/// Every work item linked to a room, in the order they were linked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RoomLinks {
+    pub links: Vec<Snapshot>,
+}
+
+/// The file as written before a room could link several work items.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OnDisk {
+    Links(RoomLinks),
+    One(Snapshot),
+}
+
+impl RoomLinks {
+    /// `private_dir` is the room's `.atreon/` directory.
+    pub fn path(private_dir: &Path) -> PathBuf {
+        private_dir.join(FILE)
+    }
+
+    /// The room's links; none when the file is missing.
+    pub fn load(private_dir: &Path) -> Result<Self, AzureError> {
+        let path = Self::path(private_dir);
+        let Some(bytes) = files::read_small(&path, MAX_FILE_BYTES)? else {
+            return Ok(Self::default());
+        };
+        match serde_json::from_slice(&bytes) {
+            Ok(OnDisk::Links(links)) => Ok(links),
+            Ok(OnDisk::One(snapshot)) => Ok(Self {
+                links: vec![snapshot],
+            }),
+            Err(e) => Err(AzureError::Invalid(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    /// Writes the links, or removes the file when there are none.
+    pub fn save(&self, private_dir: &Path) -> Result<(), AzureError> {
+        if self.links.is_empty() {
+            return files::remove(&Self::path(private_dir));
+        }
+        let json =
+            serde_json::to_vec_pretty(self).map_err(|e| AzureError::Invalid(e.to_string()))?;
+        files::write_atomic(&Self::path(private_dir), &json)
+    }
+
+    pub fn get(&self, root: u32) -> Option<&Snapshot> {
+        self.links.iter().find(|l| l.root == root)
+    }
+
+    /// Adds a link, or replaces the one with the same root in place.
+    pub fn put(&mut self, snapshot: Snapshot) -> Result<(), AzureError> {
+        if let Some(old) = self.links.iter_mut().find(|l| l.root == snapshot.root) {
+            *old = snapshot;
+            return Ok(());
+        }
+        if self.links.len() >= MAX_LINKS {
+            return Err(AzureError::Invalid(format!(
+                "a room links at most {MAX_LINKS} work items; unlink one first"
+            )));
+        }
+        self.links.push(snapshot);
+        Ok(())
+    }
+
+    /// Removes the link with this root; whether there was one.
+    pub fn remove(&mut self, root: u32) -> bool {
+        let before = self.links.len();
+        self.links.retain(|l| l.root != root);
+        self.links.len() != before
     }
 }
 
@@ -159,19 +209,16 @@ pub fn summary(item: &WorkItem) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn saves_and_loads() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(Snapshot::load(tmp.path()).unwrap().is_none());
-        let snap = Snapshot {
-            root: 1,
+    fn snap(root: u32) -> Snapshot {
+        Snapshot {
+            root,
             tree: true,
             organization: "contoso".into(),
             project: "Web".into(),
             fetched_at: "2026-12-06T00:00:00Z".into(),
             truncated: false,
             items: vec![SnapshotItem {
-                id: 1,
+                id: root,
                 kind: "Epic".into(),
                 title: "Payments".into(),
                 state: "New".into(),
@@ -181,10 +228,49 @@ mod tests {
                 url: "u".into(),
                 summary: Some("text".into()),
             }],
-        };
-        snap.save(tmp.path()).unwrap();
-        assert_eq!(Snapshot::load(tmp.path()).unwrap(), Some(snap));
-        Snapshot::remove(tmp.path()).unwrap();
-        assert!(Snapshot::load(tmp.path()).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn saves_and_loads_several_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(RoomLinks::load(tmp.path()).unwrap().links.is_empty());
+        let mut links = RoomLinks::default();
+        links.put(snap(1)).unwrap();
+        links.put(snap(2)).unwrap();
+        let mut again = snap(1);
+        again.tree = false;
+        links.put(again).unwrap();
+        assert_eq!(links.links.len(), 2);
+        assert!(!links.links[0].tree, "replaced in place");
+        links.save(tmp.path()).unwrap();
+        assert_eq!(RoomLinks::load(tmp.path()).unwrap(), links);
+
+        assert!(links.remove(1));
+        assert!(!links.remove(1));
+        assert!(links.remove(2));
+        links.save(tmp.path()).unwrap();
+        assert!(!RoomLinks::path(tmp.path()).exists());
+    }
+
+    #[test]
+    fn reads_a_single_link_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            RoomLinks::path(tmp.path()),
+            serde_json::to_vec(&snap(7)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(RoomLinks::load(tmp.path()).unwrap().links, vec![snap(7)]);
+    }
+
+    #[test]
+    fn limits_the_links() {
+        let mut links = RoomLinks::default();
+        for i in 1..=MAX_LINKS as u32 {
+            links.put(snap(i)).unwrap();
+        }
+        assert!(links.put(snap(999)).is_err());
+        links.put(snap(1)).unwrap();
     }
 }
