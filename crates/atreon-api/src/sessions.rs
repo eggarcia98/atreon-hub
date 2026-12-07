@@ -47,7 +47,7 @@ pub fn spawn_session_linker(state: AppState) {
 /// Returns how many sessions were linked.
 pub(crate) fn link_native(inner: &StateInner, tick: u64) -> usize {
     let mut linked = 0;
-    if let Ok(codex) = &inner.tools.codex {
+    if let Ok(codex) = &inner.codex() {
         linked += link_tool(inner, atreon_adapters::CODEX, CODEX_WINDOW, |cwd, since| {
             codex
                 .sessions_started_in(cwd, since)
@@ -56,7 +56,7 @@ pub(crate) fn link_native(inner: &StateInner, tick: u64) -> usize {
                 .collect()
         });
     }
-    if let Ok(opencode) = &inner.tools.opencode
+    if let Ok(opencode) = &inner.opencode()
         && tick.is_multiple_of(OPENCODE_EVERY)
     {
         linked += link_tool(

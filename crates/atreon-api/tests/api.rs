@@ -1535,6 +1535,19 @@ async fn agents_sign_in_in_a_terminal_of_their_own() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn installing_an_available_agent_is_refused() {
+    let server = start().await;
+    let size = json!({"rows": 24, "cols": 80});
+    let (s, body) = server
+        .post("/tools/claude-code/install", size.clone())
+        .await;
+    assert_eq!(s, 409, "{body}");
+    assert_eq!(body["error"]["code"], "already_installed");
+    assert_eq!(server.get("/tools/codex/install").await.0, 404);
+    assert_eq!(server.post("/tools/shell/install", size).await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
     let server = start().await;
     let room = server.ready_room().await;

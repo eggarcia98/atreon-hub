@@ -90,6 +90,11 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             get(get_sign_in).post(start_sign_in),
         )
         .route("/tools/{name}/sign-in/stop", post(stop_sign_in))
+        .route(
+            "/tools/{name}/install",
+            get(get_install).post(start_install),
+        )
+        .route("/tools/{name}/install/stop", post(stop_install))
         .route("/skills", get(list_skills).post(create_skill))
         .route(
             "/skills/{name}",
@@ -642,7 +647,7 @@ fn launch_blocking(
             )
         }
         atreon_adapters::CLAUDE_CODE => {
-            let claude = inner.tools.claude.as_ref().map_err(|why| {
+            let claude = inner.claude().map_err(|why| {
                 ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone())
             })?;
             // Re-detect so the version that actually runs is recorded.
@@ -681,7 +686,7 @@ fn launch_blocking(
             }
         }
         atreon_adapters::CODEX => {
-            let codex = inner.tools.codex.as_ref().map_err(|why| {
+            let codex = inner.codex().map_err(|why| {
                 ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone())
             })?;
             // Re-detect so the version that actually runs is recorded.
@@ -711,7 +716,7 @@ fn launch_blocking(
             )
         }
         atreon_adapters::OPENCODE => {
-            let opencode = inner.tools.opencode.as_ref().map_err(|why| {
+            let opencode = inner.opencode().map_err(|why| {
                 ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone())
             })?;
             let opencode = opencode.refresh().map_err(adapter_error)?;
@@ -990,15 +995,15 @@ fn sign_in_command(
     let unavailable =
         |why: &String| ApiError::new(StatusCode::CONFLICT, "tool_unavailable", why.clone());
     match name {
-        atreon_adapters::CLAUDE_CODE => match &inner.tools.claude {
+        atreon_adapters::CLAUDE_CODE => match &inner.claude() {
             Ok(c) => Ok(c.sign_in_command()),
             Err(why) => Err(unavailable(why)),
         },
-        atreon_adapters::CODEX => match &inner.tools.codex {
+        atreon_adapters::CODEX => match &inner.codex() {
             Ok(c) => Ok(c.sign_in_command()),
             Err(why) => Err(unavailable(why)),
         },
-        atreon_adapters::OPENCODE => match &inner.tools.opencode {
+        atreon_adapters::OPENCODE => match &inner.opencode() {
             Ok(o) => Ok(o.sign_in_command()),
             Err(why) => Err(unavailable(why)),
         },
@@ -1066,9 +1071,91 @@ async fn stop_sign_in(
     .await
 }
 
+/// The terminal slot of an install, apart from the agent's sign-in.
+fn install_slot(name: &str) -> String {
+    format!("install:{name}")
+}
+
+fn install_dto(inner: &StateInner, name: &str) -> Result<SignInDto, ApiError> {
+    let (run, outcome) = inner
+        .supervisor
+        .sign_in_status(&install_slot(name))
+        .ok_or_else(|| ApiError::not_found(format!("no install for {name}")))?;
+    Ok(SignInDto {
+        tool: name.to_owned(),
+        run: run.to_string(),
+        running: outcome.is_none(),
+        exit_code: outcome.and_then(|o| o.exit_code),
+    })
+}
+
+/// Runs an agent's official installer for the service user, in a terminal
+/// of its own like a sign-in. Refused when the agent is already available.
+async fn start_install(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<StartSignIn>,
+) -> Result<(StatusCode, Json<SignInDto>), ApiError> {
+    blocking(&state, move |inner| {
+        let size = TermSize::new(body.rows, body.cols)?;
+        let installer = atreon_adapters::Installer::for_tool(&name)
+            .ok_or_else(|| ApiError::not_found(format!("no installer for {name:?}")))?;
+        let installed = match name.as_str() {
+            atreon_adapters::CLAUDE_CODE => inner.claude().is_ok(),
+            atreon_adapters::CODEX => inner.codex().is_ok(),
+            _ => inner.opencode().is_ok(),
+        };
+        let slot = install_slot(&name);
+        let running = inner
+            .supervisor
+            .sign_in_status(&slot)
+            .is_some_and(|(_, outcome)| outcome.is_none());
+        if installed && !running {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "already_installed",
+                format!("{name} is already installed; it updates itself or with its own command"),
+            ));
+        }
+        let command = installer.command(&inner.tools.home);
+        let launched = inner.supervisor.sign_in(SignInRequest {
+            tool: slot,
+            program: command.program,
+            args: command.args,
+            cwd: inner.tools.home.clone(),
+            env: command.env,
+            size,
+        })?;
+        let status = match launched {
+            Launched::Started(_) => StatusCode::CREATED,
+            Launched::Existing(_) => StatusCode::OK,
+        };
+        Ok((status, Json(install_dto(inner, &name)?)))
+    })
+    .await
+}
+
+async fn get_install(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<SignInDto>, ApiError> {
+    blocking(&state, move |inner| Ok(Json(install_dto(inner, &name)?))).await
+}
+
+async fn stop_install(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<SignInDto>, ApiError> {
+    blocking(&state, move |inner| {
+        inner.supervisor.stop_sign_in(&install_slot(&name))?;
+        Ok(Json(install_dto(inner, &name)?))
+    })
+    .await
+}
+
 async fn list_tools(State(state): State<AppState>) -> Result<Json<Vec<ToolDto>>, ApiError> {
     blocking(&state, |inner| {
-        let claude = match &inner.tools.claude {
+        let claude = match &inner.claude() {
             // Re-detect so the reported version and credentials are current.
             Ok(c) => match c.refresh() {
                 Ok(fresh) => fresh.status(),
@@ -1076,14 +1163,14 @@ async fn list_tools(State(state): State<AppState>) -> Result<Json<Vec<ToolDto>>,
             },
             Err(why) => unavailable(atreon_adapters::CLAUDE_CODE, why.clone()),
         };
-        let codex = match &inner.tools.codex {
+        let codex = match &inner.codex() {
             Ok(c) => match c.refresh() {
                 Ok(fresh) => fresh.status(),
                 Err(e) => unavailable(atreon_adapters::CODEX, e.to_string()),
             },
             Err(why) => unavailable(atreon_adapters::CODEX, why.clone()),
         };
-        let opencode = match &inner.tools.opencode {
+        let opencode = match &inner.opencode() {
             Ok(o) => match o.refresh() {
                 Ok(fresh) => fresh.status(),
                 Err(e) => unavailable(atreon_adapters::OPENCODE, e.to_string()),
@@ -1172,7 +1259,7 @@ async fn session_titles(
                 })
                 .collect()
         };
-        let tools = &inner.tools;
+        let (claude, codex, opencode) = (inner.claude(), inner.codex(), inner.opencode());
         let mut opencode_dirs: std::collections::BTreeMap<
             std::path::PathBuf,
             Vec<(String, String)>,
@@ -1180,12 +1267,11 @@ async fn session_titles(
         let mut out = std::collections::BTreeMap::new();
         for (session, tool, native, cwd, created_at) in linked {
             let title = match tool.as_str() {
-                atreon_adapters::CLAUDE_CODE => tools
-                    .claude
+                atreon_adapters::CLAUDE_CODE => claude
                     .as_ref()
                     .ok()
                     .and_then(|c| c.conversation_title(&native)),
-                atreon_adapters::CODEX => tools.codex.as_ref().ok().and_then(|c| {
+                atreon_adapters::CODEX => codex.as_ref().ok().and_then(|c| {
                     let started = time::OffsetDateTime::parse(
                         &created_at,
                         &time::format_description::well_known::Rfc3339,
@@ -1193,7 +1279,7 @@ async fn session_titles(
                     .ok()?;
                     c.conversation_title(&native, started)
                 }),
-                atreon_adapters::OPENCODE => tools.opencode.as_ref().ok().and_then(|oc| {
+                atreon_adapters::OPENCODE => opencode.as_ref().ok().and_then(|oc| {
                     let titles = opencode_dirs
                         .entry(cwd.clone())
                         .or_insert_with(|| oc.conversation_titles(&cwd));

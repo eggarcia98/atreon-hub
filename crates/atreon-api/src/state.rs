@@ -71,9 +71,47 @@ pub(crate) struct StateInner {
     pub(crate) token: ApiToken,
     pub(crate) instance: InstanceInfo,
     pub(crate) tools: Tools,
+    /// The agents as last detected: starts as `tools`, and an unavailable
+    /// agent is looked for again on each use, so one installed while the
+    /// server runs is found without a restart.
+    agents: Mutex<Agents>,
+}
+
+struct Agents {
+    claude: Result<ClaudeCode, String>,
+    codex: Result<Codex, String>,
+    opencode: Result<OpenCode, String>,
 }
 
 impl StateInner {
+    fn agents(&self) -> MutexGuard<'_, Agents> {
+        self.agents.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub(crate) fn claude(&self) -> Result<ClaudeCode, String> {
+        let mut agents = self.agents();
+        if agents.claude.is_err() {
+            agents.claude = ClaudeCode::detect(&self.tools.home).map_err(|e| e.to_string());
+        }
+        agents.claude.clone()
+    }
+
+    pub(crate) fn codex(&self) -> Result<Codex, String> {
+        let mut agents = self.agents();
+        if agents.codex.is_err() {
+            agents.codex = Codex::detect(&self.tools.home).map_err(|e| e.to_string());
+        }
+        agents.codex.clone()
+    }
+
+    pub(crate) fn opencode(&self) -> Result<OpenCode, String> {
+        let mut agents = self.agents();
+        if agents.opencode.is_err() {
+            agents.opencode = OpenCode::detect(&self.tools.home).map_err(|e| e.to_string());
+        }
+        agents.opencode.clone()
+    }
+
     pub(crate) fn workspace(&self) -> MutexGuard<'_, Workspace> {
         self.workspace.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -99,6 +137,11 @@ impl AppState {
                 supervisor,
                 token,
                 instance,
+                agents: Mutex::new(Agents {
+                    claude: tools.claude.clone(),
+                    codex: tools.codex.clone(),
+                    opencode: tools.opencode.clone(),
+                }),
                 tools,
             }),
         }

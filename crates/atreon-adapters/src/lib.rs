@@ -7,6 +7,7 @@
 
 mod claude;
 mod codex;
+mod install;
 mod opencode;
 mod shell;
 mod skills;
@@ -17,6 +18,7 @@ use std::process::{Command, Stdio};
 
 pub use claude::{ClaudeCode, TESTED_CLAUDE_VERSIONS};
 pub use codex::{Codex, CodexSession, TESTED_CODEX_VERSIONS};
+pub use install::Installer;
 pub use opencode::{OpenCode, OpenCodeSession, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
 pub use skills::{
