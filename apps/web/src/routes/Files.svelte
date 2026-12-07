@@ -245,8 +245,8 @@
           : '',
   );
 
-  // The whole explorer takes drops, so the browser never opens a dropped
-  // file itself. Entering and leaving children is counted to avoid flicker.
+  // The folder pane takes drops. Entering and leaving its children is
+  // counted to avoid flicker.
   function dragEnter(e: DragEvent) {
     if (!hasFiles(e)) return;
     e.preventDefault();
@@ -258,6 +258,12 @@
     if (!hasFiles(e)) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function refuseDrop(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
   }
 
   function dragLeave(e: DragEvent) {
@@ -568,27 +574,24 @@
 
 <svelte:window {onkeydown} {onbeforeunload} />
 
-<!-- Dropping files or folders from the computer anywhere here uploads them
-     to the open folder. -->
-<div
-  class="files"
-  class:resizing
-  bind:this={layout}
-  style:--browser="{width}px"
-  role="presentation"
-  ondragenter={dragEnter}
-  ondragover={dragOver}
-  ondragleave={dragLeave}
-  ondrop={drop}
->
-  {#if dragging}
-    <div class="drop" class:blocked={!!uploadBlocked} aria-hidden="true">
-      <Icon name={uploadBlocked ? 'lock' : 'download'} size={22} />
-      <strong>{uploadBlocked ? 'Cannot upload here' : `Drop to upload to ${folder?.path.split('/').pop()}`}</strong>
-      <span>{uploadBlocked || 'Files and folders keep their names and structure.'}</span>
-    </div>
-  {/if}
-  <section class="browser" aria-label="Folder">
+<div class="files" class:resizing bind:this={layout} style:--browser="{width}px">
+  <!-- Dropping files or folders from the computer on the folder pane uploads
+       them to the open folder. -->
+  <section
+    class="browser"
+    aria-label="Folder"
+    ondragenter={dragEnter}
+    ondragover={dragOver}
+    ondragleave={dragLeave}
+    ondrop={drop}
+  >
+    {#if dragging}
+      <div class="drop" class:blocked={!!uploadBlocked} aria-hidden="true">
+        <Icon name={uploadBlocked ? 'lock' : 'download'} size={22} />
+        <strong>{uploadBlocked ? 'Cannot upload here' : `Drop to upload to ${folder?.path.split('/').pop()}`}</strong>
+        <span>{uploadBlocked || 'Files and folders keep their names and structure.'}</span>
+      </div>
+    {/if}
     <div class="toolbar">
       <button class="icon" title="Back to the containing folder (Alt+Left)" aria-label="Back to the containing folder" disabled={!folder?.parent} onclick={up}>
         <Icon name="arrow-left" size={15} />
@@ -753,7 +756,9 @@
     onkeydown={resizeKey}
   ></div>
 
-  <section class="pane">
+  <!-- The editor takes no files: a drop there is refused, so the browser
+       does not open the file itself. -->
+  <section class="pane" aria-label="Editor" ondragover={refuseDrop} ondrop={refuseDrop}>
     {#if file}
       <header>
         <Icon name={fileIcon(file.name)} size={15} />
@@ -831,7 +836,6 @@
 
 <style>
   .files {
-    position: relative;
     display: grid;
     grid-template-columns: min(var(--browser), calc(100% - 325px)) 5px minmax(0, 1fr);
     height: 100%;
@@ -839,6 +843,7 @@
   }
 
   .browser {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
