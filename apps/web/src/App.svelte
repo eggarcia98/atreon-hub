@@ -80,8 +80,16 @@
           <Integrations />
         {:else if ui.view.kind === 'files'}
           <!-- Loaded on first use: the editor is the largest part of the UI. -->
-          {#await import('./routes/Files.svelte') then { default: Files }}
+          {#await import('./routes/Files.svelte')}
+            <p class="lazy"><span class="spinner"></span>Loading the file explorer…</p>
+          {:then { default: Files }}
             <Files />
+          {:catch e}
+            <div class="lazy">
+              <p class="error">Could not load the file explorer: {e instanceof Error ? e.message : e}</p>
+              <p class="muted">The server may have been updated since this page was opened.</p>
+              <button onclick={() => location.reload()}>Reload the page</button>
+            </div>
           {/await}
         {:else}
           <Home {instance} />
@@ -101,6 +109,20 @@
 {/if}
 
 <style>
+  .lazy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 24px;
+    color: var(--ink-3);
+  }
+
+  p.lazy {
+    flex-direction: row;
+    align-items: center;
+  }
+
   .app {
     display: grid;
     grid-template-columns: 252px minmax(0, 1fr);

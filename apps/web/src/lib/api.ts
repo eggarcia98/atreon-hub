@@ -335,14 +335,26 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** How long quick reads may take before the UI reports the server as not answering. */
+const QUICK_TIMEOUT_MS = 20_000;
+
+async function request<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${currentToken()}` };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new ApiError(0, 'timeout', `The server did not answer within ${timeoutMs! / 1000} s.`);
+    }
+    throw new ApiError(0, 'network', `Could not reach the server (${e instanceof Error ? e.message : e}).`);
+  }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -513,11 +525,11 @@ export const api = {
       cols: 120,
     }),
 
-  fileRoots: () => request<{ roots: FileRoot[] }>('GET', '/files/roots'),
+  fileRoots: () => request<{ roots: FileRoot[] }>('GET', '/files/roots', undefined, QUICK_TIMEOUT_MS),
   listDir: (root: string, path: string) =>
-    request<Listing>('GET', `/files/list?${new URLSearchParams({ root, path })}`),
+    request<Listing>('GET', `/files/list?${new URLSearchParams({ root, path })}`, undefined, QUICK_TIMEOUT_MS),
   readFile: (root: string, path: string) =>
-    request<FileData>('GET', `/files/file?${new URLSearchParams({ root, path })}`),
+    request<FileData>('GET', `/files/file?${new URLSearchParams({ root, path })}`, undefined, QUICK_TIMEOUT_MS),
   /** Fails with 409 `file_changed` when the file is no longer `version`. */
   writeFile: (root: string, path: string, version: string, content: string) =>
     request<{ version: string; size: number }>('PUT', '/files/file', {

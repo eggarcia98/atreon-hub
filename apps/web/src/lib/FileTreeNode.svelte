@@ -53,10 +53,14 @@
   let truncated = $state(false);
   let loading = $state(false);
   let error = $state('');
+  /** The load has taken long enough to say so. */
+  let slow = $state(false);
 
   async function load() {
     loading = true;
     error = '';
+    slow = false;
+    const timer = setTimeout(() => (slow = true), 3000);
     try {
       const listing = await api.listDir(root, path);
       entries = listing.entries;
@@ -64,6 +68,7 @@
     } catch (e) {
       error = errorMessage(e);
     } finally {
+      clearTimeout(timer);
       loading = false;
     }
   }
@@ -110,9 +115,14 @@
   {#if kind === 'dir' && expanded}
     <ul>
       {#if error}
-        <li class="note danger" style:padding-left="{26 + (depth + 1) * 14}px">{error}</li>
+        <li class="note danger" style:padding-left="{26 + (depth + 1) * 14}px">
+          <span class="msg" title={error}>{error}</span>
+          <button type="button" class="ghost small" onclick={load}>Retry</button>
+        </li>
       {:else if entries === null}
-        <li class="note" style:padding-left="{26 + (depth + 1) * 14}px">Loading…</li>
+        <li class="note" style:padding-left="{26 + (depth + 1) * 14}px">
+          <span class="spinner"></span>{slow ? 'Still loading…' : 'Loading…'}
+        </li>
       {:else}
         {#each entries as e (e.name)}
           <FileTreeNode
@@ -197,7 +207,19 @@
     font-size: var(--fs-sm);
   }
 
+  .note {
+    gap: 6px;
+    padding-right: 8px;
+  }
+
   .note.danger {
     color: var(--danger);
+    height: auto;
+    min-height: 24px;
+  }
+
+  .note .msg {
+    flex: 1;
+    min-width: 0;
   }
 </style>

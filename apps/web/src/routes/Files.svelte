@@ -33,6 +33,7 @@
   let roots = $state<FileRoot[]>([]);
   let loadingRoots = $state(true);
   let rootsError = $state('');
+  let editorError = $state('');
   let expanded = $state<Record<string, boolean>>({});
 
   let fileError = $state('');
@@ -112,7 +113,12 @@
     await tick();
     const f = doc.file;
     if (!editor || !f || f.kind !== 'text') return;
-    await editor.load(f.text, languageOf(f.name), !f.writable);
+    try {
+      await editor.load(f.text, languageOf(f.name), !f.writable);
+    } catch (e) {
+      editorError = `The editor could not show this file: ${errorMessage(e)}`;
+      console.error(e);
+    }
   }
 
   async function save() {
@@ -182,15 +188,22 @@
   });
 
   onMount(async () => {
-    editor = host
-      ? createEditor(
-          host,
-          (text) => {
-            if (doc.file) doc.file.text = text;
-          },
-          save,
-        )
-      : null;
+    // The tree does not depend on the editor: a broken editor must not
+    // leave the tree loading forever.
+    try {
+      editor = host
+        ? createEditor(
+            host,
+            (text) => {
+              if (doc.file) doc.file.text = text;
+            },
+            save,
+          )
+        : null;
+    } catch (e) {
+      editorError = `The editor could not start: ${errorMessage(e)}`;
+      console.error(e);
+    }
     await loadRoots();
     const reveal = ui.revealRoot;
     ui.revealRoot = null;
@@ -214,9 +227,12 @@
     </div>
     <div class="tree-body">
       {#if rootsError}
-        <p class="notice bad">{rootsError}</p>
+        <div class="empty">
+          <p class="notice bad">Could not list the folders: {rootsError}</p>
+          <button class="small" onclick={loadRoots}>Retry</button>
+        </div>
       {:else if loadingRoots && roots.length === 0}
-        <p class="empty">Loading…</p>
+        <p class="empty loading"><span class="spinner"></span>Loading folders…</p>
       {:else}
         {#each roomGroups as g (g.room.id)}
           <section>
@@ -316,13 +332,14 @@
       <div class="banner bad"><Icon name="alert-circle" size={14} /><span>{fileError}</span></div>
     {/if}
 
+    {#if editorError}<div class="banner bad"><Icon name="alert-circle" size={14} /><span>{editorError}</span></div>{/if}
     <div class="body">
       <!-- The editor stays mounted; other content covers it. -->
       <div class="editor" bind:this={host} class:hidden={!file || file.kind !== 'text' || (preview && isMarkdown)}></div>
       {#if !file}
         <div class="placeholder">
           <Icon name="files" size={28} />
-          <p>{opening ? 'Opening…' : 'Choose a file to read or edit it.'}</p>
+          <p class="opening">{#if opening}<span class="spinner"></span>Opening…{:else}Choose a file to read or edit it.{/if}</p>
         </div>
       {:else if file.kind === 'binary'}
         <div class="placeholder">
@@ -407,6 +424,18 @@
     margin: 10px 8px;
     color: var(--ink-3);
     font-size: var(--fs-sm);
+  }
+
+  .opening {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .empty.loading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .pane {
