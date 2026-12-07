@@ -83,7 +83,26 @@
 
   const when = (iso: string) => new Date(iso).toLocaleString();
 
-  onMount(load);
+  // Agents link, refresh and unlink with `atreon azure` while this tab is
+  // open, so the snapshot (a small local file) is read again every few
+  // seconds while the page is visible.
+  async function poll() {
+    if (busy || document.hidden) return;
+    try {
+      const snap = await api.roomAzure(roomId);
+      if (busy) return;
+      const key = (s: AzureSnapshot | null) => (s ? `${s.root}\n${s.fetched_at}` : '');
+      if (key(snap) !== key(snapshot)) snapshot = snap;
+    } catch {
+      // The next poll tries again; actions still report their errors.
+    }
+  }
+
+  onMount(() => {
+    void load();
+    const timer = setInterval(poll, 4000);
+    return () => clearInterval(timer);
+  });
 </script>
 
 {#if error}<p class="error">{error}</p>{/if}
