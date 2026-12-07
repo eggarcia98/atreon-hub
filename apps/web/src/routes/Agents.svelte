@@ -2,9 +2,10 @@
   // Agents at a glance: which are installed and signed in, and the global
   // skills each one can see.
   import { onMount } from 'svelte';
-  import { AGENT_LABELS, AGENTS, api, errorMessage, type Skills, type Tool } from '../lib/api';
+  import { AGENT_LABELS, AGENTS, INSTALLERS, api, errorMessage, type Skills, type Tool } from '../lib/api';
   import AddSkillModal from '../lib/AddSkillModal.svelte';
   import DeleteSkillModal from '../lib/DeleteSkillModal.svelte';
+  import InstallModal from '../lib/InstallModal.svelte';
   import SignInModal from '../lib/SignInModal.svelte';
   import AgentIcon from '../lib/AgentIcon.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -20,6 +21,7 @@
   let editing = $state<string | null>(null);
   let deleting = $state<string | null>(null);
   let signingIn = $state<string | null>(null);
+  let installing = $state<string | null>(null);
 
   const agents = $derived(
     AGENTS.map((name) => tools.find((t) => t.name === name)).filter((t): t is Tool => !!t),
@@ -97,6 +99,10 @@
                   onclick={() => (signingIn = t.name)}
                 >
                   {t.credentials_found === true ? 'Sign in again' : 'Sign in'}
+                </button>
+              {:else if INSTALLERS[t.name]}
+                <button class="primary small" onclick={() => (installing = t.name)}>
+                  <Icon name="download" size={14} />Install
                 </button>
               {/if}
               <button
@@ -197,6 +203,16 @@
     onadded={() => {
       adding = false;
       editing = null;
+      void load();
+    }}
+  />
+{/if}
+
+{#if installing}
+  <InstallModal
+    tool={installing}
+    onclose={() => {
+      installing = null;
       void load();
     }}
   />

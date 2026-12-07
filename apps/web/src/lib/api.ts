@@ -143,6 +143,17 @@ export const SIGN_IN_COMMANDS: Record<string, string> = {
   opencode: 'opencode auth login',
 };
 
+/**
+ * Each agent's official installer: the script the server downloads and runs
+ * for the service user, and where the command ends up. Kept in step with
+ * crates/atreon-adapters/src/install.rs.
+ */
+export const INSTALLERS: Record<string, { url: string; target: string }> = {
+  'claude-code': { url: 'https://claude.ai/install.sh', target: '~/.local/bin/claude' },
+  codex: { url: 'https://chatgpt.com/codex/install.sh', target: '~/.local/bin/codex' },
+  opencode: { url: 'https://opencode.ai/install', target: '~/.opencode/bin/opencode' },
+};
+
 /** Skill directories written and removed by a save or delete. */
 export type SkillChange = { written: string[]; removed: string[] };
 
@@ -490,6 +501,12 @@ export const api = {
   signIn: (tool: string) => request<SignIn>('GET', `/tools/${encodeURIComponent(tool)}/sign-in`),
   stopSignIn: (tool: string) =>
     request<SignIn>('POST', `/tools/${encodeURIComponent(tool)}/sign-in/stop`),
+  /** Runs the agent's official installer in a terminal of its own. */
+  startInstall: (tool: string, rows: number, cols: number) =>
+    request<SignIn>('POST', `/tools/${encodeURIComponent(tool)}/install`, { rows, cols }),
+  install: (tool: string) => request<SignIn>('GET', `/tools/${encodeURIComponent(tool)}/install`),
+  stopInstall: (tool: string) =>
+    request<SignIn>('POST', `/tools/${encodeURIComponent(tool)}/install/stop`),
   skills: () => request<Skills>('GET', '/skills'),
   /** Writes a new skill for the chosen agents; never replaces one. */
   createSkill: (skill: { name: string; description: string; body: string; tools: string[] }) =>

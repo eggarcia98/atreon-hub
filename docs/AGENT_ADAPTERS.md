@@ -152,6 +152,25 @@ The **Sign in** button on each agent card runs that agent's own login command as
 
 The sign-in terminal belongs to no room: it is not recorded in the database and has no output log, because its screen can show sign-in codes. Each agent has at most one; asking again attaches to it, and closing the dialog stops it. It ends when the server stops. The agent writes its credentials itself; the hub never reads, copies or stores them. Signing in from a shell (`sudo -iu ai-manager-dev claude auth login`) still works.
 
+## Installing
+
+An agent that is not installed has an **Install** button on its card. It runs the vendor's official installer as the service user, in its home and without root, in a terminal of its own like a sign-in:
+
+| Agent | Installer | Installs to |
+| --- | --- | --- |
+| Claude Code | `https://claude.ai/install.sh` with `bash` ([setup](https://code.claude.com/docs/en/setup)) | `~/.local/bin/claude` |
+| Codex | `https://chatgpt.com/codex/install.sh` with `sh` ([Codex CLI](https://developers.openai.com/codex/cli)) | `~/.local/bin/codex` |
+| OpenCode | `https://opencode.ai/install` with `bash`, with `OPENCODE_INSTALL_DIR=~/.opencode/bin` | `~/.opencode/bin/opencode` |
+
+The script is downloaded over HTTPS (TLS 1.2 or later) to a private temporary file and run only when the download completed, so a cut connection never runs half a script; it is never piped into a shell. The dialog shows the address before anything runs. An install is refused when the agent is already available (agents update themselves or with their own command). After the installer ends, the hub detects the agent again, so it is available without restarting the server; the operator then signs in. The install terminal, like the sign-in terminal, belongs to no room, is not logged and stops when the dialog is closed.
+
+Limitations:
+
+- The hub trusts the vendor's script and its HTTPS server; it does not check a signature or checksum, because the vendors publish none for these scripts.
+- Installers need `curl` and, for Claude Code and OpenCode, `bash` on the server.
+- The installed version is whatever the vendor serves at the time; it may be newer than the [tested versions](#version-policy-mvp) and is then shown as not verified.
+- Installs through these scripts have not yet been run end to end on the development instance.
+
 ## Future hardening
 
 | Item | What it adds |

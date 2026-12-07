@@ -1,0 +1,131 @@
+<script lang="ts">
+  // Installs an agent: runs its vendor's official installer as the service
+  // user, in a terminal of its own. Nothing needs root; the agent goes into
+  // the service user's home. Closing while it runs stops it.
+  import { onMount } from 'svelte';
+  import { AGENT_LABELS, INSTALLERS, api, errorMessage, type SignIn } from './api';
+  import AgentIcon from './AgentIcon.svelte';
+  import TerminalView from './TerminalView.svelte';
+
+  let { tool, onclose }: { tool: string; onclose: () => void } = $props();
+
+  let install = $state<SignIn | null>(null);
+  let error = $state('');
+  let closing = $state(false);
+
+  const label = $derived(AGENT_LABELS[tool] ?? tool);
+  const installer = $derived(INSTALLERS[tool]);
+
+  onMount(async () => {
+    try {
+      install = await api.startInstall(tool, 24, 100);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  });
+
+  async function ended() {
+    try {
+      install = await api.install(tool);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function close() {
+    if (closing) return;
+    closing = true;
+    if (install?.running) {
+      try {
+        await api.stopInstall(tool);
+      } catch {
+        // It may have ended meanwhile; closing goes ahead.
+      }
+    }
+    onclose();
+  }
+</script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && install && !install.running && close()} />
+
+<div class="backdrop" role="presentation"></div>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="install-title">
+  <div class="title">
+    <AgentIcon {tool} size={22} />
+    <h2 id="install-title">Install {label}</h2>
+  </div>
+  <p class="muted small">
+    Downloads <span class="mono">{installer?.url}</span>, {label}'s official installer, and runs it as the
+    service user, without root. It puts the command in <span class="mono">{installer?.target}</span>; then
+    sign in from the agent card.
+  </p>
+  {#if error}<p class="error">{error}</p>{/if}
+
+  <div class="terminal">
+    {#if install}
+      <TerminalView runId={install.run} onexit={ended} />
+    {:else if !error}
+      <p class="muted">Starting…</p>
+    {/if}
+  </div>
+
+  {#if install && !install.running}
+    {#if install.exit_code === 0}
+      <p class="ok-text">Installed. Close this window and sign in from the agent card.</p>
+    {:else}
+      <p class="warn-text">
+        The installer ended{install.exit_code !== null ? ` with exit code ${install.exit_code}` : ''}. Read its
+        output above; close and try again once the cause is fixed.
+      </p>
+    {/if}
+  {/if}
+
+  <div class="row">
+    {#if install?.running}
+      <button disabled={closing} onclick={close}>{closing ? 'Stopping…' : 'Cancel install'}</button>
+    {:else}
+      <button class="primary" disabled={closing} onclick={close}>Close</button>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .modal {
+    width: min(900px, calc(100vw - 32px));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: calc(100vh - 48px);
+  }
+
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .title h2 {
+    margin: 0;
+  }
+
+  .terminal {
+    height: min(440px, 55vh);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .small {
+    font-size: var(--fs-sm);
+    margin: 0;
+  }
+
+  .ok-text {
+    color: var(--ok);
+    margin: 0;
+  }
+
+  .warn-text {
+    color: var(--warn);
+    margin: 0;
+  }
+</style>

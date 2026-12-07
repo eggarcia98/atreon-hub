@@ -54,6 +54,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET /rooms/{id}/release-plan`, `POST /rooms/{id}/release` | Release checks (read-only), then removal |
 | `GET /tools` | Available tools with version, tested status, credentials presence and supported modes |
 | `GET, POST /tools/{name}/sign-in`, `POST /tools/{name}/sign-in/stop` | An agent's native sign-in in a terminal outside any room: not recorded and not logged; attach with the terminal WebSocket of its run ID |
+| `GET, POST /tools/{name}/install`, `POST /tools/{name}/install/stop` | An agent's official installer, run the same way as a sign-in; refused when the agent is already installed ([installing](AGENT_ADAPTERS.md#installing)) |
 | `GET, POST /skills` | Global skill folders per agent, and each skill with its description, locations and the agents that see it; add a skill (`name`, `description`, `body`, `tools`) to the chosen agents' folders, never replacing one |
 | `GET, PUT, DELETE /skills/{name}` | A skill with every copy and a version; save its description and instructions to every copy and set which agents have it; delete every copy in the service user's home (both refused if a copy changed since) |
 | `GET, POST /rooms/{id}/runs` | List runs; launch a tool (`tool`, `anchor`, `scope`, `agent_instructions`, optional confirmed `handoff_prompt`) or resume a session (`resume_session`), with an idempotency key |
