@@ -32,7 +32,9 @@
     depth,
     selected,
     onopen,
-    expanded = $bindable(false),
+    // No fallback: a parent may bind it to a map entry that is still undefined,
+    // and Svelte refuses `bind:` to undefined when the prop has a fallback.
+    expanded = $bindable(),
     label,
   }: {
     root: string;
@@ -100,7 +102,7 @@
     class:root={depth === 0}
     style:padding-left="{6 + depth * 14}px"
     title={path || label}
-    aria-expanded={kind === 'dir' ? expanded : undefined}
+    aria-expanded={kind === 'dir' ? !!expanded : undefined}
     onclick={click}
   >
     {#if kind === 'dir'}
