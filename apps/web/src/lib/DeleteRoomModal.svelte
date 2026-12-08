@@ -28,7 +28,7 @@
     busy = true;
     error = '';
     try {
-      await api.deleteRoom(roomId, typed.trim());
+      await api.deleteRoom(roomId, typed.trim(), plan?.active_runs ?? false);
       ondeleted();
     } catch (e) {
       error = errorMessage(e);
@@ -60,6 +60,12 @@
       <button onclick={oncancel}>Close</button>
     </div>
   {:else}
+    {#if plan.active_runs}
+      <p class="warn-note">
+        The room's agent or console is still running. It is stopped first, then the room is
+        checked again before anything is deleted.
+      </p>
+    {/if}
     <h3>Deleted</h3>
     <ul>
       {#if plan.worktrees.length > 0}
@@ -94,7 +100,7 @@
         disabled={busy || typed.trim() !== String(roomId)}
         onclick={confirmDelete}
       >
-        {busy ? 'Deleting…' : 'Delete room'}
+        {busy ? (plan.active_runs ? 'Stopping and deleting…' : 'Deleting…') : plan.active_runs ? 'Stop and delete room' : 'Delete room'}
       </button>
       <button disabled={busy} onclick={oncancel}>Cancel</button>
     </div>
@@ -102,6 +108,10 @@
 </div>
 
 <style>
+  .warn-note {
+    color: var(--warn, inherit);
+  }
+
   .modal {
     width: min(560px, calc(100vw - 32px));
   }

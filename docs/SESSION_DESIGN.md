@@ -111,7 +111,8 @@ Release never deletes branches, base checkouts, `.atreon/`, findings, handoff, l
 
 Deleting is a separate, explicit operation for a room that is no longer needed. The UI first shows a plan of what goes and what stays, and the operator confirms by typing the room ID; the CLI needs `--confirm`.
 
-- **Blocked** (nothing changes): the room is still being created, a run is active, a worktree fails a release check (uncommitted or untracked changes, a lock, a merge or rebase in progress, an unreachable detached HEAD), or the room directory holds anything the hub did not create.
+- **Running sessions** do not block the UI: when the agent run or the console is running, the plan says so and *Stop and delete room* stops them first (`stop_runs`, `SIGTERM` then `SIGKILL` as with Stop), then checks the room again. A deletion without `stop_runs` (the CLI) is still refused while a run is active.
+- **Blocked** (nothing changes): the room is still being created, a run is active and `stop_runs` was not given, a worktree fails a release check (uncommitted or untracked changes, a lock, a merge or rebase in progress, an unreachable detached HEAD), or the room directory holds anything the hub did not create.
 - **Deleted**: the room is closed if it was ready, its worktrees are removed with the normal release (never forced; listed ignored files go with them), then its directory (findings, handoff, terminal logs) and its records (sessions, runs). Journal entries stay, without the room reference.
 - **Kept**: the room's branches with all their commits, base checkouts, and the tools' own conversation history.
 

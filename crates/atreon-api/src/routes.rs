@@ -395,6 +395,10 @@ fn delete_plan_dto(
         .findings(&members)
         .map(|f| f.len())
         .unwrap_or(0);
+    // Running sessions do not block: the deletion stops them first.
+    let active_runs = plan.active_run.is_some();
+    let mut plan = plan;
+    plan.active_run = None;
     let blockers: Vec<String> = if plan.is_blocked() {
         plan.describe_blockers()
             .lines()
@@ -410,6 +414,7 @@ fn delete_plan_dto(
         state: record.state.to_string(),
         blocked: !blockers.is_empty(),
         blockers,
+        active_runs,
         worktrees: release.worktrees,
         findings,
         sessions: ws.store().sessions_for_room(room)?.len(),
@@ -446,6 +451,16 @@ async fn delete_room(
             return Err(ApiError::invalid(format!(
                 "type the room ID ({room}) to confirm the deletion"
             )));
+        }
+        if body.stop_runs {
+            // The agent run and the console, one at a time (a room has at
+            // most one of each). The workspace is not held while waiting.
+            for _ in 0..4 {
+                let Some(run) = inner.workspace().store().any_active_run(room)? else {
+                    break;
+                };
+                inner.supervisor.stop(run)?;
+            }
         }
         inner.workspace().delete_room(room)?;
         Ok(StatusCode::NO_CONTENT)

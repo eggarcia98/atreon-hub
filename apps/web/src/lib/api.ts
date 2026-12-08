@@ -274,6 +274,8 @@ export type DeletePlan = {
   state: RoomState;
   blocked: boolean;
   blockers: string[];
+  /** The agent run or console is running; deleting stops it first. */
+  active_runs: boolean;
   worktrees: { repo_id: string; path: string; blockers: string[]; ignored: string[] }[];
   findings: number;
   sessions: number;
@@ -435,8 +437,8 @@ export const api = {
   releaseRoom: (id: number) => request<Room>('POST', `/rooms/${id}/release`),
   deletePlan: (id: number) => request<DeletePlan>('GET', `/rooms/${id}/delete-plan`),
   /** `confirm` must be the room ID, as typed by the operator. */
-  deleteRoom: (id: number, confirm: string) =>
-    request<void>('DELETE', `/rooms/${id}`, { confirm }),
+  deleteRoom: (id: number, confirm: string, stopRuns = false) =>
+    request<void>('DELETE', `/rooms/${id}`, { confirm, stop_runs: stopRuns }),
 
   tools: () => request<Tool[]>('GET', '/tools'),
   runs: (room: number) => request<Run[]>('GET', `/rooms/${room}/runs`),

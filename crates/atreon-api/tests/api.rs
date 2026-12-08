@@ -1276,19 +1276,21 @@ async fn rooms_can_be_deleted_after_checks_and_confirmation() {
     let room = server.ready_room().await;
     let plan_url = format!("/rooms/{room}/delete-plan");
 
-    // An active run blocks the deletion.
+    // An active run only blocks a deletion that does not stop it.
     let (_, run) = server.launch(room, "d1").await;
     let run_id = run["id"].as_str().unwrap().to_owned();
+    let (s, shell) = server
+        .post(
+            &format!("/rooms/{room}/console"),
+            json!({"anchor": "frontend", "idempotency_key": "d2", "rows": 24, "cols": 80}),
+        )
+        .await;
+    assert_eq!(s, 201, "{shell}");
+    let shell_id = shell["id"].as_str().unwrap().to_owned();
     let (s, plan) = server.get(&plan_url).await;
     assert_eq!(s, 200, "{plan}");
-    assert_eq!(plan["blocked"], true);
-    assert!(
-        plan["blockers"][0]
-            .as_str()
-            .unwrap()
-            .contains("still active"),
-        "{plan}"
-    );
+    assert_eq!(plan["blocked"], false, "{plan}");
+    assert_eq!(plan["active_runs"], true, "{plan}");
     let (s, b) = server
         .delete(
             &format!("/rooms/{room}"),
@@ -1299,13 +1301,17 @@ async fn rooms_can_be_deleted_after_checks_and_confirmation() {
         (s, b["error"]["code"].as_str()),
         (409, Some("delete_blocked"))
     );
-    server
-        .post(&format!("/runs/{run_id}/stop"), json!({}))
-        .await;
+    assert!(
+        b["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("still active"),
+        "{b}"
+    );
 
     let (_, plan) = server.get(&plan_url).await;
     assert_eq!(plan["blocked"], false, "{plan}");
-    assert_eq!(plan["runs"], 1);
+    assert_eq!(plan["runs"], 2);
     assert_eq!(plan["worktrees"].as_array().unwrap().len(), 1);
     assert_eq!(plan["branches"][0]["branch"], "feat/fix-login");
 
@@ -1316,13 +1322,17 @@ async fn rooms_can_be_deleted_after_checks_and_confirmation() {
     assert_eq!(s, 422);
     let (_, dto) = server.get(&format!("/rooms/{room}")).await;
     let worktree = PathBuf::from(dto["members"][0]["path"].as_str().unwrap());
+    // Deleting with `stop_runs` stops the agent run and the console first.
     let (s, b) = server
         .delete(
             &format!("/rooms/{room}"),
-            json!({"confirm": room.to_string()}),
+            json!({"confirm": room.to_string(), "stop_runs": true}),
         )
         .await;
     assert_eq!(s, 204, "{b}");
+    for id in [&run_id, &shell_id] {
+        assert_eq!(server.get(&format!("/runs/{id}")).await.0, 404, "{id}");
+    }
     assert_eq!(server.get(&format!("/rooms/{room}")).await.0, 404);
     assert!(!worktree.exists());
     assert!(

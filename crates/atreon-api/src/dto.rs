@@ -223,9 +223,13 @@ pub(crate) struct DeletePlanDto {
     pub room_id: u64,
     pub title: String,
     pub state: String,
+    /// Blocked for a reason other than running sessions.
     pub blocked: bool,
     /// One line per reason, when blocked.
     pub blockers: Vec<String>,
+    /// The room's agent run or console is running; deleting stops it
+    /// first (`stop_runs`).
+    pub active_runs: bool,
     /// Worktrees removed first (with ignored files that go with them).
     pub worktrees: Vec<WorktreeCheckDto>,
     pub findings: usize,
@@ -246,6 +250,9 @@ pub(crate) struct BranchDto {
 pub(crate) struct DeleteRoom {
     /// Must be the room ID, as typed by the operator.
     pub confirm: String,
+    /// Stop the room's agent run and console first, if they are running.
+    #[serde(default)]
+    pub stop_runs: bool,
 }
 
 #[derive(Deserialize)]

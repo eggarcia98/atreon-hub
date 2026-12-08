@@ -50,7 +50,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `GET, POST /repositories`, `DELETE /repositories/{id}`, `POST /repositories/{id}/fetch`, `POST /repositories/{id}/retry` | Catalog: list, clone, remove (refused while a room uses it), explicit fetch, retry a failed clone with an optional new URL |
 | `GET, POST /rooms`, `GET /rooms/{id}` | List, create (provision) and inspect rooms |
 | `POST /rooms/{id}/close`, `/reopen`, `/retry` | Lifecycle transitions |
-| `GET /rooms/{id}/delete-plan`, `DELETE /rooms/{id}` | What deleting a room removes, keeps and is blocked by; then deletion, confirmed with the room ID |
+| `GET /rooms/{id}/delete-plan`, `DELETE /rooms/{id}` | What deleting a room removes, keeps and is blocked by; then deletion, confirmed with the room ID; `stop_runs` stops the running agent and console first |
 | `GET /rooms/{id}/release-plan`, `POST /rooms/{id}/release` | Release checks (read-only), then removal |
 | `GET /tools` | Available tools with version, tested status, credentials presence and supported modes |
 | `GET, POST /tools/{name}/sign-in`, `POST /tools/{name}/sign-in/stop` | An agent's native sign-in in a terminal outside any room: not recorded and not logged; attach with the terminal WebSocket of its run ID |
