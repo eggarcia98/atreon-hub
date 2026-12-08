@@ -146,7 +146,8 @@ main{min-width:0;padding:var(--s-7) var(--s-8) 96px}
 .md li:has(>input[type=checkbox]){list-style:none;margin-left:-1.4em}
 .md table{font-size:var(--t-md)}
 
-.toc{position:sticky;top:var(--mast);align-self:start;max-height:calc(100vh - var(--mast));overflow-y:auto;padding:var(--s-7) var(--s-5) var(--s-6) 0;font-size:var(--t-sm);line-height:1.4}
+.toc{position:sticky;top:var(--mast);align-self:start;display:flex;flex-direction:column;gap:var(--s-6);height:calc(100vh - var(--mast));padding:var(--s-7) var(--s-5) var(--s-5) 0;font-size:var(--t-sm);line-height:1.4}
+.toc-nav{min-height:0;overflow-y:auto}
 .toc-h{font-weight:600;color:var(--heading);margin:0 0 var(--s-2)}
 .toc ul{list-style:none;padding:0;margin:0;border-left:1px solid var(--line)}
 .toc li{margin:0}
@@ -154,6 +155,15 @@ main{min-width:0;padding:var(--s-7) var(--s-8) 96px}
 .toc a:hover{color:var(--accent)}
 .toc .d2 a{padding-left:calc(var(--s-3) * 2)}
 .toc .d3 a{padding-left:calc(var(--s-3) * 3)}
+
+/* Cheat sheet: pinned to the bottom of the right column. */
+.cheat{margin-top:auto;padding-top:var(--s-4);border-top:1px solid var(--line)}
+.cheat dl{margin:0}
+.cheat dl>div+div{margin-top:var(--s-3)}
+.cheat dt{font-weight:600;color:var(--heading-2)}
+.cheat dd{margin:0;color:var(--ink-2)}
+.cheat code{font-size:var(--t-xs);background:none;padding:0;color:var(--ink-3)}
+.cheat-n{margin:var(--s-3) 0 0;font-size:var(--t-xs);color:var(--ink-3)}
 
 /* Room header */
 .meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-5);margin:var(--s-4) 0 0;font-size:var(--t-md);line-height:20px}
@@ -288,8 +298,12 @@ td.num{font-family:var(--mono)}
 /* Tablet: the contents column folds away. */
 @media (max-width:1279px){
   .shell{grid-template-columns:248px minmax(0,1fr)}
-  .toc{display:none}
-  main{padding:var(--s-6) var(--s-6) 88px}
+  .toc{grid-column:2;position:static;height:auto;padding:0 var(--s-6) var(--s-7)}
+  .toc-nav{display:none}
+  .cheat{max-width:var(--measure);padding-top:var(--s-5)}
+  .cheat dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:var(--s-3) var(--s-5)}
+  .cheat dl>div+div{margin-top:0}
+  main{padding:var(--s-6) var(--s-6) var(--s-7)}
 }
 /* Phone: the rail becomes a panel behind the Rooms button, IDs stop
    hanging, and tables become stacked rows labelled by their column. */
@@ -303,7 +317,8 @@ td.num{font-family:var(--mono)}
   .navt:checked~.shell .rail{display:block}
   .navt:checked~.shell main{visibility:hidden}
   .rail li a,.rail-all{padding:var(--s-3)}
-  main{padding:var(--s-5) var(--s-4) var(--s-8)}
+  main{padding:var(--s-5) var(--s-4) var(--s-7)}
+  .toc{padding:0 var(--s-4) var(--s-7)}
   h1{font-size:1.625rem}
   h2{margin-top:var(--s-6)}
   .lede{font-size:var(--t-base);margin-bottom:var(--s-5)}

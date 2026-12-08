@@ -70,6 +70,7 @@ public_url = "https://rooms.example.com"   # optional: where readers reach it
 - **Rail** (left): every room, grouped as open, closed and released, with its progress.
 - **Index** (`/`): one table of all rooms with state, progress, open questions and when the plan was last updated.
 - **Room page** (`/rooms/<room folder>`): title, room facts, progress, overview, scope, questions, the work items (IDs hang in the margin; each with status, hours, labels, where, what, checks and its own log), free sections, open findings, the handoff's goal and next steps, repositories and branches, sources and the latest 60 log entries. An "On this page" contents column follows on wide screens.
+- **Cheat sheet** (every page, bottom of the right column; below the content on narrower screens): what to ask a room's agent and the command it runs, for the plan, the handoff, findings and Azure DevOps.
 
 The web UI shows a "Room docs" link in the sidebar when the site is on (it opens `public_url`, or the loopback address).
 
