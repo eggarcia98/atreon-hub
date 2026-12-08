@@ -269,7 +269,8 @@ fn shell(
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex,nofollow\"><meta name=\"referrer\" content=\"no-referrer\"><title>{title} · Atreon Hub</title>{STYLE_LINKS}</head><body>\
 <a class=\"skip\" href=\"#main\">Skip to content</a>\
-<header class=\"mast\"><a class=\"brand\" href=\"/\"><svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M3 17V8l7-5 7 5v9\"/><path d=\"M7 17v-5h6v5\"/></svg>Atreon Hub</a><span class=\"inst\">{instance}</span><span class=\"mast-sp\"></span><a class=\"mast-rooms\" href=\"/\">All rooms</a><span class=\"mast-note\">Room docs</span></header>\
+<input type=\"checkbox\" id=\"nav\" class=\"navt\" aria-label=\"Show the room list\">\
+<header class=\"mast\"><a class=\"brand\" href=\"/\"><svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M3 17V8l7-5 7 5v9\"/><path d=\"M7 17v-5h6v5\"/></svg>Atreon Hub</a><span class=\"inst\">{instance}</span><span class=\"mast-sp\"></span><label class=\"mast-menu\" for=\"nav\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\"><path d=\"M2.5 4.5h11M2.5 8h11M2.5 11.5h11\"/></svg>Rooms</label><span class=\"mast-note\">Room docs</span></header>\
 <div class=\"shell\"><nav class=\"rail\" aria-label=\"Rooms\"><a class=\"rail-all\" href=\"/\"{all_current}>All rooms</a>{rail}</nav>\
 <main id=\"main\">{main}</main>{toc_html}</div></body></html>",
         title = esc(title),
@@ -298,7 +299,7 @@ pub(crate) fn index(instance: &str, rooms: &[RoomSummary], now: OffsetDateTime) 
         );
         return shell(instance, "Rooms", rooms, None, &main, &[]);
     }
-    main.push_str("<div class=\"table\"><table class=\"rooms\"><thead><tr><th scope=\"col\">Room</th><th scope=\"col\">State</th><th scope=\"col\">Progress</th><th scope=\"col\">Open questions</th><th scope=\"col\">Plan updated</th></tr></thead><tbody>");
+    main.push_str("<div class=\"table stack\"><table class=\"rooms\"><thead><tr><th scope=\"col\">Room</th><th scope=\"col\">State</th><th scope=\"col\">Progress</th><th scope=\"col\">Open questions</th><th scope=\"col\">Plan updated</th></tr></thead><tbody>");
     for r in rooms {
         let p = r.progress();
         let (questions, updated) = match &r.plan {
@@ -321,7 +322,7 @@ pub(crate) fn index(instance: &str, rooms: &[RoomSummary], now: OffsetDateTime) 
         };
         let _ = write!(
             main,
-            "<tr><td><a href=\"{}\">{}</a><span class=\"sub\"><span class=\"mono\">#{}</span> · {}</span></td><td>{}</td><td class=\"prog\">{}<span>{}</span></td><td class=\"num\">{}</td><td>{}</td></tr>",
+            "<tr><td><a href=\"{}\">{}</a><span class=\"sub\"><span class=\"mono\">#{}</span> · {}</span></td><td data-label=\"State\">{}</td><td class=\"prog\" data-label=\"Progress\"><span>{}<span>{}</span></span></td><td class=\"num\" data-label=\"Open questions\">{}</td><td data-label=\"Plan updated\">{}</td></tr>",
             r.href(),
             esc(&r.record.title),
             r.record.id,
@@ -729,11 +730,11 @@ pub(crate) fn room(
         .collect();
     if !open_findings.is_empty() {
         toc.add("findings", "Findings", 1);
-        m.push_str("<section id=\"findings\"><h2>Findings</h2><p class=\"muted\">Risks, bugs and improvements recorded in this room that are still open.</p><div class=\"table\"><table><thead><tr><th scope=\"col\">Finding</th><th scope=\"col\">Severity</th><th scope=\"col\">Type</th><th scope=\"col\">Repository</th></tr></thead><tbody>");
+        m.push_str("<section id=\"findings\"><h2>Findings</h2><p class=\"muted\">Risks, bugs and improvements recorded in this room that are still open.</p><div class=\"table stack\"><table><thead><tr><th scope=\"col\">Finding</th><th scope=\"col\">Severity</th><th scope=\"col\">Type</th><th scope=\"col\">Repository</th></tr></thead><tbody>");
         for f in open_findings {
             let _ = write!(
                 m,
-                "<tr><td>{}{}</td><td><span class=\"sev v-{}\">{}</span></td><td>{}</td><td class=\"mono\">{}</td></tr>",
+                "<tr><td>{}{}</td><td data-label=\"Severity\"><span><span class=\"sev v-{}\">{}</span></span></td><td data-label=\"Type\">{}</td><td class=\"mono\" data-label=\"Repository\">{}</td></tr>",
                 esc(&f.title),
                 f.location
                     .as_deref()
@@ -771,11 +772,11 @@ pub(crate) fn room(
     }
 
     toc.add("repositories", "Repositories", 1);
-    m.push_str("<section id=\"repositories\"><h2>Repositories</h2><div class=\"table\"><table><thead><tr><th scope=\"col\">Repository</th><th scope=\"col\">Branch</th><th scope=\"col\">Base</th><th scope=\"col\">Worktree</th></tr></thead><tbody>");
+    m.push_str("<section id=\"repositories\"><h2>Repositories</h2><div class=\"table stack\"><table><thead><tr><th scope=\"col\">Repository</th><th scope=\"col\">Branch</th><th scope=\"col\">Base</th><th scope=\"col\">Worktree</th></tr></thead><tbody>");
     for member in &r.members {
         let _ = write!(
             m,
-            "<tr><td class=\"mono\">{}</td><td class=\"mono\">{}</td><td class=\"mono\">{} <span class=\"muted\">{}</span></td><td>{}</td></tr>",
+            "<tr><td class=\"mono\">{}</td><td class=\"mono\" data-label=\"Branch\">{}</td><td class=\"mono\" data-label=\"Base\"><span>{} <span class=\"muted\">{}</span></span></td><td data-label=\"Worktree\">{}</td></tr>",
             esc(member.repo_id.as_str()),
             esc(&member.branch),
             esc(&member.base_ref),
