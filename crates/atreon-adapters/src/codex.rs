@@ -273,16 +273,27 @@ impl Codex {
 
 /// How much of a session file is read for its title.
 const TITLE_WINDOW: u64 = 1024 * 1024;
+/// How much of the end of `session_index.jsonl` is read for thread names.
+const INDEX_WINDOW: u64 = 4 * 1024 * 1024;
 
 impl Codex {
     /// A title for conversation `native_id`, which started around
-    /// `started`: the first message the operator typed, from the first
+    /// `started`: the thread name Codex shows (named by Codex or renamed by
+    /// the operator), from the last `{"id":...,"thread_name":...}` line for
+    /// it in `~/.codex/session_index.jsonl` (only the last 4 MiB are read).
+    /// Without one, the first message the operator typed, from the first
     /// `{"type":"event_msg","payload":{"type":"user_message","message":...}}`
     /// record in its `rollout-*-<id>.jsonl` file (only the first 1 MiB is
     /// read). Not yet verified against a Codex release; a file that does
     /// not match yields `None`.
     pub fn conversation_title(&self, native_id: &str, started: OffsetDateTime) -> Option<String> {
         uuid::Uuid::parse_str(native_id).ok()?;
+        let index = self.home.join(".codex/session_index.jsonl");
+        if let Some(name) = read_slice(&index, -(INDEX_WINDOW as i64), INDEX_WINDOW)
+            .and_then(|text| thread_name(&text, native_id))
+        {
+            return Some(name);
+        }
         let root = self.home.join(".codex/sessions");
         let suffix = format!("-{native_id}.jsonl");
         let first_day = started.date().previous_day()?;
@@ -308,6 +319,21 @@ impl Codex {
         }
         None
     }
+}
+
+/// The newest thread name for `id` in `session_index.jsonl` text, where a
+/// rename appends a line. A cut first line does not parse and is skipped.
+fn thread_name(text: &str, id: &str) -> Option<String> {
+    text.lines().rev().find_map(|line| {
+        if !line.contains(id) {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        if value.get("id")?.as_str()? != id {
+            return None;
+        }
+        clean_title(value.get("thread_name")?.as_str()?)
+    })
 }
 
 fn first_user_message(text: &str) -> Option<String> {
@@ -622,5 +648,20 @@ mod tests {
         );
         let later = OffsetDateTime::parse("2026-12-05T10:00:00Z", &Rfc3339).unwrap();
         assert_eq!(codex.conversation_title(id, later), None);
+
+        // The thread name Codex shows wins; the newest line for the ID.
+        fs::write(
+            tmp.path().join("home/.codex/session_index.jsonl"),
+            format!(
+                "{{\"id\":\"{id}\",\"thread_name\":\"Export\",\"updated_at\":\"2026-12-01T10:01:00Z\"}}\n\
+                 {{\"id\":\"0199a213-81c0-7800-8aa1-000000000000\",\"thread_name\":\"Other\"}}\n\
+                 {{\"id\":\"{id}\",\"thread_name\":\"Check UX improvements\",\"updated_at\":\"2026-12-01T11:00:00Z\"}}\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            codex.conversation_title(id, started).as_deref(),
+            Some("Check UX improvements")
+        );
     }
 }
