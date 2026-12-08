@@ -5,7 +5,10 @@
 //! and `tcp6`, and each socket is matched to a process through its open
 //! descriptors. A process belongs to the room when it descends from one of
 //! the room's live runs (the agent or its console) or works inside the room
-//! folder. Only processes of the service user can be inspected, which are
+//! folder. The agent's own ports are left out: those of the agent process and
+//! of helpers it starts directly, without a shell in between (Codex's app
+//! server, for example). What an agent runs through its shell tool, such as
+//! a dev server, is listed. Only processes of the service user can be inspected, which are
 //! the only ones the room's agents can start. A process that leaves both
 //! (a new session in another folder) is not found.
 
@@ -100,14 +103,19 @@ fn command(pid: u32) -> String {
     short
 }
 
+/// The room's live runs: agents, and consoles (a shell the operator types in).
+pub(crate) struct Runs {
+    pub agents: HashSet<u32>,
+    pub consoles: HashSet<u32>,
+}
+
 /// Ports the room's processes listen on, by port.
-pub(crate) fn room_ports(room_dir: &Path, run_pids: &[u32]) -> Vec<PortDto> {
+pub(crate) fn room_ports(room_dir: &Path, runs: &Runs) -> Vec<PortDto> {
     let sockets = listening();
     if sockets.is_empty() {
         return Vec::new();
     }
     let room_dir = fs::canonicalize(room_dir).unwrap_or_else(|_| room_dir.to_path_buf());
-    let roots: HashSet<u32> = run_pids.iter().copied().collect();
     let Ok(procs) = fs::read_dir("/proc") else {
         return Vec::new();
     };
@@ -139,7 +147,7 @@ pub(crate) fn room_ports(room_dir: &Path, run_pids: &[u32]) -> Vec<PortDto> {
                 sockets.get(&inode).cloned()
             })
             .collect();
-        if mine.is_empty() || !in_room(pid, &room_dir, &roots) {
+        if mine.is_empty() || !in_room(pid, &room_dir, runs) {
             continue;
         }
         let process = fs::read_to_string(format!("/proc/{pid}/comm"))
@@ -163,23 +171,33 @@ pub(crate) fn room_ports(room_dir: &Path, run_pids: &[u32]) -> Vec<PortDto> {
     ports
 }
 
-fn in_room(pid: u32, room_dir: &Path, roots: &HashSet<u32>) -> bool {
-    if let Ok(cwd) = fs::read_link(format!("/proc/{pid}/cwd"))
-        && cwd.starts_with(room_dir)
-    {
-        return true;
-    }
+const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash", "fish", "ksh"];
+
+fn is_shell(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|c| SHELLS.contains(&c.trim()))
+        .unwrap_or(false)
+}
+
+fn in_room(pid: u32, room_dir: &Path, runs: &Runs) -> bool {
+    // Up the process tree to a run: below an agent, only what came through
+    // a shell counts.
     let mut current = pid;
+    let mut shell = false;
     for _ in 0..64 {
-        if roots.contains(&current) {
+        if runs.consoles.contains(&current) {
             return true;
         }
+        if runs.agents.contains(&current) {
+            return shell;
+        }
+        shell |= is_shell(current);
         match parent(current) {
             Some(p) if p > 1 && p != current => current = p,
-            _ => return false,
+            _ => break,
         }
     }
-    false
+    fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|cwd| cwd.starts_with(room_dir))
 }
 
 #[cfg(test)]
@@ -203,16 +221,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        // This test process is the "run": its own socket must be found.
-        let ports = room_ports(dir.path(), &[std::process::id()]);
+        let me = HashSet::from([std::process::id()]);
+        let none = HashSet::new;
+        let has = |runs: &Runs| room_ports(dir.path(), runs).iter().any(|p| p.port == port);
+        // This test process as a console: its socket is listed.
+        let console = Runs {
+            agents: none(),
+            consoles: me.clone(),
+        };
+        let ports = room_ports(dir.path(), &console);
         assert!(
             ports
                 .iter()
                 .any(|p| p.port == port && p.address == "127.0.0.1"),
             "{ports:?}"
         );
+        // As an agent: the agent's own port is left out.
+        assert!(!has(&Runs {
+            agents: me,
+            consoles: none()
+        }));
         // Not in the room: neither a descendant of a run nor inside the folder.
-        let other = room_ports(dir.path(), &[]);
-        assert!(!other.iter().any(|p| p.port == port), "{other:?}");
+        assert!(!has(&Runs {
+            agents: none(),
+            consoles: none()
+        }));
     }
 }

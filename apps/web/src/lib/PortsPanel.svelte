@@ -139,7 +139,7 @@
             <span class="port mono">{p.port}</span>
             <span class="proc">{p.process}</span>
             {#if !loopbackOnly(p.addresses)}
-              <span class="exposed" title="Listens on {p.addresses.join(', ')}: reachable from outside the server, not only through a tunnel">
+              <span class="exposed" title="Open to the network: it listens on {p.addresses.join(', ')}, so other machines that reach the server can open it without the tunnel. To keep it private, start it on 127.0.0.1 (for Next.js: next dev -H 127.0.0.1).">
                 <Icon name="alert" size={12} />
               </span>
             {/if}

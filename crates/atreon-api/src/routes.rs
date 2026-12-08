@@ -551,20 +551,30 @@ async fn room_ports(
 ) -> Result<Json<Vec<ports::PortDto>>, ApiError> {
     blocking(&state, move |inner| {
         let id = room_id(id)?;
-        let (dir, pids) = {
+        let (dir, runs) = {
             let ws = inner.workspace();
             ws.room(id)?;
-            let pids: Vec<u32> = ws
-                .store()
-                .runs_for_room(id)?
-                .into_iter()
-                .filter(|r| !r.state.is_terminal())
-                .filter_map(|r| u32::try_from(r.pid?).ok())
-                .collect();
-            (ws.room_dir(id), pids)
+            let mut runs = ports::Runs {
+                agents: Default::default(),
+                consoles: Default::default(),
+            };
+            for r in ws.store().runs_for_room(id)? {
+                let Some(pid) = r.pid.and_then(|p| u32::try_from(p).ok()) else {
+                    continue;
+                };
+                if r.state.is_terminal() {
+                    continue;
+                }
+                if r.console {
+                    runs.consoles.insert(pid);
+                } else {
+                    runs.agents.insert(pid);
+                }
+            }
+            (ws.room_dir(id), runs)
         };
         // Reading /proc happens without the workspace lock.
-        Ok(Json(ports::room_ports(&dir, &pids)))
+        Ok(Json(ports::room_ports(&dir, &runs)))
     })
     .await
 }
