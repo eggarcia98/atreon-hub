@@ -16,6 +16,8 @@ pub struct InstanceInfo {
     pub name: InstanceName,
     pub id: InstanceId,
     pub version: String,
+    /// Where readers reach the room docs site, when it is on.
+    pub docs_url: Option<String>,
 }
 
 /// How agents reach this instance's `atreon finding` command.

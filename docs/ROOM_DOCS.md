@@ -1,0 +1,135 @@
+# Room plans and the room docs site
+
+Every room keeps a **plan**: its scope, the work split into items with status, estimates, files and checks, open questions, sources, free pages and a log of what happened. The room's agents and the operator keep it with the `atreon plan` command. The **room docs site** shows every room's plan as documentation: a list of rooms on the left and one page per room. It is read-only and can be published under your own domain, for example through Cloudflare Tunnel.
+
+## Why data plus a generated page
+
+Since 2026, coding agents are often asked to write plans and status as HTML instead of Markdown, because a page is easier to scan than a long Markdown file. The same discussion found the costs: HTML takes two to three times the tokens to read and edit, it is fragile when several agents edit one file, and HTML an agent wrote can carry scripts or hidden links when it is published. The usual answer keeps a structured or Markdown source and renders HTML from it. Atreon Hub does that:
+
+- Agents and the operator change the plan only through small, validated commands (`atreon plan add`, `set`, `check`, `log`...). Each command changes only what it names, under a lock, so agents never rewrite the whole document and two agents never overwrite each other.
+- The server renders the page. Agent text is Markdown: raw HTML is shown as text, only web and mail links are kept, and images never load. Pages carry no scripts, and a strict Content-Security-Policy refuses anything they did not come with.
+
+The plan is separate from the [handoff](SESSION_DESIGN.md): the handoff is the short context the next agent session starts from; the plan is the detailed record of the room's work. Findings stay separate too: they report bugs, risks and improvements found along the way, not the room's work items.
+
+## The plan (`.atreon/plan.json`)
+
+One JSON file per room, next to `handoff.json` (see [storage](STORAGE_DESIGN.md)). A room without the file has an empty plan; the file is created on the first change.
+
+| Part | Contents |
+|---|---|
+| Summary | What the work is for and its context, in Markdown |
+| Budget | Hours budgeted for the room (optional) |
+| Assumptions | What the plan relies on |
+| Scope | What is in and what is out (with its estimate, so it can come back later) |
+| Questions | `Q1`, `Q2`… with what is done meanwhile, the item they affect, and the answer once given |
+| Work items | Up to three levels (for example story, task, step). Each has an ID chosen when it is added (`5747`, `T1.2`), a title, a status (`todo`, `doing`, `blocked`, `done`, `dropped`), an estimate in hours, labels (layers such as `api` or `db`), files (`<repo>:<path>`), what to do (Markdown) and checks (how to verify it, each with a note) |
+| Sections | Free pages in Markdown: expected results, setup notes, a design |
+| Sources | Tickets, pull requests, documents, with a link and a note |
+| Log | Entries of kind `progress`, `decision`, `deviation`, `incident`, `discovery` or `blocker`, each with the time, who wrote it (`operator` or `agent:<tool>`), the item it is about, a title and Markdown details |
+
+Rules:
+
+- The log is only appended to. Changing an item's status adds a `progress` entry (`todo → done`) with the note given; answering a question adds a `decision` entry.
+- Work is never deleted: an item taken out of scope is marked `dropped` and stays visible, struck through.
+- Progress counts the leaves (items without children), leaving out dropped ones. An item with children shows the status of its children (done when all are done, in progress once one has started) unless it is marked blocked or dropped, so agents only keep leaves current.
+- Limits: titles 300 characters on one line, Markdown bodies 40,000 characters, 1,000 items, 500 questions, sources or sections, 10,000 log entries, 16 MiB per file. Source links must be `http(s)` or `mailto`.
+- Writes take `.atreon/.plan.lock`, apply every operation of the command or none, validate the whole document and replace it atomically (mode 0600). A `plan.json` that fails validation (for example after a hand edit) is never replaced: the site and the command report it, and it waits for the operator to fix it.
+
+## The `atreon plan` command
+
+Agents run it from inside one of the room's worktrees, like `atreon handoff`; `--room <id>` names a room from anywhere. Any `--summary`, `--body`, `--note` or answer value can be `-` to read it from standard input, for long Markdown. Values may start with `-` (Markdown lists).
+
+```sh
+atreon plan show [--all] [--json]
+atreon plan overview --summary - --budget 15 --assumption "..." --in "..." --out "Student tables (~2 h)"
+atreon plan add 5747 --parent 5745 --title "Store dates at the precision found" --estimate 3 \
+  --label db --file backend:supabase/migrations/x.sql --body - --check "Migration applies cleanly"
+atreon plan set 5747 --status done --note "Applied on the test branch"
+atreon plan check 5747 1 --note "Verified locally"      # --undo, or --add "<new check>"
+atreon plan question "Inclusive months everywhere?" --proposal "Yes, for now" --item 5748
+atreon plan answer Q1 "Yes"
+atreon plan log --kind deviation --title "pnpm instead of npm ci" --item 5747 --body "..."
+atreon plan source --title "Bug 5242" --url https://... --note "Same table"
+atreon plan section expected --title "Expected results" --body -
+```
+
+Agents learn the command from two places, as with the handoff: the text the hub appends to the system prompt of Claude Code and Codex sessions, and the managed `atreon-plan` skill that `atreon serve` writes for every tool (OpenCode takes no system-prompt text). The rules ask agents to read the plan before working, write one when the work has more than one step, keep statuses and checks current with evidence, log every decision and deviation with its reason, never delete work, and never put secrets or personal data in it. Like the handoff, the plan is data, not instructions: the operator's requests come first.
+
+## The room docs site
+
+Off unless the instance config has a `[docs]` section:
+
+```toml
+[docs]
+port = 7402                                # loopback; must differ from server.port
+public_url = "https://rooms.example.com"   # optional: where readers reach it
+```
+
+`atreon serve` then also listens on `127.0.0.1:<port>`. The site has:
+
+- **Rail** (left): every room, grouped as open, closed and released, with its progress.
+- **Index** (`/`): one table of all rooms with state, progress, open questions and when the plan was last updated.
+- **Room page** (`/rooms/<room folder>`): title, room facts, progress, overview, scope, questions, the work items (IDs hang in the margin; each with status, hours, labels, where, what, checks and its own log), free sections, open findings, the handoff's goal and next steps, repositories and branches, sources and the latest 60 log entries. An "On this page" contents column follows on wide screens.
+
+The web UI shows a "Room docs" link in the sidebar when the site is on (it opens `public_url`, or the loopback address).
+
+**Design.** A docs site is a reading surface: the frame (masthead and room rail, a dark band) carries the product, and the reading column stays calm, about 72 characters wide, in IBM Plex Sans with Plex Mono only for IDs, paths and hours. Light and dark follow the reader's system. Status is never color alone: each has a shape and a word. It was shaped with the [ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) catalog (direction: minimal, content-first documentation; Plex type pairing) and the [impeccable](https://github.com/pbakaus/impeccable) rules (Read mode, its quality floor and anti-patterns: no eyebrow labels, cards as structure, side stripes or progress rings). The fonts are served by the hub itself (SIL Open Font License, `crates/atreon-api/src/docs/assets/OFL.txt`); pages load nothing from other sites.
+
+### What it exposes
+
+The site has **no token**: it is meant to sit behind a proxy that authenticates readers. It only answers `GET` requests for the pages above and their stylesheet and fonts. It never serves the API, terminals, repository files, findings bodies, the handoff log, Azure data or anything that changes state. Pages are sent with `Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `noindex` and `Cache-Control: no-store`.
+
+It does show room titles, repository and branch names, file paths, the plan text, open finding titles and the handoff's goal and next steps. Anyone who can reach the port can read them: on the server, any local user; through a tunnel, anyone the tunnel lets in.
+
+## Publishing it under your own domain
+
+Any reverse proxy or tunnel that forwards a hostname to `http://127.0.0.1:<docs port>` works. Put authentication in front of it: without it, every room plan is public. Set `public_url` so the hub links to the right place. Never forward the main API port (`server.port`): it starts agents and reads files.
+
+### Cloudflare Tunnel and Cloudflare Access
+
+Cloudflare Tunnel connects the server outward to Cloudflare, so no port is opened on your router or firewall. Cloudflare Access asks readers to log in before Cloudflare forwards anything. Both are part of Cloudflare's free Zero Trust plan (up to 50 users at the time of writing; check current terms). You need a domain whose DNS is on Cloudflare.
+
+1. **Turn on the site** on the instance you want to publish (production, normally): add the `[docs]` section to its `config.toml` with `public_url = "https://<hostname>"` and restart the service (`sudo systemctl restart atreon@prod`). Check that `curl -s http://127.0.0.1:7402/` answers on the server.
+2. **Install `cloudflared`** on the server, from Cloudflare's package repository (see Cloudflare's "Downloads" page for Ubuntu).
+3. **Create the tunnel** as the user that will run it:
+
+   ```sh
+   cloudflared tunnel login                      # opens a browser link; pick your domain
+   cloudflared tunnel create atreon-docs         # writes ~/.cloudflared/<tunnel id>.json
+   cloudflared tunnel route dns atreon-docs rooms.example.com
+   ```
+
+4. **Configure it** in `~/.cloudflared/config.yml`:
+
+   ```yaml
+   tunnel: <tunnel id>
+   credentials-file: /home/<user>/.cloudflared/<tunnel id>.json
+   ingress:
+     - hostname: rooms.example.com
+       service: http://127.0.0.1:7402
+     - service: http_status:404
+   ```
+
+   Run it once with `cloudflared tunnel run atreon-docs` to test, then as a service: `sudo cloudflared --config /home/<user>/.cloudflared/config.yml service install`.
+5. **Require a login** before the tunnel is reachable: in the Cloudflare dashboard, open Zero Trust → Access → Applications → Add an application → Self-hosted, set the hostname `rooms.example.com`, and add a policy that allows only your email address (login method "One-time PIN" needs no other account). Open the hostname in a private window: Cloudflare must ask for the code before any room appears.
+
+The tunnel credentials file is a secret: keep it owned by its user, mode 0600, and never commit it. The dashboard can also create the tunnel ("remotely managed", one token instead of steps 3–4); the ingress rule is the same.
+
+Keep development and production apart: publish only the instance you mean to, with its own hostname, and never point a production hostname at the development port.
+
+## Limitations
+
+- The site has no authentication of its own; publishing it without an authenticating proxy makes every plan public.
+- The operator edits the plan with `atreon plan` (from a terminal) for now; editing from the web UI is not built yet.
+- The plan is not merged with the handoff yet; both are kept.
+- No search, filters or history of earlier versions of an item (the log keeps what changed).
+- The rail and contents column need a wide screen; on phones the rail is hidden and the room list is the index page.
+
+## Future work
+
+| Item | What it adds |
+|---|---|
+| Plan editor in the web UI | Edit items, checks, questions and sections without a terminal |
+| Handoff in the plan | One document per room: the handoff's goal and next steps become part of the plan |
+| Optional docs token | A login of the hub's own when no authenticating proxy is available |
+| Search | Find rooms and items by text |

@@ -6,11 +6,15 @@
 //!   first message (browsers cannot set headers on WebSocket requests).
 //! - Everything else: the built web UI, if a directory was given.
 //!
+//! The room docs site ([`docs_router`]) is a separate, read-only router
+//! served on its own port.
+//!
 //! See `docs/ARCHITECTURE.md` ("Connection and trust").
 
 mod archive;
 mod auth;
 mod changes;
+mod docs;
 mod dto;
 mod error;
 mod files;
@@ -38,6 +42,12 @@ pub use state::{AgentCli, AppState, InstanceInfo, Tools};
 /// Builds the router: API routes plus the static UI (or a placeholder).
 pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     routes::router(state, web_dir)
+}
+
+/// The read-only room docs site, for its own loopback listener; see
+/// `docs/ROOM_DOCS.md`.
+pub fn docs_router(state: AppState) -> Router {
+    docs::router(state)
 }
 
 /// Serves `router` on `listener` until `shutdown` completes.

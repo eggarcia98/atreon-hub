@@ -222,6 +222,19 @@
         {p.label}
       </button>
     {/each}
+    {#if instance.docs_url}
+      <a
+        class="place"
+        href={instance.docs_url}
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Every room's plan and progress, read-only ({instance.docs_url})"
+      >
+        <Icon name="file-text" />
+        Room docs
+        <span class="ext"><Icon name="external" size={12} /></span>
+      </a>
+    {/if}
   </nav>
 
   <div class="section">
@@ -367,6 +380,21 @@
     background: transparent;
     box-shadow: none;
     color: var(--ink-2);
+  }
+
+  a.place {
+    display: flex;
+    align-items: center;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    font-size: inherit;
+    text-decoration: none;
+  }
+
+  .ext {
+    display: flex;
+    margin-left: auto;
+    color: var(--ink-3);
   }
 
   .place:hover {

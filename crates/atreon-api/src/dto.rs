@@ -13,6 +13,7 @@ pub(crate) struct InstanceDto {
     pub name: String,
     pub id: String,
     pub version: String,
+    pub docs_url: Option<String>,
 }
 
 impl From<&InstanceInfo> for InstanceDto {
@@ -21,6 +22,7 @@ impl From<&InstanceInfo> for InstanceDto {
             name: i.name.to_string(),
             id: i.id.to_string(),
             version: i.version.clone(),
+            docs_url: i.docs_url.clone(),
         }
     }
 }
@@ -80,6 +82,8 @@ pub(crate) struct MemberDto {
 pub(crate) struct RoomDto {
     pub id: u64,
     pub title: String,
+    /// The room's folder name; its docs page is `<docs_url>/rooms/<dir>`.
+    pub dir: String,
     pub kind: String,
     pub state: String,
     pub last_error: Option<String>,
@@ -111,6 +115,7 @@ impl RoomDto {
         Ok(Self {
             id: t.id.get(),
             title: t.title,
+            dir: t.dir,
             kind: t.kind.to_string(),
             state: t.state.to_string(),
             last_error: t.last_error,

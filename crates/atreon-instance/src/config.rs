@@ -19,6 +19,11 @@
 //!
 //! [auth]
 //! token = "<64 hex characters>"
+//!
+//! # Optional: the read-only room docs site on its own loopback port.
+//! [docs]
+//! port = 7402
+//! public_url = "https://rooms.example.com"
 //! ```
 
 use std::fmt;
@@ -42,6 +47,32 @@ pub struct Config {
     pub server: ServerSection,
     pub paths: PathsSection,
     pub auth: AuthSection,
+    /// The room docs site; off when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docs: Option<DocsSection>,
+}
+
+/// The read-only room docs site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocsSection {
+    /// Loopback TCP port of the docs site; must differ from `server.port`.
+    pub port: u16,
+    /// Where readers reach the site, such as a Cloudflare Tunnel hostname
+    /// (`https://rooms.example.com`). Only used for links; the site itself
+    /// always listens on loopback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
+}
+
+impl DocsSection {
+    /// The address readers use: the public URL, or the loopback one.
+    pub fn url(&self) -> String {
+        match &self.public_url {
+            Some(url) => url.trim_end_matches('/').to_owned(),
+            None => format!("http://127.0.0.1:{}", self.port),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +175,7 @@ impl Config {
             auth: AuthSection {
                 token: ApiToken::generate()?,
             },
+            docs: None,
         })
     }
 
@@ -160,6 +192,23 @@ impl Config {
                 "paths.exclude entries must be absolute: {}",
                 p.display()
             ));
+        }
+        if let Some(docs) = &self.docs {
+            if docs.port == 0 || docs.port == self.server.port {
+                return Err(
+                    "docs.port must be between 1 and 65535 and differ from server.port".into(),
+                );
+            }
+            if let Some(url) = &docs.public_url {
+                let ok = (url.starts_with("https://") || url.starts_with("http://"))
+                    && url.len() <= 2_000
+                    && !url
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control() || c == '"');
+                if !ok {
+                    return Err("docs.public_url must be an http(s) URL".into());
+                }
+            }
         }
         self.auth.token.validate()
     }
@@ -263,6 +312,24 @@ mod tests {
         let mut c = sample();
         c.auth.token = ApiToken("short".into());
         assert!(c.validate().is_err());
+
+        let mut c = sample();
+        c.docs = Some(DocsSection {
+            port: 7401,
+            public_url: None,
+        });
+        assert!(c.validate().is_err(), "same port as the API");
+        c.docs = Some(DocsSection {
+            port: 7402,
+            public_url: Some("javascript:x".into()),
+        });
+        assert!(c.validate().is_err());
+        c.docs = Some(DocsSection {
+            port: 7402,
+            public_url: Some("https://rooms.example.com/".into()),
+        });
+        assert!(c.validate().is_ok());
+        assert_eq!(c.docs.unwrap().url(), "https://rooms.example.com");
     }
 
     #[test]

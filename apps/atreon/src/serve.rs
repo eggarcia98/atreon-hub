@@ -50,18 +50,33 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
     // Every agent, OpenCode included (it takes no system-prompt text),
     // learns the handoff rules from this managed skill.
     if let Some(cli) = &tools.agent_cli {
-        let body = atreon_findings::handoff_skill_body(&cli.program);
-        match atreon_adapters::install_managed_skill(
-            &tools.home,
-            tools.config_home.as_deref(),
-            &atreon_adapters::ManagedSkill {
-                name: atreon_findings::HANDOFF_SKILL_NAME,
-                description: atreon_findings::HANDOFF_SKILL_DESCRIPTION,
-                body: &body,
-            },
-        ) {
-            Ok(dirs) => eprintln!("Handoff skill at {}", dirs.join(", ")),
-            Err(why) => eprintln!("warning: handoff skill not installed: {why}"),
+        let skills = [
+            (
+                "Handoff",
+                atreon_findings::HANDOFF_SKILL_NAME,
+                atreon_findings::HANDOFF_SKILL_DESCRIPTION,
+                atreon_findings::handoff_skill_body(&cli.program),
+            ),
+            (
+                "Plan",
+                atreon_findings::PLAN_SKILL_NAME,
+                atreon_findings::PLAN_SKILL_DESCRIPTION,
+                atreon_findings::plan_skill_body(&cli.program),
+            ),
+        ];
+        for (label, name, description, body) in &skills {
+            match atreon_adapters::install_managed_skill(
+                &tools.home,
+                tools.config_home.as_deref(),
+                &atreon_adapters::ManagedSkill {
+                    name,
+                    description,
+                    body,
+                },
+            ) {
+                Ok(dirs) => eprintln!("{label} skill at {}", dirs.join(", ")),
+                Err(why) => eprintln!("warning: {label} skill not installed: {why}"),
+            }
         }
     }
     match &tools.claude {
@@ -114,6 +129,7 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         name: config.instance.name.clone(),
         id: config.instance.id,
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        docs_url: config.docs.as_ref().map(|d| d.url()),
     };
     let state = AppState::new(
         workspace,
@@ -137,6 +153,26 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         );
         if web_dir.is_none() {
             eprintln!("No --web-dir given: only the API is available.");
+        }
+        if let Some(docs) = &config.docs {
+            match TcpListener::bind((Ipv4Addr::LOCALHOST, docs.port)).await {
+                Ok(listener) => {
+                    eprintln!(
+                        "Room docs listening on http://127.0.0.1:{} (read-only, no token; publish it only behind an authenticating proxy such as Cloudflare Access)",
+                        docs.port
+                    );
+                    let router = atreon_api::docs_router(state.clone());
+                    tokio::spawn(async move {
+                        if let Err(e) = atreon_api::serve(listener, router, shutdown_signal()).await {
+                            eprintln!("warning: room docs server failed: {e}");
+                        }
+                    });
+                }
+                Err(e) => eprintln!(
+                    "warning: room docs not served: could not listen on 127.0.0.1:{}: {e}",
+                    docs.port
+                ),
+            }
         }
         atreon_api::spawn_session_linker(state.clone());
         atreon_api::serve(

@@ -2,7 +2,13 @@
 // The bearer token lives in localStorage, which browsers separate per
 // origin (scheme, host and port), so each instance profile keeps its own.
 
-export type Instance = { name: string; id: string; version: string };
+export type Instance = {
+  name: string;
+  id: string;
+  version: string;
+  /** Where the read-only room docs site is reached, when it is on. */
+  docs_url: string | null;
+};
 
 export type Repository = {
   id: string;
@@ -40,6 +46,8 @@ export const BRANCH_PREFIX: Record<RoomKind, string> = {
 export type Room = {
   id: number;
   title: string;
+  /** Folder name; the room's docs page is `<docs_url>/rooms/<dir>`. */
+  dir: string;
   kind: RoomKind;
   state: RoomState;
   last_error: string | null;

@@ -18,6 +18,7 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
 - **Azure DevOps.** Link an epic, story, bug or task to a room with its child items, let agents read work items on request, and post HTML progress comments after you approve them. See [integrations](docs/INTEGRATIONS.md).
 - **Findings.** Record bugs, security notes and improvements per room, from the UI or by asking an agent, as plain Markdown files next to the work.
 - **Handoff.** Each room keeps a shared context (goal, progress, decisions, next steps): agents read it before they start and keep it up to date with `atreon handoff`, progress is kept as a log in time order, and you can edit it or send it as the reviewed first message of a new session.
+- **Room plans and docs.** Each room keeps a detailed plan (scope, work items with status, estimates, files and checks, open questions, decisions and a log) that agents keep current with `atreon plan`. A read-only docs site lists every room with its progress and renders each plan as documentation; publish it under your own domain behind Cloudflare Tunnel and Access. See [room docs](docs/ROOM_DOCS.md).
 - **Safe cleanup.** Removing worktrees, or deleting a whole room, is checked first: uncommitted changes, unfinished merges and locked worktrees block it, and branches are always kept.
 - **Isolated instances.** Run production and development side by side, each with its own data, port, token and service.
 
@@ -116,6 +117,7 @@ Design documents:
 | [Storage design](docs/STORAGE_DESIGN.md) | Data ownership, layout and finding format |
 | [Session design](docs/SESSION_DESIGN.md) | Provisioning, runs, reconnect, handoff and release |
 | [Agent adapters](docs/AGENT_ADAPTERS.md) | Per-tool launch behavior and verified versions |
+| [Room docs](docs/ROOM_DOCS.md) | Room plans, `atreon plan`, the docs site and publishing it with Cloudflare |
 | [Integrations](docs/INTEGRATIONS.md) | Azure DevOps setup, room links, commands and limitations |
 | [UI design](docs/UI_DESIGN.md) | Workspace layout, design tokens and component rules |
 | [Installation and deployment](docs/INSTALLATION_AND_DEPLOYMENT.md) | Instances, isolation, install, upgrade and backup |

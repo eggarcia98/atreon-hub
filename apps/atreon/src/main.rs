@@ -4,6 +4,7 @@ mod azure;
 mod finding;
 mod handoff;
 mod instance;
+mod plan;
 mod repo;
 mod room;
 mod serve;
@@ -47,6 +48,9 @@ enum Command {
     /// Read or update the room's handoff (also used by agents).
     #[command(subcommand)]
     Handoff(handoff::HandoffCommand),
+    /// Read or update the room's plan, shown on the room docs site (also
+    /// used by agents).
+    Plan(plan::PlanArgs),
     /// Read Azure DevOps work items, link them to a room and post comments
     /// (also used by agents).
     #[command(subcommand)]
@@ -254,6 +258,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Room(cmd) => room::run(&mut open_workspace(&config)?, cmd),
         Command::Finding(cmd) => finding::run(&config, cmd),
         Command::Handoff(cmd) => handoff::run(&config, cmd),
+        Command::Plan(args) => plan::run(&config, args),
         Command::Azure(cmd) => azure::run(&config, cmd),
     }
 }

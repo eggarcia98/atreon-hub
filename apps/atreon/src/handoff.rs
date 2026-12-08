@@ -31,17 +31,17 @@ pub(crate) enum HandoffCommand {
     /// directory; creates it when the room has none. Unset fields are kept.
     Update {
         /// What the room's work is for. Replaces the goal.
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         goal: Option<String>,
         /// What changed and where the work stands now. Adds an entry to
         /// the log.
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         progress: Option<String>,
         /// A decision, with its reason, for the new entry. Repeatable.
-        #[arg(long = "decision")]
+        #[arg(long = "decision", allow_hyphen_values = true)]
         decisions: Vec<String>,
         /// The next steps, in order. Repeatable; replaces the list.
-        #[arg(long = "next-step")]
+        #[arg(long = "next-step", allow_hyphen_values = true)]
         next_steps: Vec<String>,
         /// Empty the next steps (when the work is done).
         #[arg(long, conflicts_with = "next_steps")]
@@ -54,7 +54,7 @@ pub(crate) enum HandoffCommand {
 
 /// Who an agent's save is recorded as: `agent:<tool>`, from the
 /// `ATREON_TOOL` the hub sets when it launches the agent.
-fn saved_by() -> String {
+pub(crate) fn saved_by() -> String {
     let tool = std::env::var("ATREON_TOOL").unwrap_or_default();
     let ok = !tool.is_empty()
         && tool.len() <= 32

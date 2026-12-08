@@ -25,6 +25,8 @@ use tokio_tungstenite::tungstenite::Message;
 struct Server {
     tmp: TempDir,
     addr: SocketAddr,
+    /// The room docs site.
+    docs: SocketAddr,
     token: String,
     origin: PathBuf,
     http: reqwest::Client,
@@ -217,10 +219,19 @@ async fn start() -> Server {
             name: config.instance.name.clone(),
             id: config.instance.id,
             version: "test".into(),
+            docs_url: None,
         },
         tools,
     );
     atreon_api::spawn_session_linker(state.clone());
+
+    let docs_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let docs = docs_listener.local_addr().unwrap();
+    tokio::spawn(atreon_api::serve(
+        docs_listener,
+        atreon_api::docs_router(state.clone()),
+        std::future::pending(),
+    ));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -235,6 +246,7 @@ async fn start() -> Server {
     Server {
         tmp,
         addr,
+        docs,
         token: config.auth.token.expose().to_owned(),
         origin,
         http: reqwest::Client::new(),
@@ -454,6 +466,83 @@ async fn room_lifecycle_over_http() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn room_docs_site_is_read_only_and_safe() {
+    use atreon_findings::{Item, ItemStatus, LogKind, PlanOp, RoomFiles};
+
+    let server = start().await;
+    let room = server.ready_room().await;
+    let files = RoomFiles::new(
+        atreon_core::RoomId::new(room).unwrap(),
+        server.tmp.path().join("root/rooms/fix-login/.atreon"),
+    );
+    files
+        .apply_plan(
+            vec![
+                PlanOp::Overview {
+                    summary: Some("Fix the <script>alert(1)</script> login.".into()),
+                    budget_hours: Some(Some(4.0)),
+                    assumptions: None,
+                    scope_in: Some(vec!["Login form".into()]),
+                    scope_out: None,
+                },
+                PlanOp::AddItem(Item {
+                    id: "T1".into(),
+                    parent: None,
+                    title: "Validate input".into(),
+                    status: ItemStatus::Done,
+                    estimate_hours: Some(1.0),
+                    labels: vec![],
+                    files: vec!["frontend:src/login.ts".into()],
+                    body: "[x](javascript:alert(1))".into(),
+                    checks: vec![],
+                }),
+                PlanOp::Log {
+                    kind: LogKind::Decision,
+                    item: Some("T1".into()),
+                    title: "Use zod".into(),
+                    body: String::new(),
+                },
+            ],
+            "agent:claude",
+        )
+        .unwrap();
+
+    let http = reqwest::Client::new();
+    let get = |path: &str| http.get(format!("http://{}{path}", server.docs)).send();
+
+    let r = get("/").await.unwrap();
+    assert_eq!(r.status(), 200);
+    let csp = r.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(csp.starts_with("default-src 'none'"), "{csp}");
+    let index = r.text().await.unwrap();
+    assert!(index.contains("href=\"/rooms/fix-login\""), "{index}");
+    assert!(index.contains("1 of 1"), "{index}");
+
+    let page = get("/rooms/fix-login").await.unwrap().text().await.unwrap();
+    assert!(page.contains("<h1>Fix login</h1>"), "{page}");
+    assert!(page.contains("Validate input"), "{page}");
+    assert!(page.contains("Use zod"), "{page}");
+    assert!(page.contains("feat/fix-login"), "{page}");
+    assert!(!page.contains("<script"), "{page}");
+    assert!(!page.contains("href=\"javascript"), "{page}");
+
+    assert_eq!(get("/rooms/nope").await.unwrap().status(), 404);
+    // Only GET pages: the API and anything that changes state are not here.
+    assert_eq!(get("/api/v1/rooms").await.unwrap().status(), 404);
+    let post = http
+        .post(format!("http://{}/rooms/fix-login", server.docs))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(post.status(), 405);
+    let css = get("/assets/docs.css").await.unwrap().text().await.unwrap();
+    assert!(css.contains(".w100{width:100%}"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn errors_have_codes() {
     let server = start().await;
     let (s, body) = server.get("/rooms/999").await;
@@ -657,7 +746,7 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
         &server,
         multi,
         json!({"tool": "claude-code", "anchor": "frontend", "idempotency_key": "c1",
-               "rows": 40, "cols": 200}),
+               "rows": 100, "cols": 250}),
     )
     .await;
     assert_eq!(run["tool_version"], "2.1.332");
@@ -717,7 +806,7 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
         &server,
         multi,
         json!({"tool": "claude-code", "resume_session": sid, "idempotency_key": "c2",
-               "rows": 40, "cols": 200}),
+               "rows": 100, "cols": 250}),
     )
     .await;
     assert_eq!(resumed["session_id"], sid);
@@ -739,7 +828,7 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
         &server,
         multi,
         json!({"tool": "claude-code", "anchor": "backend", "scope": "anchor",
-               "idempotency_key": "c3", "rows": 40, "cols": 200}),
+               "idempotency_key": "c3", "rows": 100, "cols": 250}),
     )
     .await;
     let anchored_id = anchored["id"].as_str().unwrap().to_owned();
@@ -1017,7 +1106,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
         &server,
         room,
         json!({"tool": "codex", "anchor": "frontend", "idempotency_key": "x1",
-               "rows": 40, "cols": 200, "handoff_prompt": text}),
+               "rows": 100, "cols": 250, "handoff_prompt": text}),
     )
     .await;
     assert_eq!(run["tool_version"], "0.172.0");
@@ -1056,7 +1145,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
         &server,
         room,
         json!({"tool": "codex", "resume_session": sid, "idempotency_key": "x2",
-               "rows": 40, "cols": 200}),
+               "rows": 100, "cols": 250}),
     )
     .await;
     assert_eq!(resumed["session_run"], 2);
@@ -1191,7 +1280,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
         &server,
         room,
         json!({"tool": "opencode", "resume_session": sid, "idempotency_key": "o2",
-               "rows": 40, "cols": 200}),
+               "rows": 100, "cols": 250}),
     )
     .await;
     assert_eq!(resumed["session_run"], 2);

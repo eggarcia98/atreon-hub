@@ -9,7 +9,7 @@ mod fsutil;
 mod lock;
 mod root;
 
-pub use config::{ApiToken, Config, InstanceSection, PathsSection, ServerSection};
+pub use config::{ApiToken, Config, DocsSection, InstanceSection, PathsSection, ServerSection};
 pub use error::InstanceError;
 pub use lock::InstanceLock;
 pub use root::ManagedRoot;

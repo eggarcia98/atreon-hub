@@ -33,6 +33,7 @@ The pre-exec step that makes the PTY the controlling terminal requires `unsafe` 
 ## Connection and trust
 
 - Bind the server to loopback only (`127.0.0.1`). Clients reach it through SSH local forwarding.
+- The optional room docs site listens on a second loopback port, without a token, and serves only read-only pages of room plans (no API, terminals, files or state changes). It is meant to be published only behind an authenticating proxy such as Cloudflare Access; see [room docs](ROOM_DOCS.md).
 - Every API request carries the instance's **bearer token**: a long random secret stored in the instance `config.toml`, sent in the `Authorization` header. Browsers cannot set headers on WebSocket connections, so the terminal WebSocket authenticates with the token in its first message and is closed if that message is missing or wrong. Static UI assets need no token.
 - The browser UI keeps the token in `localStorage`. Browser storage is separated by origin, and the origin includes the port, so the production (`127.0.0.1:17400`) and development (`127.0.0.1:17401`) profiles never see each other's token. No cookies are used. That removes the need for CSRF protection: CSRF is an attack in which another website open in the browser triggers requests that automatically carry the user's cookies.
 - Run the server and agents as the instance's non-root service user. Keep provider credentials on the server, out of API payloads, logs and handoff text. Never transmit client credentials to an agent.
