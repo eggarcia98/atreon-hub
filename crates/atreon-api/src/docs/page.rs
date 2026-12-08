@@ -545,7 +545,7 @@ pub(crate) fn room(
     let mut m = String::new();
     let _ = write!(
         m,
-        "<article class=\"doc\"><nav class=\"crumbs\" aria-label=\"Breadcrumb\"><a href=\"/\">Rooms</a><span aria-hidden=\"true\">/</span><span>{}</span></nav><h1>{}</h1><dl class=\"meta\"><div><dt>Room</dt><dd class=\"mono\">#{}</dd></div><div><dt>Type</dt><dd>{}</dd></div><div><dt>State</dt><dd>{}</dd></div><div><dt>Folder</dt><dd class=\"mono\">{}</dd></div>",
+        "<article class=\"doc\"><nav class=\"crumbs\" aria-label=\"Breadcrumb\"><a href=\"/\">Rooms</a><span aria-hidden=\"true\">/</span><span>{}</span></nav><h1>{}</h1><dl class=\"meta\"><div><dt>Room</dt><dd>#{}</dd></div><div><dt>Type</dt><dd>{}</dd></div><div><dt>State</dt><dd>{}</dd></div><div><dt>Folder</dt><dd>{}</dd></div>",
         esc(&r.title),
         esc(&r.title),
         r.id,

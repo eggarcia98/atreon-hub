@@ -149,10 +149,11 @@ main{min-width:0;padding:var(--s-7) var(--s-8) 96px}
 .toc .d3 a{padding-left:calc(var(--s-3) * 3)}
 
 /* Room header */
-.meta{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-5);margin:var(--s-4) 0 0;font-size:var(--t-md)}
-.meta div{display:flex;gap:var(--s-2);min-width:0}
+.meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-5);margin:var(--s-4) 0 0;font-size:var(--t-md);line-height:20px}
+.meta div{display:flex;align-items:center;gap:var(--s-2);min-width:0}
 .meta dt{color:var(--ink-3)}
-.meta dd{margin:0;min-width:0;overflow-wrap:anywhere}
+/* Every value in one face and size, centred on the label's line. */
+.meta dd{margin:0;min-width:0;overflow-wrap:anywhere;font-family:var(--mono);font-size:var(--t-sm);color:var(--ink)}
 .progress,.iprog{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-4);font-size:var(--t-md);line-height:1.45;color:var(--ink-2)}
 .progress{margin:var(--s-5) 0 0}
 .iprog{margin:0 0 var(--s-4);font-size:var(--t-sm)}
@@ -299,7 +300,7 @@ td.num{font-family:var(--mono)}
   h1{font-size:1.625rem}
   h2{margin-top:var(--s-6)}
   .lede{font-size:var(--t-base);margin-bottom:var(--s-5)}
-  .meta{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s-1) var(--s-4)}
+  .meta{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--s-1) var(--s-4)}
   .meta div{display:contents}
   .progress .bar,.iprog .bar{flex:1 1 100%}
   .ih{grid-template-columns:minmax(0,1fr);row-gap:2px}
