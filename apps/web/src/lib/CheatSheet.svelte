@@ -6,10 +6,10 @@
 
   const KEY = 'atreon.cheatsheet.open';
   const items: { topic: string; ask: string; command: string }[] = [
-    { topic: 'Plan', ask: 'Update the room plan with what you did', command: 'atreon plan' },
-    { topic: 'Next steps', ask: 'Leave the next steps in the plan before you stop', command: 'atreon plan next' },
-    { topic: 'Findings', ask: 'Record this as a finding', command: 'atreon finding' },
-    { topic: 'Azure DevOps', ask: 'Read the linked work item', command: 'atreon azure' },
+    { topic: 'Plan', ask: 'Update the plan', command: 'atreon plan' },
+    { topic: 'Next steps', ask: 'Leave the next steps', command: 'atreon plan next' },
+    { topic: 'Finding', ask: 'Record this as a finding', command: 'atreon finding' },
+    { topic: 'Azure', ask: 'Read the work item', command: 'atreon azure' },
   ];
 
   let open = $state(localStorage.getItem(KEY) !== 'false');
@@ -44,13 +44,16 @@
     {#each items as item (item.topic)}
       <li>
         <button class="row" title="Copy the request" onclick={() => copy(item.ask)}>
-          <span class="topic">{item.topic}</span>
-          <span class="ask">“{item.ask}”</span>
-          <span class="cmd">
+          <span class="head">
+            <span class="topic">{item.topic}</span>
+            <span class="sep" aria-hidden="true">–</span>
+            <code class="cmd">{item.command}</code>
+          </span>
+          <span class="ask">
             {#if copied === item.ask}
               <span class="done"><Icon name="check" size={12} /> Copied</span>
             {:else}
-              {item.command}
+              “{item.ask}”
             {/if}
           </span>
         </button>
@@ -60,11 +63,9 @@
 </details>
 
 <style>
-  /* Sized by the panel, not the window: the panel is resizable. */
   .cheat {
     flex-shrink: 0;
     min-width: 0;
-    container-type: inline-size;
     border-top: 1px solid var(--line);
     background: var(--sunken);
   }
@@ -111,12 +112,14 @@
   }
 
   .row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: baseline;
-    gap: 2px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 2px;
     width: 100%;
     height: auto;
+    min-height: 0;
     padding: 6px;
     border: none;
     border-radius: var(--r-sm);
@@ -124,27 +127,47 @@
     box-shadow: none;
     text-align: left;
     font-weight: 400;
+    line-height: 1.4;
+    white-space: normal;
   }
 
   .row:hover {
     background: var(--chrome-hover);
   }
 
-  .topic {
+  /* Topic and command on one line; they wrap, never clip, when narrow. */
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 6px;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+
+  .topic {
     font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--accent);
   }
 
+  .sep {
+    color: var(--ink-3);
+  }
+
   .cmd {
+    padding: 0;
+    background: none;
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
+    color: var(--ink-2);
+    overflow-wrap: anywhere;
+  }
+
+  .ask {
+    min-width: 0;
+    font-size: var(--fs-sm);
     color: var(--ink-3);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .done {
@@ -152,28 +175,5 @@
     align-items: center;
     gap: 3px;
     color: var(--ok);
-    font-family: var(--font-ui);
-  }
-
-  .ask {
-    grid-column: 1 / -1;
-    min-width: 0;
-    font-size: var(--fs-sm);
-    color: var(--ink-2);
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-  }
-
-  /* A narrow panel: the command goes under the request, on its own line. */
-  @container (max-width: 260px) {
-    .row {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .cmd {
-      order: 3;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
   }
 </style>
