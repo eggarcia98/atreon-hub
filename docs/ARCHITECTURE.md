@@ -102,7 +102,7 @@ ssh -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:13000:127.0.0.1:3000 user@server-host
 ```
 
-Open the hub at `http://127.0.0.1:17400` and the dev service at `http://127.0.0.1:13000` on the client. On a tailnet, replace `server-host` with the Tailscale name or address. Tailscale is an alternative network path, not a reason to bind either service publicly. Keep SSH host-key checking enabled. A successful forward does not prove that the remote service is listening; the UI checks reachability separately. The manager stores forward definitions per room and shows the matching `ssh` command; it does not run tunnels or change firewalls in the MVP.
+Open the hub at `http://127.0.0.1:17400` and the dev service at `http://127.0.0.1:13000` on the client. On a tailnet, replace `server-host` with the Tailscale name or address. Tailscale is an alternative network path, not a reason to bind either service publicly. Keep SSH host-key checking enabled. A successful forward does not prove that the remote service is listening; the UI checks reachability separately. The server lists the TCP ports each room's processes listen on (`GET /rooms/{id}/ports`, read from `/proc`: listening sockets of processes that descend from one of the room's live runs or work inside the room folder). The desktop app can forward one of them to the same port on the client (see [desktop app](DESKTOP_APP.md#port-forwarding)); in a browser the UI shows the matching `ssh` command. The manager never changes firewalls, and a process that leaves the room (a new session in another folder) is not listed.
 
 See [OpenSSH local forwarding](https://man.openbsd.org/ssh#L) and [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh).
 

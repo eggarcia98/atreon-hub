@@ -14,6 +14,7 @@
   import { data, ensureRun, isOpen } from './data.svelte';
   import Icon, { type IconName } from './Icon.svelte';
   import { go, openSession, openRoom, ui } from './router.svelte';
+  import PortsPanel from './PortsPanel.svelte';
   import StateBadge from './StateBadge.svelte';
 
   let { instance, ondisconnect }: { instance: Instance; ondisconnect: () => void } = $props();
@@ -281,6 +282,8 @@
       {/if}
     {/if}
   </div>
+
+  <PortsPanel room={current} />
 
   <footer>
     <button class="ghost disconnect" onclick={ondisconnect} title="Forget this browser's token">

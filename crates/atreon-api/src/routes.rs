@@ -21,7 +21,7 @@ use crate::dto::{
     SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
 };
 use crate::state::StateInner;
-use crate::{ApiError, AppState, auth, files, findings, integrations, pastes, terminal};
+use crate::{ApiError, AppState, auth, files, findings, integrations, pastes, ports, terminal};
 
 /// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
 const FILE_BODY_LIMIT: usize = 8 * 1024 * 1024;
@@ -48,6 +48,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/rooms/{id}/release", post(release_room))
         .route("/rooms/{id}/runs", get(list_runs).post(launch))
         .route("/rooms/{id}/sessions", get(list_sessions))
+        .route("/rooms/{id}/ports", get(room_ports))
         .route("/rooms/{id}/sessions/titles", get(session_titles))
         .route("/rooms/{id}/console", post(open_console))
         .route(
@@ -539,6 +540,31 @@ async fn list_runs(
         ws.room(id)?;
         let runs = ws.store().runs_for_room(id)?;
         Ok(Json(runs.into_iter().map(Into::into).collect()))
+    })
+    .await
+}
+
+/// TCP ports the room's processes listen on (see `ports`).
+async fn room_ports(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+) -> Result<Json<Vec<ports::PortDto>>, ApiError> {
+    blocking(&state, move |inner| {
+        let id = room_id(id)?;
+        let (dir, pids) = {
+            let ws = inner.workspace();
+            ws.room(id)?;
+            let pids: Vec<u32> = ws
+                .store()
+                .runs_for_room(id)?
+                .into_iter()
+                .filter(|r| !r.state.is_terminal())
+                .filter_map(|r| u32::try_from(r.pid?).ok())
+                .collect();
+            (ws.room_dir(id), pids)
+        };
+        // Reading /proc happens without the workspace lock.
+        Ok(Json(ports::room_ports(&dir, &pids)))
     })
     .await
 }

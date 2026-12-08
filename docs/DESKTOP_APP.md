@@ -21,12 +21,16 @@ The desktop app (`apps/desktop`, Tauri 2) gives each instance its own window and
 
 Links to anything other than the instance (a pull request, documentation) open in the default browser.
 
+## Port forwarding
+
+The **Ports** panel at the bottom of the left panel lists the ports the room in view listens on, on the server. **Forward** starts `ssh -N -L 127.0.0.1:<port>:localhost:<port>` to the same SSH host as the window, so a dev server an agent started opens at `http://127.0.0.1:<port>/` on this computer, with your own browser and its developer tools. `localhost` on the server reaches services on IPv4 or IPv6 loopback. When the port is taken on this computer, the panel offers another one (the port plus 10000). Forwards end when you stop them, close the window or quit the app. A port listening on more than loopback on the server is marked: it is reachable without the tunnel too.
+
 ## Security
 
 - The app stores no keys, passwords or tokens. SSH uses your agent and `~/.ssh/config`; `BatchMode=yes` means it never prompts, so keys must be loaded in the agent (for example `ssh-add --apple-use-keychain` on macOS). Host-key checking stays on.
 - Profiles are saved as JSON in the app's settings folder (`~/Library/Application Support/dev.atreon.hub/profiles.json` on macOS).
 - The tunnel listens on `127.0.0.1` only.
-- Only the launcher can use the app's commands (list, save, connect). Instance windows show server pages, which are data, not authority: Tauri gives remote pages no access to the app, and each command also checks that it was called from the launcher.
+- Only the launcher can use the app's commands (list, save, connect). Instance windows show server pages, which are data, not authority. The one exception is port forwarding: a capability for `http://127.0.0.1:*` pages in `instance-*` windows allows only `forward_port`, `list_forwards` and `close_forward`, and each command also checks the calling window. A window forwards only to its own profile's SSH host, only ports 1024–65535, and listens only on `127.0.0.1`. A server page could therefore open forwards from its own server to this computer's loopback; that is the accepted risk of the feature. Every other command and Tauri's own APIs stay closed to instance windows.
 
 ## Build (macOS)
 
@@ -48,4 +52,5 @@ On Linux the build also needs WebKitGTK and its tools (`pkg-config`, `libwebkit2
 - SSH that needs a password, a passphrase not in the agent, or an interactive host-key confirmation fails with ssh's message. Connect once from a terminal (`ssh <host>`) to accept the host key.
 - A local port already in use (for example by a tunnel you opened yourself) is refused rather than reused.
 - One window per instance. A dropped tunnel is not reopened on its own: the window shows the UI's connection error until you press **Connect** again.
+- Port forwarding was written on the server, which cannot build the desktop app; the capability URL pattern was checked against tauri-utils 2.11, but the first build and run of the forwards happen on macOS.
 - No code signing, notarization, auto-update, tray icon or Windows build yet.

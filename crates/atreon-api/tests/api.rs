@@ -1996,3 +1996,54 @@ async fn room_azure_links_are_listed_and_removed_one_by_one() {
     assert_eq!(s, 200);
     assert!(!private.join("azure.json").exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_lists_the_ports_its_processes_listen_on() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let (_, ports) = server.get(&format!("/rooms/{room}/ports")).await;
+    assert_eq!(ports, json!([]));
+
+    // A server started in the room's console.
+    let (s, shell) = server
+        .post(
+            &format!("/rooms/{room}/console"),
+            json!({"anchor": "frontend", "idempotency_key": "p1", "rows": 24, "cols": 120}),
+        )
+        .await;
+    assert_eq!(s, 201, "{shell}");
+    let shell_id = shell["id"].as_str().unwrap().to_owned();
+    let mut ws = connect(&server, &shell_id, &server.token).await;
+    recv(&mut ws).await.unwrap();
+    send(&mut ws, json!({"type": "take_control"})).await;
+    while recv(&mut ws).await.unwrap()["type"] != "control" {}
+    let listen = "python3 -c \"import socket,time; s=socket.socket(); s.bind(('127.0.0.1',0)); \
+                  s.listen(); print('PO'+'RT', s.getsockname()[1], 'END', flush=True); time.sleep(60)\"\r";
+    send(
+        &mut ws,
+        json!({"type": "input", "data": B64.encode(listen)}),
+    )
+    .await;
+    let mut screen = String::new();
+    read_until(&mut ws, &mut screen, " END").await;
+    let port: u64 = screen
+        .split("PORT ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("no port in {screen:?}"));
+
+    let (s, ports) = server.get(&format!("/rooms/{room}/ports")).await;
+    assert_eq!(s, 200, "{ports}");
+    let found = ports.as_array().unwrap().iter().find(|p| p["port"] == port);
+    let found = found.unwrap_or_else(|| panic!("{port} not in {ports}"));
+    assert_eq!(found["address"], "127.0.0.1");
+    assert!(
+        found["process"].as_str().unwrap().starts_with("python"),
+        "{found}"
+    );
+
+    server
+        .post(&format!("/runs/{shell_id}/stop"), json!({}))
+        .await;
+}

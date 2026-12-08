@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "instance",
+  "description": "Instance windows load the server's UI over the tunnel. They may only forward ports of their own server to this computer; every other command, and Tauri's own APIs, stay closed to them.",
+  "windows": ["instance-*"],
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": ["allow-forward-port", "allow-list-forwards", "allow-close-forward"]
+}

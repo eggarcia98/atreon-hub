@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "launcher",
-  "description": "The launcher window only. Instance windows load the server's UI over the tunnel and get no access to the app's commands.",
+  "description": "The launcher window: connection profiles and tunnels.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-list-profiles",
+    "allow-save-profiles",
+    "allow-connected",
+    "allow-connect"
+  ]
 }

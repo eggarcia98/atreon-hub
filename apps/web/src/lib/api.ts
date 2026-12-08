@@ -54,6 +54,16 @@ export type Room = {
 
 export type RunState = 'starting' | 'running' | 'succeeded' | 'failed' | 'stopped' | 'interrupted';
 
+/** A TCP port a room's process listens on, on the server. */
+export type RoomPort = {
+  port: number;
+  /** `127.0.0.1`, `0.0.0.0`, `::1`, `::` or another server address. */
+  address: string;
+  pid: number;
+  process: string;
+  command: string;
+};
+
 export type Run = {
   id: string;
   session_id: string;
@@ -443,6 +453,7 @@ export const api = {
   tools: () => request<Tool[]>('GET', '/tools'),
   runs: (room: number) => request<Run[]>('GET', `/rooms/${room}/runs`),
   sessions: (room: number) => request<Session[]>('GET', `/rooms/${room}/sessions`),
+  ports: (room: number) => request<RoomPort[]>('GET', `/rooms/${room}/ports`),
   /** What each live run appears to be doing, by run ID. */
   activity: () => request<Record<string, Activity>>('GET', '/activity'),
   /** The newest pull request of each room branch, read with gh. */
