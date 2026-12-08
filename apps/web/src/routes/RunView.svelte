@@ -19,6 +19,7 @@
   import SessionTabs from '../lib/SessionTabs.svelte';
   import TerminalView from '../lib/TerminalView.svelte';
   import RoomExplorer from '../lib/RoomExplorer.svelte';
+  import { dragSplitter } from '../lib/drag';
   import { activeFile, roomFiles, roomTabs, togglePanel } from '../lib/roomTabs.svelte';
 
   let { id }: { id: string } = $props();
@@ -61,19 +62,15 @@
   let split: HTMLDivElement | undefined = $state();
   function drag(event: PointerEvent) {
     if (!split) return;
-    const divider = event.currentTarget as HTMLElement;
-    divider.setPointerCapture(event.pointerId);
     const box = split.getBoundingClientRect();
-    const move = (e: PointerEvent) => {
-      layout.top = clamp((e.clientY - box.top) / box.height);
-    };
-    const up = () => {
-      divider.removeEventListener('pointermove', move);
-      divider.removeEventListener('pointerup', up);
-      saveLayout();
-    };
-    divider.addEventListener('pointermove', move);
-    divider.addEventListener('pointerup', up);
+    dragSplitter(
+      event,
+      'y',
+      (_x, y) => {
+        layout.top = clamp((y - box.top) / box.height);
+      },
+      saveLayout,
+    );
   }
 
   function toggleConsole() {

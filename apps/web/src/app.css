@@ -600,3 +600,25 @@ tr:last-child td {
   color: var(--danger);
   white-space: pre-wrap;
 }
+
+/* While a splitter is dragged (lib/drag.ts): no text selection, one
+   cursor everywhere, and nothing underneath takes the pointer. */
+body.dragging {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body.dragging-x,
+body.dragging-x * {
+  cursor: col-resize !important;
+}
+
+body.dragging-y,
+body.dragging-y * {
+  cursor: row-resize !important;
+}
+
+body.dragging iframe,
+body.dragging .xterm {
+  pointer-events: none;
+}

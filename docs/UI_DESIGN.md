@@ -96,6 +96,7 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 - Use the platform's standard controls: buttons, inputs, selects, tabs and tables. Keep one button vocabulary: primary (accent), default, ghost, icon and danger.
 - Motion lasts 120 to 250 ms and only conveys state. Reduced motion is respected.
 - No hero numbers, eyebrow labels, gradient text, glass effects, side-stripe borders or nested cards.
+- Splitters (the explorer's left edge, the agent and console divider, the Files split) follow the pointer once per frame, never select text or let a terminal or editor take the pointer while dragged, and can be moved with the arrow keys when focused. The room explorer takes at most half of the session area, and its *Ask the agent* sheet stacks each command under its request when the panel is narrow.
 - Inside a window, panels sit flat: the findings and handoff panels lose their card border there.
 - Ask for confirmation with the page's own dialog (`ask()` in `lib/confirm.svelte.ts`), never `window.confirm`, `alert` or `prompt`: the desktop app's webview (wry 0.58 on macOS) does not implement them, so `confirm` returns false at once without showing anything.
 

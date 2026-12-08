@@ -5,6 +5,7 @@
   import { api, errorMessage, type Folder, type Room } from './api';
   import ChangesPanel from './ChangesPanel.svelte';
   import CheatSheet from './CheatSheet.svelte';
+  import { dragSplitter } from './drag';
   import Icon from './Icon.svelte';
   import { openFiles as openFilesView } from './router.svelte';
   import { activeFile, openFile, roomTabs, savePanel, togglePanel } from './roomTabs.svelte';
@@ -44,22 +45,29 @@
 
   const shown = $derived(activeFile(room.id));
 
-  // Resizing from the panel's left edge, saved on release.
+  // Resizing from the panel's left edge, saved on release. The panel never
+  // takes more than half of the session area.
+  let panel: HTMLElement | undefined = $state();
   function startResize(e: PointerEvent) {
-    const handle = e.currentTarget as HTMLElement;
-    handle.setPointerCapture(e.pointerId);
     const startX = e.clientX;
-    const startW = roomTabs.panel.width;
-    const move = (m: PointerEvent) => {
-      roomTabs.panel.width = Math.min(600, Math.max(180, startW + startX - m.clientX));
-    };
-    const up = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-      savePanel();
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
+    const startW = panel?.getBoundingClientRect().width ?? roomTabs.panel.width;
+    dragSplitter(
+      e,
+      'x',
+      (x) => {
+        roomTabs.panel.width = Math.round(Math.min(600, Math.max(200, startW + startX - x)));
+      },
+      savePanel,
+    );
+  }
+
+  function resizeKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 48 : 16;
+    if (e.key === 'ArrowLeft') roomTabs.panel.width = Math.min(600, roomTabs.panel.width + step);
+    else if (e.key === 'ArrowRight') roomTabs.panel.width = Math.max(200, roomTabs.panel.width - step);
+    else return;
+    e.preventDefault();
+    savePanel();
   }
 </script>
 
@@ -100,9 +108,27 @@
   {/if}
 {/snippet}
 
-<aside class="explorer" style:width="{roomTabs.panel.width}px" aria-label="Room files">
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="grip" title="Drag to resize" onpointerdown={startResize}></div>
+<aside
+  class="explorer"
+  bind:this={panel}
+  style:width="{roomTabs.panel.width}px"
+  aria-label="Room files"
+>
+  <!-- A focusable separator is the ARIA pattern for a resizable split. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div
+    class="grip"
+    role="separator"
+    aria-orientation="vertical"
+    aria-label="Resize the panel"
+    aria-valuenow={roomTabs.panel.width}
+    aria-valuemin={200}
+    aria-valuemax={600}
+    tabindex="0"
+    title="Drag to resize"
+    onpointerdown={startResize}
+    onkeydown={resizeKey}
+  ></div>
   <header>
     <span class="views" role="tablist" aria-label="Panel">
       {#each [['files', 'Explorer'], ['changes', 'Changes']] as [v, label] (v)}
@@ -150,6 +176,7 @@
     flex-direction: column;
     flex-shrink: 0;
     min-width: 0;
+    max-width: 50%;
     border: 1px solid var(--line);
     border-radius: var(--r-md);
     background: var(--surface);
@@ -161,9 +188,32 @@
     left: 0;
     top: 0;
     bottom: 0;
-    width: 5px;
+    width: 7px;
     cursor: col-resize;
+    touch-action: none;
     z-index: 1;
+  }
+
+  /* A thin accent line shows where the panel can be dragged. */
+  .grip::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: transparent;
+    transition: background-color 0.12s var(--ease-out);
+  }
+
+  .grip:hover::after,
+  .grip:focus-visible::after,
+  :global(body.dragging-x) .grip::after {
+    background: var(--accent);
+  }
+
+  .grip:focus-visible {
+    outline: none;
   }
 
   header {

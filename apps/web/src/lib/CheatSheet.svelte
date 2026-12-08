@@ -60,8 +60,11 @@
 </details>
 
 <style>
+  /* Sized by the panel, not the window: the panel is resizable. */
   .cheat {
     flex-shrink: 0;
+    min-width: 0;
+    container-type: inline-size;
     border-top: 1px solid var(--line);
     background: var(--sunken);
   }
@@ -97,17 +100,21 @@
     color: var(--ink);
   }
 
+  /* Never more than a third of the panel's height; the rest scrolls. */
   ul {
     list-style: none;
     margin: 0;
     padding: 0 6px 8px;
+    max-height: 33vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: baseline;
-    gap: 1px 8px;
+    gap: 2px 8px;
     width: 100%;
     height: auto;
     padding: 6px;
@@ -124,6 +131,10 @@
   }
 
   .topic {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--accent);
@@ -133,6 +144,7 @@
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
     color: var(--ink-3);
+    white-space: nowrap;
   }
 
   .done {
@@ -145,8 +157,23 @@
 
   .ask {
     grid-column: 1 / -1;
+    min-width: 0;
     font-size: var(--fs-sm);
     color: var(--ink-2);
     line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  /* A narrow panel: the command goes under the request, on its own line. */
+  @container (max-width: 260px) {
+    .row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cmd {
+      order: 3;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
 </style>
