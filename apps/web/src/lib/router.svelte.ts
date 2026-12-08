@@ -91,6 +91,13 @@ export function openRoom(id: number): void {
   ui.inspect = id;
 }
 
+/** Removes session tabs that are not shown (runs keep going). */
+export function dropTabs(runs: string[]): void {
+  const before = ui.tabs.length;
+  ui.tabs = ui.tabs.filter((t) => !runs.includes(t) || (ui.view.kind === 'session' && ui.view.run === t));
+  if (ui.tabs.length !== before) saveTabs();
+}
+
 /**
  * Closes a session tab; the run itself keeps going. When it was shown,
  * `next` (another session of the same room) is shown instead, or the

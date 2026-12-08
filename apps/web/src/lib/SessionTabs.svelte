@@ -1,12 +1,16 @@
 <script lang="ts">
-  // The tabs of the room in view: its sessions (the agent, a console opened
-  // on its own) and the files opened from its explorer. Other rooms' tabs
-  // stay open and come back when their room is shown. Closing a session tab
-  // only hides it here; the agent keeps running on the server.
+  // The tabs of the room in view, on the session's bar: one agent session,
+  // one console opened on its own and the files opened from its explorer
+  // (one review tab). Opening another session of the room replaces the tab
+  // of the same kind. Other rooms' tabs stay open and come back when their
+  // room is shown. Closing a session tab only hides it here; the agent keeps
+  // running on the server. The room's title is in the sidebar, so tabs name
+  // the agent instead.
+  import { AGENT_LABELS } from './api';
   import AgentIcon from './AgentIcon.svelte';
   import { data, refreshRun, roomById } from './data.svelte';
   import Icon from './Icon.svelte';
-  import { closeTab, openSession, ui } from './router.svelte';
+  import { closeTab, dropTabs, openSession, ui } from './router.svelte';
   import {
     activeFile,
     closeFile,
@@ -35,11 +39,31 @@
     for (const id of ui.tabs) if (!data.runs[id]) void refreshRun(id);
   });
 
+  // One agent tab and one console tab per room: the one shown stays.
+  $effect(() => {
+    if (ui.view.kind !== 'session') return;
+    const shown = data.runs[ui.view.run];
+    if (!shown) return;
+    const others = ui.tabs.filter((id) => {
+      const r = data.runs[id];
+      return id !== shown.id && r?.room_id === shown.room_id && !!r.console === !!shown.console;
+    });
+    if (others.length) dropTabs(others);
+  });
+
   function label(id: string): string {
     const run = data.runs[id];
+    if (!run) return 'Session';
+    if (run.console) return 'Console';
+    return AGENT_LABELS[run.tool ?? ''] ?? run.tool ?? 'Agent';
+  }
+
+  function tooltip(id: string): string {
+    const run = data.runs[id];
     const room = roomById(run?.room_id);
-    const name = room?.title ?? (run ? `Room ${run.room_id}` : 'Session');
-    return run?.console ? `${name} · console` : name;
+    const where = room ? `${room.title} (#${room.id})` : run ? `Room ${run.room_id}` : '';
+    const again = run?.session_run && run.session_run > 1 ? ` · continues run ${run.session_run - 1}` : '';
+    return `${label(id)} · ${where}${again}`;
   }
 
   const fileName = (path: string) => {
@@ -90,7 +114,7 @@
           class="open"
           role="tab"
           aria-selected={active}
-          title={label(id)}
+          title={tooltip(id)}
           onclick={() => openRun(id)}
           onkeydown={(e) => onkey(e, id)}
         >
@@ -140,20 +164,18 @@
 
 <style>
   .tabs {
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: flex-end;
+    align-self: stretch;
     gap: 2px;
-    height: 40px;
-    padding: 0 10px;
-    background: var(--chrome);
-    border-bottom: 1px solid var(--line);
     overflow-x: auto;
-    flex-shrink: 0;
     scrollbar-width: none;
   }
 
   .tab.file {
-    min-width: 90px;
+    min-width: 80px;
     max-width: 200px;
   }
 
@@ -161,8 +183,9 @@
     display: flex;
     align-items: center;
     height: 32px;
-    max-width: 240px;
-    min-width: 120px;
+    max-width: 200px;
+    min-width: 80px;
+    flex-shrink: 0;
     border: 1px solid transparent;
     border-bottom: none;
     border-radius: var(--r-md) var(--r-md) 0 0;

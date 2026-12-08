@@ -5,7 +5,6 @@
   import ConfirmDialog from './lib/ConfirmDialog.svelte';
   import NewRoomModal from './lib/NewRoomModal.svelte';
   import { ui } from './lib/router.svelte';
-  import SessionTabs from './lib/SessionTabs.svelte';
   import Sidebar from './lib/Sidebar.svelte';
   import RoomInspector from './lib/RoomInspector.svelte';
   import Agents from './routes/Agents.svelte';
@@ -67,7 +66,6 @@
   <div class="app">
     <Sidebar {instance} ondisconnect={disconnect} />
     <section class="workspace">
-      <SessionTabs />
       <main>
         {#if ui.view.kind === 'session'}
           {#key ui.view.run}

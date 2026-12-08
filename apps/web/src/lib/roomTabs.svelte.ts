@@ -90,9 +90,26 @@ export const isDirty = (path: string): boolean => {
 };
 
 /** Opens a file of the room in a tab and shows it. */
-export function openFile(room: number, path: string) {
+export async function openFile(room: number, path: string) {
   const e = entry(room);
-  if (!e.files.includes(path)) e.files.push(path);
+  if (!e.files.includes(path)) {
+    // A room has one review tab: a new one replaces it, in its place.
+    const old = parseDiff(path) ? e.files.find((f) => parseDiff(f)) : undefined;
+    if (old) {
+      if (isDirty(old)) {
+        const name = (parseDiff(old)?.path ?? old).split('/').pop();
+        const ok = await ask(`Replace the review of ${name} and discard its unsaved changes?`, {
+          confirmLabel: 'Discard',
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      e.files.splice(e.files.indexOf(old), 1, path);
+      delete roomTabs.drafts[old];
+    } else {
+      e.files.push(path);
+    }
+  }
   e.active = path;
   saveFiles();
 }

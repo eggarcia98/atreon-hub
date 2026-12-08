@@ -5,7 +5,6 @@
   import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, errorMessage, type Run, type Room } from '../lib/api';
-  import AgentIcon from '../lib/AgentIcon.svelte';
   import ConsolePane from '../lib/ConsolePane.svelte';
   import { data, refreshRooms } from '../lib/data.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -17,6 +16,7 @@
     saveTerminalTheme,
     type TerminalTheme,
   } from '../lib/terminalTheme';
+  import SessionTabs from '../lib/SessionTabs.svelte';
   import TerminalView from '../lib/TerminalView.svelte';
   import RoomExplorer from '../lib/RoomExplorer.svelte';
   import { activeFile, roomFiles, roomTabs, togglePanel } from '../lib/roomTabs.svelte';
@@ -198,28 +198,11 @@
     onkeydowncapture={() => seen()}
   >
     <div class="bar">
-      <div class="who">
-        {#if run.console}
-          <span class="glyph"><Icon name="terminal" size={18} /></span>
-        {:else if run.tool}
-          <AgentIcon tool={run.tool} size={18} />
-        {/if}
-        <button class="title" onclick={() => openRoom(run!.room_id)} title="Open room {run.room_id} · {run.cwd}">
-          {room?.title ?? `Room ${run.room_id}`}
-        </button>
-        <span class="id">#{run.room_id}</span>
-        <StateBadge state={run.state} />
-        {#if run.console}
-          <span class="muted small">Console</span>
-        {:else if run.session_run && run.session_run > 1}
-          <span class="continued" title="Continues an earlier conversation (run {run.session_run} of this session)">
-            <Icon name="resume" size={14} label="Continued conversation" />
-          </span>
-        {/if}
-      </div>
+      <SessionTabs />
+      {#if run.state !== 'running' && run.state !== 'starting'}<StateBadge state={run.state} />{/if}
       <div class="actions">
-        <button class="icon" title="Room details" aria-label="Room details" onclick={() => openRoom(run!.room_id)}>
-          <Icon name="list" />
+        <button class="icon" title="Room details: {room?.title ?? `room ${run.room_id}`}" aria-label="Room details" onclick={() => openRoom(run!.room_id)}>
+          <Icon name="settings" />
         </button>
         {#if room}
           <button
@@ -344,54 +327,17 @@
     z-index: 10;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    height: 48px;
+    gap: 8px;
+    height: 40px;
+    margin: 0 -14px 10px;
+    padding: 0 10px;
     flex-shrink: 0;
-  }
-
-  .who {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  .glyph {
-    color: var(--ink-3);
-  }
-
-  .title {
-    height: auto;
-    padding: 0;
-    border: none;
-    background: none;
-    box-shadow: none;
-    font-size: var(--fs-md);
-    font-weight: 600;
-    color: var(--ink);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-    display: block;
-  }
-
-  .title:hover {
-    background: none;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
-  .id {
-    color: var(--ink-3);
-  }
-
-  .continued {
-    color: var(--ink-3);
-    display: inline-flex;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
   }
 
   .actions {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 2px;
