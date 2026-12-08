@@ -48,22 +48,27 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
     };
     let tools = Tools::detect(&home, Some(agent_cli));
     // Every agent, OpenCode included (it takes no system-prompt text),
-    // learns the handoff rules from this managed skill.
+    // learns the plan rules from this managed skill.
     if let Some(cli) = &tools.agent_cli {
-        let skills = [
-            (
-                "Handoff",
-                atreon_findings::HANDOFF_SKILL_NAME,
-                atreon_findings::HANDOFF_SKILL_DESCRIPTION,
-                atreon_findings::handoff_skill_body(&cli.program),
-            ),
-            (
-                "Plan",
-                atreon_findings::PLAN_SKILL_NAME,
-                atreon_findings::PLAN_SKILL_DESCRIPTION,
-                atreon_findings::plan_skill_body(&cli.program),
-            ),
-        ];
+        // The handoff now comes from the plan: remove the skill earlier
+        // versions installed (only the hub's own, marker-tagged copies).
+        match atreon_adapters::remove_managed_skill(
+            &tools.home,
+            tools.config_home.as_deref(),
+            atreon_findings::OLD_HANDOFF_SKILL_NAME,
+        ) {
+            Ok(dirs) if !dirs.is_empty() => {
+                eprintln!("Removed the old handoff skill at {}", dirs.join(", "))
+            }
+            Ok(_) => {}
+            Err(why) => eprintln!("warning: old handoff skill not removed: {why}"),
+        }
+        let skills = [(
+            "Plan",
+            atreon_findings::PLAN_SKILL_NAME,
+            atreon_findings::PLAN_SKILL_DESCRIPTION,
+            atreon_findings::plan_skill_body(&cli.program),
+        )];
         for (label, name, description, body) in &skills {
             match atreon_adapters::install_managed_skill(
                 &tools.home,

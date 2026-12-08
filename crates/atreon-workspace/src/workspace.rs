@@ -194,7 +194,7 @@ impl Workspace {
         self.room_dir(room).join(".atreon")
     }
 
-    /// The room's findings and handoff files.
+    /// The room's findings and plan files.
     pub fn room_files(&self, room: RoomId) -> RoomFiles {
         RoomFiles::new(room, self.private_dir(room))
     }
@@ -548,9 +548,8 @@ impl Workspace {
         }
         fsops::ensure_private_dir(&private)?;
         fsops::ensure_private_dir(&private.join("findings"))?;
+        // Created last: its presence marks the room directory complete.
         fsops::ensure_private_dir(&private.join("sessions"))?;
-        let repositories = record.members.iter().map(|m| m.repo_id.clone()).collect();
-        self.room_files(record.id).init_handoff(repositories)?;
         Ok(())
     }
 
@@ -963,7 +962,7 @@ impl Workspace {
             self.store.finish_operation(op, Err("interrupted"))?;
             return Ok(());
         }
-        let mut complete = fsops::exists(&self.private_dir(room).join("handoff.json"))?;
+        let mut complete = fsops::exists(&self.private_dir(room).join("sessions"))?;
         for member in &record.members {
             let confirmed = match member.state {
                 WorktreeState::Created => self.verify_member(room, member, false).is_ok(),

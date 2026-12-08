@@ -16,7 +16,22 @@ use atreon_findings::{Applied, Item, ItemStatus, LogKind, PlanOp, Section, Sourc
 use clap::{Args, Subcommand};
 
 use crate::finding::{locate, open, room_files, room_record};
-use crate::handoff::saved_by;
+
+/// Who an agent's save is recorded as: `agent:<tool>`, from the
+/// `ATREON_TOOL` the hub sets when it launches the agent.
+fn saved_by() -> String {
+    let tool = std::env::var("ATREON_TOOL").unwrap_or_default();
+    let ok = !tool.is_empty()
+        && tool.len() <= 32
+        && tool
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if ok {
+        format!("agent:{tool}")
+    } else {
+        "agent".into()
+    }
+}
 
 #[derive(Debug, Args)]
 pub(crate) struct PlanArgs {
@@ -61,6 +76,19 @@ enum PlanCommand {
         /// Something out of scope, with its estimate if known. Repeatable.
         #[arg(long = "out", allow_hyphen_values = true)]
         scope_out: Vec<String>,
+    },
+    /// Set the next steps, in order: where the next session starts.
+    Next {
+        /// A next step. Repeatable; replaces the list.
+        #[arg(
+            long = "step",
+            allow_hyphen_values = true,
+            required_unless_present = "clear"
+        )]
+        steps: Vec<String>,
+        /// Empty the next steps (when nothing is left).
+        #[arg(long, conflicts_with = "steps")]
+        clear: bool,
     },
     /// Add a work item (a story, task or step by its depth).
     Add {
@@ -275,6 +303,7 @@ pub(crate) fn run(config: &Path, args: PlanArgs) -> Result<ExitCode> {
             }
             vec![op]
         }
+        PlanCommand::Next { steps, .. } => vec![PlanOp::NextSteps(steps)],
         PlanCommand::Add {
             id,
             title,

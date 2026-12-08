@@ -145,7 +145,7 @@ pub fn run(ws: &mut Workspace, cmd: RoomCommand) -> Result<ExitCode> {
             }
             if !confirm {
                 println!(
-                    "This deletes room {id}, its findings, handoff, terminal logs and history. \
+                    "This deletes room {id}, its findings, plan, terminal logs and history. \
                      Run again with --confirm to delete."
                 );
                 return Ok(ExitCode::SUCCESS);

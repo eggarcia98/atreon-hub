@@ -284,39 +284,6 @@ export type NewFinding = {
   action: string | null;
 };
 
-/** One entry of the handoff log; entries are only ever appended. */
-export type HandoffUpdate = {
-  at: string;
-  /** `operator`, or `agent:<tool>`. */
-  by: string;
-  progress: string;
-  decisions?: string[];
-};
-
-export type HandoffEdit = {
-  goal: string;
-  next_steps: string[];
-  finding_ids: string[];
-  source_session_id: string | null;
-  source_run_id: string | null;
-  /** An entry to append to the log. */
-  update?: { progress: string; decisions: string[] } | null;
-};
-
-export type Handoff = Omit<HandoffEdit, 'update'> & {
-  version: number;
-  room_id: number;
-  repositories: string[];
-  /** The log, oldest first. */
-  updates: HandoffUpdate[];
-  updated_at: string;
-  /** `operator`, or `agent:<tool>`; absent in older files. */
-  updated_by?: string | null;
-};
-
-/** `handoff` is null when the file is invalid; `error` says why. */
-export type HandoffState = { handoff: Handoff | null; error: string | null };
-
 export type HandoffPreview = {
   tool: string;
   anchor: string;
@@ -579,9 +546,6 @@ export const api = {
       `/rooms/${room}/findings/${encodeURIComponent(finding)}/status`,
       { status },
     ),
-  handoff: (room: number) => request<HandoffState>('GET', `/rooms/${room}/handoff`),
-  saveHandoff: (room: number, edit: HandoffEdit) =>
-    request<HandoffState>('PUT', `/rooms/${room}/handoff`, edit),
   previewHandoff: (
     room: number,
     options: {

@@ -183,6 +183,14 @@ fn clone_create_close_release_flow() {
         ],
         None,
     ));
+    ok(plan_cmd(
+        &["next", "--step", "Ship it", "--step", "- ask QA"],
+        None,
+    ));
+    assert!(
+        !plan_cmd(&["next"], None).status.success(),
+        "a step or --clear is needed"
+    );
     let bad = plan_cmd(&["set", "nope", "--status", "done"], None);
     assert!(!bad.status.success());
     let shown = ok(plan_cmd(&["show"], None));
@@ -196,6 +204,10 @@ fn clone_create_close_release_flow() {
         "{shown}"
     );
     assert!(shown.contains("Q1: Keep the old form?"), "{shown}");
+    assert!(
+        shown.contains("## Next steps\n1. Ship it\n2. - ask QA\n"),
+        "{shown}"
+    );
     let file = root.join("rooms/fix-login/.atreon/plan.json");
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,
@@ -227,7 +239,7 @@ fn clone_create_close_release_flow() {
     let done = ok(run(&config, &["room", "release", "--id", "1", "--confirm"]));
     assert!(done.contains("released"), "{done}");
     assert!(!wt.exists());
-    assert!(root.join("rooms/fix-login/.atreon/handoff.json").is_file());
+    assert!(root.join("rooms/fix-login/.atreon/findings").is_dir());
     assert!(ok(run(&config, &["room", "list"])).contains("released"));
 }
 

@@ -1,9 +1,9 @@
-//! Findings and handoff routes.
+//! Findings routes and the handoff generated from the room plan.
 
 use atreon_core::{FindingId, RepoId, RoomId, SessionId, SessionScope};
 use atreon_findings::{
-    FilesError, Finding, FindingEntry, FindingStatus, FindingType, HandoffEdit, NewFinding, Origin,
-    PromptContext, PromptRepo, RepoAccess, Severity, render_prompt,
+    Finding, FindingEntry, FindingStatus, FindingType, NewFinding, Origin, PromptContext,
+    PromptRepo, RepoAccess, Severity, render_prompt,
 };
 use atreon_store::RoomRecord;
 use atreon_workspace::Workspace;
@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 
 use crate::dto::{
-    CreateFinding, FindingDto, FindingsDto, HandoffDto, HandoffPreview, HandoffPreviewRequest,
+    CreateFinding, FindingDto, FindingsDto, HandoffPreview, HandoffPreviewRequest,
     InvalidFindingDto, SetFindingStatus,
 };
 use crate::routes::{blocking, parse_scope, repo_id, room_id};
@@ -104,64 +104,6 @@ pub(crate) async fn set_finding_status(
     .await
 }
 
-pub(crate) async fn get_handoff(
-    State(state): State<AppState>,
-    Path(id): Path<u64>,
-) -> Result<Json<HandoffDto>, ApiError> {
-    blocking(&state, move |inner| {
-        let room = room_id(id)?;
-        let ws = inner.workspace();
-        ws.room(room)?;
-        let dto = match ws.room_files(room).handoff() {
-            Ok(h) => HandoffDto {
-                handoff: Some(h),
-                error: None,
-            },
-            Err(e @ (FilesError::InvalidHandoff(_) | FilesError::MissingHandoff)) => HandoffDto {
-                handoff: None,
-                error: Some(e.to_string()),
-            },
-            Err(e) => return Err(e.into()),
-        };
-        Ok(Json(dto))
-    })
-    .await
-}
-
-pub(crate) async fn save_handoff(
-    State(state): State<AppState>,
-    Path(id): Path<u64>,
-    Json(body): Json<HandoffEdit>,
-) -> Result<Json<HandoffDto>, ApiError> {
-    blocking(&state, move |inner| {
-        let room = room_id(id)?;
-        let ws = inner.workspace();
-        let record = ws.room(room)?;
-        if let Some(session) = body.source_session_id {
-            ws.store()
-                .session(session)?
-                .filter(|s| s.room_id == room)
-                .ok_or_else(|| {
-                    ApiError::invalid(format!("session {session} is not in this room"))
-                })?;
-        }
-        if let Some(run) = body.source_run_id {
-            ws.store()
-                .run(run)?
-                .filter(|r| r.room_id == room)
-                .ok_or_else(|| ApiError::invalid(format!("run {run} is not in this room")))?;
-        }
-        let saved = ws
-            .room_files(room)
-            .save_handoff(body, &members(&record), "operator")?;
-        Ok(Json(HandoffDto {
-            handoff: Some(saved),
-            error: None,
-        }))
-    })
-    .await
-}
-
 /// Only tools that accept an initial prompt can start from a handoff.
 fn require_prompt_tool(tool: &str) -> Result<(), ApiError> {
     match tool {
@@ -174,7 +116,7 @@ fn require_prompt_tool(tool: &str) -> Result<(), ApiError> {
 }
 
 /// The exact initial prompt a new session of `room` would receive from the
-/// current handoff, for this tool, anchor and scope. `describe_repositories`
+/// room plan, for this tool, anchor and scope. `describe_repositories`
 /// adds each worktree's path and branch and says they work together.
 pub(crate) fn handoff_text(
     ws: &Workspace,
@@ -200,12 +142,13 @@ pub(crate) fn handoff_text(
         ));
     }
     let files = ws.room_files(room);
-    let handoff = files.handoff()?;
-    if handoff.is_empty() {
+    let plan = files.plan()?;
+    if plan.is_blank() {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "handoff_empty",
-            "the handoff is empty; fill it in before starting a session from it",
+            "the room plan is empty; ask an agent to write it (atreon plan) before starting a \
+             session from it",
         ));
     }
     // The anchor first, then the other repositories in room order.
@@ -239,7 +182,7 @@ pub(crate) fn handoff_text(
         })
         .collect();
     Ok(render_prompt(
-        &handoff,
+        &plan,
         &PromptContext {
             room,
             room_title: &record.title,
@@ -250,7 +193,7 @@ pub(crate) fn handoff_text(
     ))
 }
 
-/// Validates a launch from the handoff: new session, supporting tool, and
+/// Validates a launch from the plan's handoff: new session, supporting tool, and
 /// exactly the text the operator confirmed.
 pub(crate) fn confirmed_handoff(
     ws: &Workspace,
@@ -266,7 +209,7 @@ pub(crate) fn confirmed_handoff(
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "handoff_changed",
-            "the handoff, its findings or the room changed since the preview; review it again",
+            "the plan, its findings or the room changed since the preview; review it again",
         ));
     }
     Ok(current)

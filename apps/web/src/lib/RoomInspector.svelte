@@ -1,6 +1,6 @@
 <script lang="ts">
   // The room window: start or open its agent, its worktrees, findings,
-  // handoff, history and lifecycle. Opened from the sidebar or the overview.
+  // handoff from the plan, history and lifecycle. Opened from the sidebar or the overview.
   import { onMount } from 'svelte';
   import {
     AGENT_LABELS,
@@ -8,7 +8,6 @@
     errorMessage,
     newIdempotencyKey,
     type Findings,
-    type HandoffState,
     type LaunchOptions,
     type ReleasePlan,
     type Run,
@@ -45,14 +44,13 @@
   let deleting = $state(false);
   let anchor = $state('');
   let findings = $state<Findings>({ findings: [], invalid: [] });
-  let handoff = $state<HandoffState | null>(null);
   let filesError = $state('');
   let titles = $state<Record<string, string>>({});
   let showAll = $state(false);
   let showRuns = $state(false);
   const LIST = 3;
 
-  // Whether agents are told the handoff rules and how to record findings
+  // Whether agents are told the plan rules and how to record findings
   // (`--append-system-prompt`).
   // Remembered in this browser only.
   const INSTRUCTIONS_KEY = 'atreon.agentInstructions';
@@ -139,24 +137,16 @@
   const titleOf = (s: Session) => titles[s.id] ?? `${label(s.tool)} conversation`;
   const branches = $derived([...new Set(room?.members.map((m) => m.branch) ?? [])]);
 
-  // Findings and the handoff are files; a problem reading them must not
-  // hide the rest of the room.
+  // Findings are files; a problem reading them must not hide the rest of
+  // the room.
   async function loadFiles() {
     try {
-      [findings, handoff] = await Promise.all([api.findings(id), api.handoff(id)]);
+      findings = await api.findings(id);
       filesError = '';
     } catch (e) {
       filesError = errorMessage(e);
     }
   }
-
-  // Agents update the handoff while they work: reread it while its tab
-  // is open. An unsaved edit is kept (see HandoffCard).
-  $effect(() => {
-    if (tab !== 'handoff') return;
-    const timer = setInterval(loadFiles, 10_000);
-    return () => clearInterval(timer);
-  });
 
   async function act(action: () => Promise<unknown>) {
     busy = true;
@@ -308,7 +298,7 @@
                 {/if}
               {/if}
               {#if tool?.supports_system_prompt}
-                <label class="check" title="Tells the agent, in its system prompt, to read and keep the room handoff, how to record findings and, when connected, how to read Azure DevOps work items">
+                <label class="check" title="Tells the agent, in its system prompt, to read and keep the room plan, how to record findings and, when connected, how to read Azure DevOps work items">
                   <input type="checkbox" bind:checked={agentInstructions} />
                   Atreon instructions
                 </label>
@@ -451,20 +441,14 @@
     {:else if tab === 'azure'}
       <AzureCard roomId={room.id} />
     {:else}
-      {#if filesError}<p class="error">Could not read the handoff: {filesError}</p>{/if}
-      {#if handoff}
-        <HandoffCard
-          {room}
-          current={handoff}
-          {findings}
-          {sessions}
-          {tools}
-          {tool}
-          {options}
-          canLaunch={room.state === 'ready' && !room.active_run}
-          onchange={loadFiles}
-        />
-      {/if}
+      <HandoffCard
+        {room}
+        {sessions}
+        {tools}
+        {tool}
+        {options}
+        canLaunch={room.state === 'ready' && !room.active_run}
+      />
     {/if}
   </div>
 

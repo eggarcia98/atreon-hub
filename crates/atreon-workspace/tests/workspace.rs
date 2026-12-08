@@ -219,13 +219,9 @@ fn single_repo_room_layout() {
     assert_eq!(mode(&private), 0o700);
     assert!(private.join("findings").is_dir());
     assert!(private.join("sessions").is_dir());
-    let handoff = private.join("handoff.json");
-    assert_eq!(mode(&handoff), 0o600);
-    let json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&handoff).unwrap()).unwrap();
-    assert_eq!(json["version"], 2);
-    assert_eq!(json["room_id"], 1);
-    assert_eq!(json["repositories"], serde_json::json!(["frontend"]));
+    // The plan is written by the room's agents, on its first change.
+    assert!(!private.join("plan.json").exists());
+    assert!(!private.join("handoff.json").exists());
 
     assert!(
         !git_ok(&room_dir, &["rev-parse", "--show-toplevel"]) || {
@@ -362,7 +358,7 @@ fn deleting_a_room_releases_it_and_frees_its_id_but_keeps_branches() {
     let wt = f.wt(id, "frontend");
     let branch = room.members[0].branch.clone();
     let private = f.ws().private_dir(id);
-    assert!(private.join("handoff.json").is_file());
+    assert!(private.join("findings").is_dir());
 
     // A dirty worktree blocks, and nothing changes.
     fs::write(wt.join("wip.txt"), "unsaved").unwrap();
@@ -773,7 +769,7 @@ fn release_lists_ignored_files_then_removes_and_keeps_history() {
     let fe_base = f.base_path("frontend");
     assert_eq!(git(&fe_base, &["rev-parse", "feat/t"]), room_commit);
     let private = f.ws().private_dir(id);
-    assert!(private.join("handoff.json").is_file(), ".atreon is kept");
+    assert!(private.join("findings").is_dir(), ".atreon is kept");
 
     // Released is final.
     assert!(f.ws().release_room(id).is_err());

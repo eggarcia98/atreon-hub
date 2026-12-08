@@ -7,7 +7,7 @@
   const KEY = 'atreon.cheatsheet.open';
   const items: { topic: string; ask: string; command: string }[] = [
     { topic: 'Plan', ask: 'Update the room plan with what you did', command: 'atreon plan' },
-    { topic: 'Handoff', ask: 'Update the handoff before you stop', command: 'atreon handoff' },
+    { topic: 'Next steps', ask: 'Leave the next steps in the plan before you stop', command: 'atreon plan next' },
     { topic: 'Findings', ask: 'Record this as a finding', command: 'atreon finding' },
     { topic: 'Azure DevOps', ask: 'Read the linked work item', command: 'atreon azure' },
   ];

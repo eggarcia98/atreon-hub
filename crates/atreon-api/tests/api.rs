@@ -707,6 +707,30 @@ async fn terminal_reconnect_shows_the_same_session() {
 }
 
 /// Launches through the API and returns the run, asserting success.
+/// Writes the room plan's summary and next steps, as an agent would with
+/// `atreon plan`.
+fn set_plan(server: &Server, room: u64, dir: &str, summary: &str, next: &[&str]) {
+    use atreon_findings::{PlanOp, RoomFiles};
+    RoomFiles::new(
+        atreon_core::RoomId::new(room).unwrap(),
+        server.tmp.path().join(format!("root/rooms/{dir}/.atreon")),
+    )
+    .apply_plan(
+        vec![
+            PlanOp::Overview {
+                summary: Some(summary.into()),
+                budget_hours: None,
+                assumptions: None,
+                scope_in: None,
+                scope_out: None,
+            },
+            PlanOp::NextSteps(next.iter().map(|s| s.to_string()).collect()),
+        ],
+        "agent:claude",
+    )
+    .unwrap();
+}
+
 async fn launch_body(server: &Server, room: u64, body: Value) -> Value {
     let (s, run) = server.post(&format!("/rooms/{room}/runs"), body).await;
     assert_eq!(s, 201, "{run}");
@@ -922,10 +946,8 @@ async fn findings_and_confirmed_handoff() {
     assert_eq!(s, 200, "{updated}");
     assert_eq!(updated["status"], "acknowledged");
 
-    // The handoff starts empty and cannot be previewed until filled in.
+    // The handoff comes from the plan: none until the plan is written.
     let handoff = format!("/rooms/{room}/handoff");
-    let (_, h) = server.get(&handoff).await;
-    assert_eq!(h["handoff"]["goal"], "");
     let preview = json!({"tool": "claude-code", "anchor": "frontend"});
     let (s, b) = server
         .post(&format!("{handoff}/preview"), preview.clone())
@@ -935,21 +957,7 @@ async fn findings_and_confirmed_handoff() {
         (409, Some("handoff_empty"))
     );
 
-    let edit = json!({"goal": "Fix login",
-        "next_steps": ["Write the test"], "finding_ids": [fid],
-        "source_session_id": null, "source_run_id": null,
-        "update": {"progress": "Found it", "decisions": ["Keep JWT"]}});
-    let mut unknown = edit.clone();
-    unknown["finding_ids"] = json!(["00000000-0000-4000-8000-000000000000"]);
-    assert_eq!(server.put(&handoff, unknown).await.0, 404);
-    let (s, saved) = server.put(&handoff, edit).await;
-    assert_eq!(s, 200, "{saved}");
-    assert_eq!(saved["handoff"]["repositories"], json!(["frontend"]));
-    assert_eq!(saved["handoff"]["updates"][0]["by"], "operator");
-    assert_eq!(
-        saved["handoff"]["updates"][0]["decisions"],
-        json!(["Keep JWT"])
-    );
+    set_plan(&server, room, "fix-login", "Fix login", &["Write the test"]);
 
     let shell = json!({"tool": "shell", "anchor": "frontend"});
     assert_eq!(
@@ -965,6 +973,10 @@ async fn findings_and_confirmed_handoff() {
     );
     assert!(
         text.contains("- [high bug, acknowledged] frontend: Token not refreshed"),
+        "{text}"
+    );
+    assert!(
+        text.contains("## Summary\n\nFix login\n") && text.contains("1. Write the test"),
         "{text}"
     );
 
@@ -992,7 +1004,7 @@ async fn findings_and_confirmed_handoff() {
         screen.contains("--append-system-prompt This session runs inside Atreon Hub"),
         "{screen}"
     );
-    assert!(screen.contains("handoff show"), "{screen}");
+    assert!(screen.contains("plan show"), "{screen}");
     assert!(
         screen.contains("/opt/aim/bin/atreon finding add"),
         "{screen}"
@@ -1053,7 +1065,7 @@ async fn findings_and_confirmed_handoff() {
     let (_, fetched) = server.get(&format!("/runs/{resumed_id}")).await;
     assert_eq!(fetched["session_run"], 2);
 
-    // Findings and the handoff survive close and release.
+    // Findings and the plan survive close and release.
     assert_eq!(
         server
             .post(&format!("/rooms/{room}/close"), json!({}))
@@ -1068,8 +1080,14 @@ async fn findings_and_confirmed_handoff() {
     assert!(!worktree.exists());
     let (_, list) = server.get(&findings).await;
     assert_eq!(list["findings"][0]["id"], fid.as_str());
-    let (_, h) = server.get(&handoff).await;
-    assert_eq!(h["handoff"]["goal"], "Fix login");
+    let (s, p) = server
+        .post(
+            &format!("{handoff}/preview"),
+            json!({"tool": "claude-code", "anchor": "frontend"}),
+        )
+        .await;
+    assert_eq!(s, 200, "{p}");
+    assert!(p["text"].as_str().unwrap().contains("Fix login"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1101,14 +1119,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
         )
         .await;
     let room = multi["id"].as_u64().unwrap();
-    let (s, _) = server
-        .put(
-            &format!("/rooms/{room}/handoff"),
-            json!({"goal": "Port the API", "next_steps": [],
-                   "finding_ids": [], "source_session_id": null, "source_run_id": null}),
-        )
-        .await;
-    assert_eq!(s, 200);
+    set_plan(&server, room, "both", "Port the API", &[]);
     let (s, preview) = server
         .post(
             &format!("/rooms/{room}/handoff/preview"),
@@ -1215,13 +1226,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
         .await;
     assert_eq!(s, 422, "{b}");
 
-    server
-        .put(
-            &format!("/rooms/{room}/handoff"),
-            json!({"goal": "Check it", "next_steps": [],
-                   "finding_ids": [], "source_session_id": null, "source_run_id": null}),
-        )
-        .await;
+    set_plan(&server, room, "both", "Check it", &[]);
     let (_, preview) = server
         .post(
             &format!("/rooms/{room}/handoff/preview"),

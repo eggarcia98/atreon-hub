@@ -1,4 +1,4 @@
-//! Text-field checks shared by findings and the handoff.
+//! Text-field checks shared by findings and the plan.
 
 /// A single line of at most `max` characters without control characters.
 pub(crate) fn check_single_line(field: &str, text: &str, max: usize) -> Result<(), String> {

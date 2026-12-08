@@ -1,13 +1,14 @@
 <script lang="ts">
+  // Starts an agent from the room plan. The handoff is not stored: the
+  // server generates it from the plan (summary, scope, progress, open
+  // questions, next steps, findings, recent log) and the operator confirms
+  // the exact text first.
   import {
     api,
     ApiError,
     errorMessage,
     newIdempotencyKey,
-    type Findings,
-    type HandoffEdit,
     type HandoffPreview,
-    type HandoffState,
     type LaunchOptions,
     type Session,
     type Room,
@@ -17,118 +18,25 @@
 
   let {
     room,
-    current,
-    findings,
     sessions,
     tools,
     tool,
     options,
     canLaunch,
-    onchange,
   }: {
     room: Room;
-    current: HandoffState;
-    findings: Findings;
     sessions: Session[];
     tools: Tool[];
     tool: Tool | undefined;
     options: LaunchOptions;
     canLaunch: boolean;
-    onchange: () => Promise<void>;
   } = $props();
-
-  type Draft = {
-    goal: string;
-    nextSteps: string;
-    /** A new log entry; empty when none is added. */
-    progress: string;
-    decisions: string;
-    findingIds: string[];
-    sourceSession: string;
-  };
-
-  function toDraft(s: HandoffState): Draft {
-    const h = s.handoff;
-    return {
-      goal: h?.goal ?? '',
-      progress: '',
-      decisions: '',
-      nextSteps: (h?.next_steps ?? []).join('\n'),
-      findingIds: [...(h?.finding_ids ?? [])],
-      sourceSession: h?.source_session_id ?? '',
-    };
-  }
-
-  const lines = (text: string) =>
-    text
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l !== '');
-
-  function toEdit(d: Draft): HandoffEdit {
-    const decisions = lines(d.decisions);
-    return {
-      goal: d.goal,
-      next_steps: lines(d.nextSteps),
-      finding_ids: d.findingIds,
-      source_session_id: d.sourceSession || null,
-      source_run_id: null,
-      update: d.progress.trim() || decisions.length ? { progress: d.progress, decisions } : null,
-    };
-  }
-
-  // The saved state the draft started from; reset when the server's
-  // handoff changes (after a save or reload).
-  // An agent may save while the operator edits: the edit is kept and the
-  // newer version is announced instead of replacing it.
-  let draft = $state<Draft>(toDraft({ handoff: null, error: null }));
-  let saved = $state('');
-  let changedMeanwhile = $state(false);
-  $effect(() => {
-    const fresh = JSON.stringify(toDraft(current));
-    if (fresh === saved) return;
-    if (saved !== '' && JSON.stringify(draft) !== saved) {
-      changedMeanwhile = true;
-      return;
-    }
-    saved = fresh;
-    draft = toDraft(current);
-    changedMeanwhile = false;
-  });
-  const dirty = $derived(JSON.stringify(draft) !== saved);
-  function takeLatest() {
-    saved = JSON.stringify(toDraft(current));
-    draft = toDraft(current);
-    changedMeanwhile = false;
-  }
-  const who = (by: string | null | undefined) =>
-    !by ? '' : by === 'operator' ? ' by you' : ` by ${by.replace(/^agent:?/, 'agent ').trim()}`;
 
   let error = $state('');
   let busy = $state(false);
   let preview = $state<HandoffPreview | null>(null);
   // Describe every room worktree (path, branch) and say they work together.
   let describeRepositories = $state(true);
-
-  async function save() {
-    busy = true;
-    error = '';
-    try {
-      await api.saveHandoff(room.id, toEdit(draft));
-      preview = null;
-      saved = '';
-      changedMeanwhile = false;
-    } catch (e) {
-      error = errorMessage(e);
-    } finally {
-      busy = false;
-      await onchange();
-    }
-  }
-
-  function toggleFinding(id: string, on: boolean) {
-    draft.findingIds = on ? [...draft.findingIds, id] : draft.findingIds.filter((x) => x !== id);
-  }
 
   // Where the handoff goes: a new session of the tool chosen in the Agent
   // card, or the latest session of any tool that can be resumed by its
@@ -187,125 +95,21 @@
       error = errorMessage(e);
       if (e instanceof ApiError && e.code === 'handoff_changed') preview = null;
       busy = false;
-      await onchange();
     }
   }
-
-  // Selected findings that are no longer valid stay listed so they can be
-  // removed.
-  const missing = $derived(
-    draft.findingIds.filter((id) => !findings.findings.some((f) => f.id === id)),
-  );
 </script>
 
 <div class="card">
   <h2>Handoff</h2>
   <p class="muted">
-    Shared context of the room. Agents read it before they start and keep it up to date with
-    <code>atreon handoff</code>; you can edit it here too. Progress and decisions form a log in time
-    order: each save can add an entry, and earlier entries are never changed.
+    A new session can start from the room plan. The hub writes its first message from the plan:
+    summary, scope, progress, work in progress, open questions, next steps, open findings and the
+    latest log. Agents keep the plan with <code>atreon plan</code>; the room docs show it in full.
   </p>
-  {#if current.error}
-    <p class="error">
-      {current.error}. Saving replaces the file with what is shown below.
-    </p>
-  {/if}
   {#if error}<p class="error">{error}</p>{/if}
-  {#if changedMeanwhile && current.handoff}
-    <p class="error">
-      The handoff was saved{who(current.handoff.updated_by)} while you were editing. Saving now
-      replaces the goal, next steps and findings with yours (the log is kept and your update is added).
-      <button onclick={takeLatest}>Show the latest and drop my changes</button>
-    </p>
-  {/if}
-
-  <div class="form">
-    <label>
-      Goal
-      <textarea bind:value={draft.goal} rows="2"></textarea>
-    </label>
-    <label>
-      Next steps (one per line)
-      <textarea bind:value={draft.nextSteps} rows="3"></textarea>
-    </label>
-    <div class="log">
-      <span class="legend">Updates (oldest first)</span>
-      {#if !current.handoff?.updates.length}
-        <p class="muted">No updates yet.</p>
-      {:else}
-        <ol>
-          {#each current.handoff.updates as u, i (i)}
-            <li>
-              <span class="muted">{new Date(u.at).toLocaleString()} · {who(u.by).replace(/^ by /, '')}</span>
-              {#if u.progress}<p>{u.progress}</p>{/if}
-              {#if u.decisions?.length}
-                <ul>
-                  {#each u.decisions as d, j (j)}<li>{d}</li>{/each}
-                </ul>
-              {/if}
-            </li>
-          {/each}
-        </ol>
-      {/if}
-    </div>
-    <div class="cols">
-      <label>
-        Add an update: progress
-        <textarea bind:value={draft.progress} rows="3"></textarea>
-      </label>
-      <label>
-        Decisions of this update (one per line)
-        <textarea bind:value={draft.decisions} rows="3"></textarea>
-      </label>
-    </div>
-    {#if findings.findings.length > 0 || missing.length > 0}
-      <fieldset>
-        <legend>Related findings</legend>
-        {#each findings.findings as f (f.id)}
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={draft.findingIds.includes(f.id)}
-              onchange={(e) => toggleFinding(f.id, e.currentTarget.checked)}
-            />
-            <span><span class="badge {f.severity}">{f.severity}</span> {f.repository}: {f.title}</span>
-          </label>
-        {/each}
-        {#each missing as id (id)}
-          <label class="check">
-            <input type="checkbox" checked onchange={() => toggleFinding(id, false)} />
-            <span class="error mono">{id} (no longer valid; uncheck to remove)</span>
-          </label>
-        {/each}
-      </fieldset>
-    {/if}
-    {#if sessions.length > 0}
-      <label>
-        Written from session (optional)
-        <select bind:value={draft.sourceSession}>
-          <option value="">—</option>
-          {#each sessions as s (s.id)}
-            <option value={s.id}>
-              {s.tool} in {s.anchor_repo}, {new Date(s.created_at).toLocaleString()}
-            </option>
-          {/each}
-        </select>
-      </label>
-    {/if}
-    <div class="row">
-      <button class="primary" disabled={busy || !dirty} onclick={save}>Save handoff</button>
-      {#if dirty}
-        <button disabled={busy} onclick={() => (draft = JSON.parse(saved))}>Discard changes</button>
-      {:else if current.handoff}
-        <span class="muted">
-          Saved {new Date(current.handoff.updated_at).toLocaleString()}{who(current.handoff.updated_by)}
-        </span>
-      {/if}
-    </div>
-  </div>
 
   <div class="launch">
-    <h3>Start from this handoff</h3>
+    <h3>Start from the plan</h3>
     {#if !canLaunch}
       <p class="muted">Agents can only start while the room is ready and has no active run.</p>
     {:else}
@@ -357,10 +161,10 @@
         </label>
       {/if}
       <button
-        disabled={busy || dirty || (!continuing && !tool?.supports_initial_prompt)}
+        disabled={busy || (!continuing && !tool?.supports_initial_prompt)}
         onclick={showPreview}
       >
-        {dirty ? 'Save first to preview' : 'Preview first message…'}
+        Preview first message…
       </button>
     {/if}
 
@@ -385,68 +189,6 @@
 </div>
 
 <style>
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .log {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .log .legend {
-    color: var(--ink-3);
-    font-size: var(--fs-sm);
-  }
-
-  .log ol {
-    list-style: none;
-    margin: 0;
-    padding: 0 0 0 10px;
-    border-left: 2px solid var(--line);
-    max-height: 320px;
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .log p {
-    margin: 2px 0 0;
-    white-space: pre-wrap;
-  }
-
-  .log ul {
-    margin: 2px 0 0;
-    padding-left: 18px;
-  }
-
-  .cols {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-
-  @media (max-width: 700px) {
-    .cols {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  fieldset {
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    padding: 8px 12px;
-  }
-
-  legend {
-    color: var(--ink-3);
-    font-size: var(--fs-sm);
-  }
-
   label.check {
     flex-direction: row;
     align-items: center;
@@ -464,9 +206,7 @@
   }
 
   .launch {
-    margin-top: 16px;
-    border-top: 1px solid var(--line);
-    padding-top: 12px;
+    margin-top: 12px;
   }
 
   h3 {

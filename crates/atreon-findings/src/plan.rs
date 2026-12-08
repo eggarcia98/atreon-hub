@@ -245,6 +245,9 @@ pub struct Plan {
     pub scope_in: Vec<String>,
     #[serde(default)]
     pub scope_out: Vec<String>,
+    /// What comes next, in order: where the next session starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next_steps: Vec<String>,
     #[serde(default)]
     pub sources: Vec<Source>,
     #[serde(default)]
@@ -274,6 +277,8 @@ pub enum PlanOp {
         scope_in: Option<Vec<String>>,
         scope_out: Option<Vec<String>>,
     },
+    /// Replaces the next steps; an empty list clears them.
+    NextSteps(Vec<String>),
     AddItem(Item),
     /// Unset fields are kept; lists given are replaced. A status change
     /// is logged, with `note` as its text.
@@ -421,6 +426,7 @@ impl Plan {
             assumptions: Vec::new(),
             scope_in: Vec::new(),
             scope_out: Vec::new(),
+            next_steps: Vec::new(),
             sources: Vec::new(),
             questions: Vec::new(),
             items: Vec::new(),
@@ -458,6 +464,7 @@ impl Plan {
             && self.questions.is_empty()
             && self.scope_in.is_empty()
             && self.scope_out.is_empty()
+            && self.next_steps.is_empty()
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {
@@ -562,6 +569,7 @@ impl Plan {
         check_list("assumptions", &self.assumptions)?;
         check_list("scope (in)", &self.scope_in)?;
         check_list("scope (out)", &self.scope_out)?;
+        check_list("next steps", &self.next_steps)?;
         if self.items.len() > MAX_ITEMS {
             return Err(format!("a plan has at most {MAX_ITEMS} items"));
         }
@@ -693,6 +701,9 @@ impl Plan {
                 if let Some(l) = scope_out {
                     self.scope_out = clean_list(l);
                 }
+            }
+            PlanOp::NextSteps(steps) => {
+                self.next_steps = clean_list(steps);
             }
             PlanOp::AddItem(mut item) => {
                 check_id("item ID", &item.id)?;
@@ -897,6 +908,12 @@ impl Plan {
                 for entry in list {
                     let _ = writeln!(out, "- {entry}");
                 }
+            }
+        }
+        if !self.next_steps.is_empty() {
+            section(&mut out, "Next steps");
+            for (n, step) in self.next_steps.iter().enumerate() {
+                let _ = writeln!(out, "{}. {step}", n + 1);
             }
         }
         let open: Vec<&Question> = self

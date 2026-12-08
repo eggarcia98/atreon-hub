@@ -139,9 +139,6 @@ impl From<FilesError> for ApiError {
             FilesError::InvalidFinding { .. } => {
                 Self::new(StatusCode::CONFLICT, "invalid_finding", message)
             }
-            FilesError::InvalidHandoff(_) | FilesError::MissingHandoff => {
-                Self::new(StatusCode::CONFLICT, "invalid_handoff", message)
-            }
             FilesError::InvalidPlan(_) => Self::new(StatusCode::CONFLICT, "invalid_plan", message),
             FilesError::Exists(_) => Self::conflict(message),
             FilesError::Io { .. } => Self::internal(message),

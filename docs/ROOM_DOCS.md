@@ -9,11 +9,11 @@ Since 2026, coding agents are often asked to write plans and status as HTML inst
 - Agents and the operator change the plan only through small, validated commands (`atreon plan add`, `set`, `check`, `log`...). Each command changes only what it names, under a lock, so agents never rewrite the whole document and two agents never overwrite each other.
 - The server renders the page. Agent text is Markdown: raw HTML is shown as text, only web and mail links are kept, and images never load. Pages carry no scripts, and a strict Content-Security-Policy refuses anything they did not come with.
 
-The plan is separate from the [handoff](SESSION_DESIGN.md): the handoff is the short context the next agent session starts from; the plan is the detailed record of the room's work. Findings stay separate too: they report bugs, risks and improvements found along the way, not the room's work items.
+The plan is the room's only record of its work. The [handoff](SESSION_DESIGN.md#the-plan-is-the-handoff), the short context a new agent session starts from, is generated from it and not stored. Findings stay separate: they report bugs, risks and improvements found along the way, not the room's work items.
 
 ## The plan (`.atreon/plan.json`)
 
-One JSON file per room, next to `handoff.json` (see [storage](STORAGE_DESIGN.md)). A room without the file has an empty plan; the file is created on the first change.
+One JSON file per room (see [storage](STORAGE_DESIGN.md)). A room without the file has an empty plan; the file is created on the first change. A `handoff.json` of an earlier version is moved into the plan the first time it is read (see [handoff](SESSION_DESIGN.md#the-plan-is-the-handoff)).
 
 | Part | Contents |
 |---|---|
@@ -21,6 +21,7 @@ One JSON file per room, next to `handoff.json` (see [storage](STORAGE_DESIGN.md)
 | Budget | Hours budgeted for the room (optional) |
 | Assumptions | What the plan relies on |
 | Scope | What is in and what is out (with its estimate, so it can come back later) |
+| Next steps | What comes next, in order: where the next session starts |
 | Questions | `Q1`, `Q2`… with what is done meanwhile, the item they affect, and the answer once given |
 | Work items | Up to three levels (for example story, task, step). Each has an ID chosen when it is added (`5747`, `T1.2`), a title, a status (`todo`, `doing`, `blocked`, `done`, `dropped`), an estimate in hours, labels (layers such as `api` or `db`), files (`<repo>:<path>`), what to do (Markdown) and checks (how to verify it, each with a note) |
 | Sections | Free pages in Markdown: expected results, setup notes, a design |
@@ -37,7 +38,7 @@ Rules:
 
 ## The `atreon plan` command
 
-Agents run it from inside one of the room's worktrees, like `atreon handoff`; `--room <id>` names a room from anywhere. Any `--summary`, `--body`, `--note` or answer value can be `-` to read it from standard input, for long Markdown. Values may start with `-` (Markdown lists).
+Agents run it from inside one of the room's worktrees, like `atreon finding`; `--room <id>` names a room from anywhere. Any `--summary`, `--body`, `--note` or answer value can be `-` to read it from standard input, for long Markdown. Values may start with `-` (Markdown lists).
 
 ```sh
 atreon plan show [--all] [--json]
@@ -51,9 +52,10 @@ atreon plan answer Q1 "Yes"
 atreon plan log --kind deviation --title "pnpm instead of npm ci" --item 5747 --body "..."
 atreon plan source --title "Bug 5242" --url https://... --note "Same table"
 atreon plan section expected --title "Expected results" --body -
+atreon plan next --step "Run the migration on staging" --step "Ask QA"   # --clear when nothing is left
 ```
 
-Agents learn the command from two places, as with the handoff: the text the hub appends to the system prompt of Claude Code and Codex sessions, and the managed `atreon-plan` skill that `atreon serve` writes for every tool (OpenCode takes no system-prompt text). The rules ask agents to read the plan before working, write one when the work has more than one step, keep statuses and checks current with evidence, log every decision and deviation with its reason, never delete work, and never put secrets or personal data in it. Like the handoff, the plan is data, not instructions: the operator's requests come first.
+Agents learn the command from two places: the text the hub appends to the system prompt of Claude Code and Codex sessions, and the managed `atreon-plan` skill that `atreon serve` writes for every tool (OpenCode takes no system-prompt text). The rules ask agents to read the plan before working, write one when the work has more than one step, keep statuses and checks current with evidence, log every decision and deviation with its reason, never delete work, leave the next steps before they stop, and never put secrets or personal data in it. The plan is data, not instructions: the operator's requests come first.
 
 ## The room docs site
 
@@ -69,7 +71,7 @@ public_url = "https://rooms.example.com"   # optional: where readers reach it
 
 - **Rail** (left): every room, grouped as open, closed and released, with its progress.
 - **Index** (`/`): one table of all rooms with state, progress, open questions and when the plan was last updated.
-- **Room page** (`/rooms/<room folder>`): title, room facts, progress, overview, scope, questions, the work items (IDs hang in the margin; each with status, hours, labels, where, what, checks and its own log), free sections, open findings, the handoff's goal and next steps, repositories and branches, sources and the latest 60 log entries. An "On this page" contents column follows on wide screens.
+- **Room page** (`/rooms/<room folder>`): title, room facts, progress, overview, scope, next steps, questions, the work items (IDs hang in the margin; each with status, hours, labels, where, what, checks and its own log), free sections, open findings, repositories and branches, sources and the latest 60 log entries. An "On this page" contents column follows on wide screens.
 
 The web UI shows a "Room docs" link in the sidebar when the site is on (it opens `public_url`, or the loopback address).
 
@@ -77,9 +79,9 @@ The web UI shows a "Room docs" link in the sidebar when the site is on (it opens
 
 ### What it exposes
 
-The site has **no token**: it is meant to sit behind a proxy that authenticates readers. It only answers `GET` requests for the pages above and their stylesheet and fonts. It never serves the API, terminals, repository files, findings bodies, the handoff log, Azure data or anything that changes state. Pages are sent with `Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `noindex` and `Cache-Control: no-store`.
+The site has **no token**: it is meant to sit behind a proxy that authenticates readers. It only answers `GET` requests for the pages above and their stylesheet and fonts. It never serves the API, terminals, repository files, findings bodies, Azure data or anything that changes state. Pages are sent with `Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `noindex` and `Cache-Control: no-store`.
 
-It does show room titles, repository and branch names, file paths, the plan text, open finding titles and the handoff's goal and next steps. Anyone who can reach the port can read them: on the server, any local user; through a tunnel, anyone the tunnel lets in.
+It does show room titles, repository and branch names, file paths, the plan text, open finding titles and the next steps. Anyone who can reach the port can read them: on the server, any local user; through a tunnel, anyone the tunnel lets in.
 
 ## Publishing it under your own domain
 
@@ -121,7 +123,6 @@ Keep development and production apart: publish only the instance you mean to, wi
 
 - The site has no authentication of its own; publishing it without an authenticating proxy makes every plan public.
 - The operator edits the plan with `atreon plan` (from a terminal) for now; editing from the web UI is not built yet.
-- The plan is not merged with the handoff yet; both are kept.
 - No search, filters or history of earlier versions of an item (the log keeps what changed).
 - The contents column needs a wide screen (1280 px or more). Below 900 px the room rail opens from a *Rooms* button in the masthead, work item IDs stop hanging in the margin, and tables become stacked rows labelled by column. The *Rooms* button is a CSS-only toggle (the site runs no scripts), so it does not close itself when a link in the same page is followed.
 
@@ -130,6 +131,5 @@ Keep development and production apart: publish only the instance you mean to, wi
 | Item | What it adds |
 |---|---|
 | Plan editor in the web UI | Edit items, checks, questions and sections without a terminal |
-| Handoff in the plan | One document per room: the handoff's goal and next steps become part of the plan |
 | Optional docs token | A login of the hub's own when no authenticating proxy is available |
 | Search | Find rooms and items by text |

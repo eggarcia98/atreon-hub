@@ -156,7 +156,6 @@ async fn room(State(state): State<AppState>, Path(dir): Path<String>) -> Respons
         let files = ws.room_files(record.id);
         let members: Vec<_> = record.members.iter().map(|m| m.repo_id.clone()).collect();
         let detail = RoomDetail {
-            handoff: files.handoff().ok(),
             findings: files
                 .findings(&members)
                 .unwrap_or_default()

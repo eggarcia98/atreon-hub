@@ -2,7 +2,6 @@
 
 mod azure;
 mod finding;
-mod handoff;
 mod instance;
 mod plan;
 mod repo;
@@ -45,9 +44,6 @@ enum Command {
     /// Record or list room findings (also used by agents).
     #[command(subcommand)]
     Finding(finding::FindingCommand),
-    /// Read or update the room's handoff (also used by agents).
-    #[command(subcommand)]
-    Handoff(handoff::HandoffCommand),
     /// Read or update the room's plan, shown on the room docs site (also
     /// used by agents).
     Plan(plan::PlanArgs),
@@ -200,7 +196,7 @@ enum RoomCommand {
         id: u64,
     },
     /// Check, and with --confirm perform, deletion of a room: its
-    /// worktrees (after the release checks), directory (findings, handoff,
+    /// worktrees (after the release checks), directory (findings, plan,
     /// logs) and history. Branches are kept; the ID becomes free.
     Delete {
         #[arg(long)]
@@ -257,7 +253,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
         Command::Room(cmd) => room::run(&mut open_workspace(&config)?, cmd),
         Command::Finding(cmd) => finding::run(&config, cmd),
-        Command::Handoff(cmd) => handoff::run(&config, cmd),
         Command::Plan(args) => plan::run(&config, args),
         Command::Azure(cmd) => azure::run(&config, cmd),
     }

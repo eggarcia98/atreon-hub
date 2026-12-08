@@ -82,8 +82,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | `POST /rooms/{id}/console` | Open the room's console (a shell in the worktree `anchor`, beside the agent run), with an idempotency key; one per room |
 | `GET, POST /rooms/{id}/findings` | Valid findings plus invalid files with reasons; create a finding (`origin: operator`) |
 | `POST /rooms/{id}/findings/{finding}/status` | Change a finding's status |
-| `GET, PUT /rooms/{id}/handoff` | Read (or report as invalid) and replace `handoff.json` |
-| `POST /rooms/{id}/handoff/preview` | The exact first message a new session would receive for a tool, anchor and scope |
+| `POST /rooms/{id}/handoff/preview` | The exact first message, generated from the room plan, that a new session (or the session given) would receive for a tool, anchor and scope |
 | `GET /runs/{id}`, `POST /runs/{id}/stop` | Inspect and stop a run |
 | `GET /runs/{id}/terminal` | Terminal WebSocket (protocol documented in `crates/atreon-api/src/terminal.rs`) |
 

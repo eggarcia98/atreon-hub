@@ -5,8 +5,7 @@ use std::fmt::Write as _;
 
 use atreon_core::RoomState;
 use atreon_findings::{
-    Finding, FindingStatus, Handoff, Item, ItemStatus, LogEntry, LogKind, Plan, Progress,
-    QuestionStatus,
+    Finding, FindingStatus, Item, ItemStatus, LogEntry, LogKind, Plan, Progress, QuestionStatus,
 };
 use atreon_store::RoomRecord;
 use time::OffsetDateTime;
@@ -52,7 +51,6 @@ impl RoomSummary {
 
 /// Everything a room page shows besides the rail.
 pub(crate) struct RoomDetail {
-    pub handoff: Option<Handoff>,
     pub findings: Vec<Finding>,
 }
 
@@ -636,6 +634,14 @@ pub(crate) fn room(
             }
             m.push_str("</div></section>");
         }
+        if !plan.next_steps.is_empty() {
+            toc.add("next", "Next steps", 1);
+            m.push_str("<section id=\"next\"><h2>Next steps</h2><p class=\"muted\">Where the next agent session starts.</p><ol>");
+            for step in &plan.next_steps {
+                let _ = write!(m, "<li>{}</li>", esc(step));
+            }
+            m.push_str("</ol></section>");
+        }
         if !plan.questions.is_empty() {
             let open: Vec<_> = plan
                 .questions
@@ -751,28 +757,6 @@ pub(crate) fn room(
             );
         }
         m.push_str("</tbody></table></div></section>");
-    }
-
-    if let Some(h) = &detail.handoff
-        && (!h.goal.is_empty() || !h.next_steps.is_empty())
-    {
-        toc.add("handoff", "Handoff", 1);
-        m.push_str("<section id=\"handoff\"><h2>Handoff</h2><p class=\"muted\">What the next agent session starts from.</p>");
-        if !h.goal.is_empty() {
-            let _ = write!(
-                m,
-                "<h3>Goal</h3><div class=\"md\">{}</div>",
-                markdown::render(&h.goal)
-            );
-        }
-        if !h.next_steps.is_empty() {
-            m.push_str("<h3>Next steps</h3><ol>");
-            for s in &h.next_steps {
-                let _ = write!(m, "<li>{}</li>", esc(s));
-            }
-            m.push_str("</ol>");
-        }
-        m.push_str("</section>");
     }
 
     toc.add("repositories", "Repositories", 1);

@@ -17,7 +17,7 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
 - **Agents and skills.** See which agents are installed and signed in, sign them in from the browser, and manage the global skills each agent can see.
 - **Azure DevOps.** Link an epic, story, bug or task to a room with its child items, let agents read work items on request, and post HTML progress comments after you approve them. See [integrations](docs/INTEGRATIONS.md).
 - **Findings.** Record bugs, security notes and improvements per room, from the UI or by asking an agent, as plain Markdown files next to the work.
-- **Handoff.** Each room keeps a shared context (goal, progress, decisions, next steps): agents read it before they start and keep it up to date with `atreon handoff`, progress is kept as a log in time order, and you can edit it or send it as the reviewed first message of a new session.
+- **Plan and handoff.** Each room keeps one plan (summary, scope, work items, questions, decisions, next steps and a log): agents read it before they start and keep it up to date with `atreon plan`, the room docs site shows it, and a new session can start from a handoff generated from it, after you review the exact first message.
 - **Room plans and docs.** Each room keeps a detailed plan (scope, work items with status, estimates, files and checks, open questions, decisions and a log) that agents keep current with `atreon plan`. A read-only docs site lists every room with its progress and renders each plan as documentation; publish it under your own domain behind Cloudflare Tunnel and Access. See [room docs](docs/ROOM_DOCS.md).
 - **Safe cleanup.** Removing worktrees, or deleting a whole room, is checked first: uncommitted changes, unfinished merges and locked worktrees block it, and branches are always kept.
 - **Isolated instances.** Run production and development side by side, each with its own data, port, token and service.
@@ -77,7 +77,7 @@ atreon --config ~/.config/atreon/prod.toml instance token
 1. **Repositories:** clone the repositories you work on into the catalog.
 2. **Rooms:** create a room, pick its repositories and base branches; Atreon creates one worktree per repository.
 3. **Agents:** start Claude Code, Codex or OpenCode in the room and work in the live terminal. Leave and come back at any time.
-4. **Findings and handoff:** record what you find, and prepare the context for the next session.
+4. **Findings and plan:** record what you find, and keep the plan the next session starts from.
 5. **Close and release:** close the room when done, then remove its worktrees after the safety checks.
 
 The `atreon` command line covers the same operations (`atreon repo`, `atreon room`, `atreon finding`) for scripting.
@@ -101,7 +101,7 @@ pnpm web:dev                    # UI dev server, proxied to a development instan
 | `crates/atreon-instance` | Instance config, root validation, instance lock |
 | `crates/atreon-store` | SQLite schema, migrations, operation journal, backup |
 | `crates/atreon-workspace` | Git clones, room worktrees, release checks, reconciliation |
-| `crates/atreon-findings` | Finding files and `handoff.json` |
+| `crates/atreon-findings` | Finding files, `plan.json` and the handoff generated from it |
 | `crates/atreon-runtime` | Terminal supervisor, terminal emulator, control lease |
 | `crates/atreon-adapters` | Claude Code, Codex, OpenCode and shell launch rules |
 | `crates/atreon-api` | HTTP API, token auth, terminal WebSocket |

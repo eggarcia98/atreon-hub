@@ -322,8 +322,9 @@ pub(crate) struct Launch {
     /// Tell the agent how to record findings (default true).
     #[serde(default = "default_true")]
     pub agent_instructions: bool,
-    /// Start from the handoff: the exact text the operator confirmed, as
-    /// returned by the preview. Refused if the handoff changed since.
+    /// Start from the handoff generated from the room plan: the exact text
+    /// the operator confirmed, as returned by the preview. Refused if it
+    /// changed since.
     #[serde(default)]
     pub handoff_prompt: Option<String>,
     /// The `describe_repositories` choice the handoff preview was made with.
@@ -543,13 +544,6 @@ pub(crate) struct CreateFinding {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetFindingStatus {
     pub status: String,
-}
-
-/// `handoff` is `null` when the file is invalid; `error` says why.
-#[derive(Serialize)]
-pub(crate) struct HandoffDto {
-    pub handoff: Option<atreon_findings::Handoff>,
-    pub error: Option<String>,
 }
 
 #[derive(Serialize)]

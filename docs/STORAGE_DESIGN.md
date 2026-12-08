@@ -17,7 +17,6 @@ All paths below are relative to one explicitly configured, instance-specific man
       .atreon/
         findings/
         sessions/
-        handoff.json
         plan.json                     # room plan and log (optional)
         azure.json                    # linked work items (optional)
         uploads/                      # sent to agents from terminals (optional)
@@ -29,7 +28,6 @@ All paths below are relative to one explicitly configured, instance-specific man
       .atreon/
         findings/
         sessions/
-        handoff.json
 ```
 
 A room's folder is named when the room is created and never changes, even if the title does: the title in kebab case (accents folded, at most 60 characters), with the ID in front when it was chosen (`500-payment-outage`, like the default branch). The name is stored with the room (`rooms.dir`); nothing parses it. If another room or anything on disk already has the name, `-2`, `-3`… is added; a title without letters or digits, or a name shaped like `room-<n>`, gives `room-<id>`. Rooms created before folder names existed keep `room-<id>`: renaming a folder would break its Git worktrees and the provider sessions, which are tied to the directory path.
@@ -47,8 +45,8 @@ A *linked worktree* is an extra working directory of an existing repository, cre
 | Git | Files, refs, commits and registered worktrees |
 | `.atreon/findings/` | Canonical finding documents; no second copy in SQLite |
 | `.atreon/sessions/` | Per-run terminal output logs; not a copy of the provider conversation |
-| `.atreon/handoff.json` | Shared cross-agent context, kept by the room's agents (`atreon handoff update`) and the operator: the current goal and next steps, and a chronological log of updates that is only appended to. `.atreon/.handoff.lock` serializes saves. Not an execution queue |
-| `.atreon/plan.json` | The room's plan: scope, work items with status and checks, questions, sources, free sections and an append-only log, kept by agents and the operator with `atreon plan`; `.atreon/.plan.lock` serializes saves. Rendered by the room docs site; see [room docs](ROOM_DOCS.md) |
+| `.atreon/plan.json` | The room's only record of its work: scope, work items with status and checks, questions, next steps, sources, free sections and an append-only log, kept by agents and the operator with `atreon plan`; `.atreon/.plan.lock` serializes saves. Rendered by the room docs site, and the source of the handoff a new session starts from; see [room docs](ROOM_DOCS.md) and [handoff](SESSION_DESIGN.md#the-plan-is-the-handoff). Not an execution queue |
+| `.atreon/handoff.migrated-*.json` | A `handoff.json` of an earlier version, kept after it was moved into the plan (`handoff.invalid-*.json` when it could not be read). Never deleted by the server |
 | `.atreon/azure.json` | Snapshot of the room's linked Azure DevOps work items; refreshed on request, never kept in sync |
 | `.atreon/discarded/` | Copies of files the operator rejected in the Changes panel, taken just before Git restored them: `<UTC time>-<random>-<repo>/<path in the worktree>`. Kept with the room, never deleted by the server |
 | `.atreon/uploads/` | What the operator sent to the room's agents from a terminal: pasted images in `screenshots/` (`<UTC time>-<random>-screenshot.<ext>`) and dropped or pasted files in `files/` (`<UTC time>-<random>-<name>`), one new file each, 0600; kept with the room, never deleted by the server |
@@ -127,7 +125,7 @@ Files that fail validation (for example, edited by hand, named differently from 
 
 ## Durability and privacy
 
-Create a versioned `handoff.json` for every room. Write room files with owner-only permissions (`0600`, directories `0700`) and replace whole documents atomically: write a temporary file in the same directory, flush it, then rename it over the original. Serialize concurrent writes per room. Do not put secrets in findings, handoff text or logs.
+Write room files with owner-only permissions (`0600`, directories `0700`) and replace whole documents atomically: write a temporary file in the same directory, flush it, then rename it over the original. Serialize concurrent writes per room. Do not put secrets in findings, plans, handoff text or logs.
 
 Back up SQLite with its online backup API, not by copying the live file. Back up room-private files and Git clones alongside it. Losing SQLite does not delete worktrees or findings but loses room relationships and history. After a restore, never use outdated records to delete files.
 

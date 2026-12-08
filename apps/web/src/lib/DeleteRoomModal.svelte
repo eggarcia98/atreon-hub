@@ -79,7 +79,7 @@
           {/each}
         </li>
       {/if}
-      <li>{plural(plan.findings, 'finding')}, the handoff and the terminal logs</li>
+      <li>{plural(plan.findings, 'finding')}, the plan and the terminal logs</li>
       <li>{plural(plan.sessions, 'session')} and {plural(plan.runs, 'run')} from the history</li>
     </ul>
     <h3>Kept</h3>

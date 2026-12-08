@@ -121,3 +121,12 @@ pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Option<ReadOutcome
         Err(_) => ReadOutcome::NotUtf8,
     }))
 }
+
+/// Whether `path` exists, without following a final link.
+pub(crate) fn exists_no_follow(path: &Path) -> Result<bool, FilesError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(FilesError::io(path, e)),
+    }
+}

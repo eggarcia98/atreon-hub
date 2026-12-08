@@ -1,4 +1,4 @@
-//! Markdown from plans, handoffs and findings, rendered so nothing an
+//! Markdown from plans and findings, rendered so nothing an
 //! agent wrote can run or load anything in the reader's browser.
 //!
 //! - Raw HTML is shown as text.

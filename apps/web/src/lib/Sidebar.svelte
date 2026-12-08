@@ -166,7 +166,7 @@
     <span class="side">
       <button
         class="settings"
-        title="Room settings: agents, conversations, findings, handoff"
+        title="Room settings: agents, conversations, findings, handoff from the plan"
         aria-label="Settings of room #{t.id}"
         onclick={() => openRoom(t.id)}
       >

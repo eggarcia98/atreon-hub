@@ -67,10 +67,6 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             post(findings::set_finding_status),
         )
         .route(
-            "/rooms/{id}/handoff",
-            get(findings::get_handoff).put(findings::save_handoff),
-        )
-        .route(
             "/rooms/{id}/handoff/preview",
             post(findings::preview_handoff),
         )
@@ -826,8 +822,8 @@ fn launch_blocking(
         }
     };
 
-    // Lets `atreon finding` and `atreon handoff` find this instance from
-    // the agent, and record which tool saved the handoff.
+    // Lets `atreon finding` and `atreon plan` find this instance from the
+    // agent, and record which tool saved a plan change.
     if let Some(cli) = &inner.tools.agent_cli {
         command
             .env
