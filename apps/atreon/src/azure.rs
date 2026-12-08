@@ -12,10 +12,9 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use atreon_azure::{Client, RoomLinks, Settings, Snapshot, WorkItem, html_to_text, summary};
 use atreon_core::RoomId;
-use atreon_instance::ManagedRoot;
 use clap::Subcommand;
 
-use crate::finding::{locate, open, room_record};
+use crate::finding::{locate, open, private_dir, room_record};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum AzureCommand {
@@ -92,7 +91,7 @@ pub(crate) fn run(config: &Path, cmd: AzureCommand) -> Result<ExitCode> {
             None => {
                 let cwd =
                     std::env::current_dir().context("could not read the current directory")?;
-                locate(&root.rooms_dir(), &cwd)?.0
+                locate(&store, &root.rooms_dir(), &cwd)?.0
             }
         };
         room_record(&store, room)?;
@@ -149,7 +148,7 @@ pub(crate) fn run(config: &Path, cmd: AzureCommand) -> Result<ExitCode> {
         }
         AzureCommand::Link { id, tree, room } => {
             let room = room_of(room)?;
-            let dir = private_dir(&root, room);
+            let dir = private_dir(&root, &store, room)?;
             let mut links = RoomLinks::load(&dir)?;
             let snapshot =
                 Snapshot::fetch(&client, &settings.organization, &settings.project, id, tree)?;
@@ -164,7 +163,7 @@ pub(crate) fn run(config: &Path, cmd: AzureCommand) -> Result<ExitCode> {
         }
         AzureCommand::Refresh { id, room } => {
             let room = room_of(room)?;
-            let dir = private_dir(&root, room);
+            let dir = private_dir(&root, &store, room)?;
             let mut links = RoomLinks::load(&dir)?;
             let roots: Vec<(u32, bool)> = match id {
                 Some(id) => {
@@ -188,7 +187,7 @@ pub(crate) fn run(config: &Path, cmd: AzureCommand) -> Result<ExitCode> {
         }
         AzureCommand::Show { room } => {
             let room = room_of(room)?;
-            let links = RoomLinks::load(&private_dir(&root, room))?;
+            let links = RoomLinks::load(&private_dir(&root, &store, room)?)?;
             if links.links.is_empty() {
                 println!("Room {room} has no linked work item.");
             }
@@ -222,7 +221,7 @@ pub(crate) fn run(config: &Path, cmd: AzureCommand) -> Result<ExitCode> {
         }
         AzureCommand::Unlink { id, all, room } => {
             let room = room_of(room)?;
-            let dir = private_dir(&root, room);
+            let dir = private_dir(&root, &store, room)?;
             let mut links = RoomLinks::load(&dir)?;
             match id {
                 Some(id) if !all => {
@@ -262,10 +261,6 @@ pub(crate) fn run(config: &Path, cmd: AzureCommand) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
-}
-
-fn private_dir(root: &ManagedRoot, room: RoomId) -> PathBuf {
-    root.rooms_dir().join(room.dir_name()).join(".atreon")
 }
 
 fn line(item: &WorkItem) -> String {

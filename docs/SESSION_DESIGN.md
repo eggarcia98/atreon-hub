@@ -24,7 +24,7 @@ If any step fails, keep what was created, record it, and mark the room `provisio
 
 1. On an explicit launch or resume, validate the room state, the adapter, the scope and the [anchor worktree](AGENT_ADAPTERS.md).
 2. Record the run (ID, session, tool, version, anchor, extra directories) before starting the process. Each launch request carries an *idempotency key*, a client-generated unique value. A repeated request with the same key returns the existing run instead of starting a second process, which protects against double clicks and network retries.
-3. The supervisor starts the tool in a new PTY and process group. It refuses any working directory other than the anchor's room worktree (`rooms/room-<id>/<anchor>`), and records the run in the same database transaction that confirms the room is `ready` and has no other unfinished run of the same kind (agent or console).
+3. The supervisor starts the tool in a new PTY and process group. It refuses any working directory other than the anchor's room worktree (`rooms/<room folder>/<anchor>`), and records the run in the same database transaction that confirms the room is `ready` and has no other unfinished run of the same kind (agent or console).
 4. Raw terminal output is appended to `.atreon/sessions/<session-id>/<run-id>/output.log` (size-capped) and the exit status is recorded when the process ends.
 5. **Stop** is explicit: send `SIGTERM` to the run's process group, wait a fixed grace period, then send `SIGKILL`. Closing a client or tunnel is never Stop.
 

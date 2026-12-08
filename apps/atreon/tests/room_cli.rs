@@ -104,7 +104,7 @@ fn clone_create_close_release_flow() {
         "the default branch is used: {out}"
     );
     assert!(out.contains("state:   ready"), "{out}");
-    let wt = root.join("rooms/room-1/frontend");
+    let wt = root.join("rooms/fix-login/frontend");
     assert!(wt.join(".git").is_file());
 
     // Release is refused while the room is ready.
@@ -132,7 +132,7 @@ fn clone_create_close_release_flow() {
     let done = ok(run(&config, &["room", "release", "--id", "1", "--confirm"]));
     assert!(done.contains("released"), "{done}");
     assert!(!wt.exists());
-    assert!(root.join("rooms/room-1/.atreon/handoff.json").is_file());
+    assert!(root.join("rooms/fix-login/.atreon/handoff.json").is_file());
     assert!(ok(run(&config, &["room", "list"])).contains("released"));
 }
 

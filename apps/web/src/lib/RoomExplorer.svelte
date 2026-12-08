@@ -10,7 +10,7 @@
 
   let { room }: { room: Room } = $props();
 
-  // `<rooms>/room-<id>`: the folder holding the room's worktrees and .atreon.
+  // `<rooms>/<room folder>`: the folder holding the room's worktrees and .atreon.
   const root = $derived(room.members[0]?.path.replace(/\/[^/]+\/?$/, '') ?? '');
 
   let folders = $state<Record<string, Folder>>({});

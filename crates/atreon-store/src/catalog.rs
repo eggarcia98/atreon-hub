@@ -32,6 +32,9 @@ pub struct RepositoryRecord {
 pub struct RoomRecord {
     pub id: RoomId,
     pub title: String,
+    /// The room's folder under `<root>/rooms`: named after the title for
+    /// new rooms, `room-<id>` for older ones. Never changes.
+    pub dir: String,
     pub kind: RoomKind,
     pub state: RoomState,
     pub last_error: Option<String>,
@@ -61,6 +64,8 @@ pub struct NewRoom<'a> {
     /// The branch every worktree gets; `kind.default_branch(title, id)`
     /// when `None`.
     pub branch: Option<&'a str>,
+    /// The room's folder name; `room-<id>` when `None`.
+    pub dir: Option<&'a str>,
 }
 
 impl<'a> NewRoom<'a> {
@@ -71,6 +76,7 @@ impl<'a> NewRoom<'a> {
             title,
             kind: RoomKind::Feature,
             branch: None,
+            dir: None,
         }
     }
 }
@@ -367,6 +373,11 @@ impl Store {
             ],
         )?;
         let id = room_id(tx.last_insert_rowid())?;
+        let dir = room.dir.map_or_else(|| id.dir_name(), str::to_owned);
+        tx.execute(
+            "UPDATE rooms SET dir = ?2 WHERE id = ?1",
+            params![room_param(id), dir],
+        )?;
         let branch = match room.branch {
             Some(branch) => branch.to_owned(),
             // The ID is part of the name only when it was chosen, or when
@@ -447,7 +458,7 @@ impl Store {
         let raw = self
             .conn
             .query_row(
-                "SELECT id, title, state, last_error, created_at, updated_at, kind \
+                "SELECT id, title, state, last_error, created_at, updated_at, kind, dir \
                  FROM rooms WHERE id = ?1",
                 [room_param(id)],
                 |r| {
@@ -459,17 +470,19 @@ impl Store {
                         r.get::<_, String>(4)?,
                         r.get::<_, String>(5)?,
                         r.get::<_, String>(6)?,
+                        r.get::<_, Option<String>>(7)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, title, state, last_error, created_at, updated_at, kind)) = raw else {
+        let Some((id, title, state, last_error, created_at, updated_at, kind, dir)) = raw else {
             return Ok(None);
         };
         let id = room_id(id)?;
         Ok(Some(RoomRecord {
             id,
             title,
+            dir: dir.unwrap_or_else(|| id.dir_name()),
             kind: parse(kind)?,
             state: parse(state)?,
             last_error,
@@ -477,6 +490,28 @@ impl Store {
             updated_at,
             members: self.members(id)?,
         }))
+    }
+
+    /// The room whose folder is `dir`, if any.
+    pub fn room_by_dir(&self, dir: &str) -> Result<Option<RoomId>, StoreError> {
+        let id: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM rooms WHERE dir = ?1", [dir], |r| r.get(0))
+            .optional()?;
+        id.map(room_id).transpose()
+    }
+
+    /// The folder name of a room; `room-<id>` when the room is unknown.
+    pub fn room_dir_name(&self, id: RoomId) -> Result<String, StoreError> {
+        let dir: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT dir FROM rooms WHERE id = ?1",
+                [room_param(id)],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(dir.flatten().unwrap_or_else(|| id.dir_name()))
     }
 
     /// Returns all rooms, newest first.

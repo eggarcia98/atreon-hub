@@ -23,7 +23,10 @@ pub use runs::{BeginRun, NewRun, RunEnd, RunRecord, SessionRecord};
 
 /// Ordered schema migrations. Never edit or reorder an applied entry; append
 /// a new file instead.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_schema.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_schema.sql"),
+    include_str!("../migrations/0002_room_dir.sql"),
+];
 
 /// Errors raised by the store.
 #[derive(Debug, thiserror::Error)]
@@ -291,6 +294,23 @@ mod tests {
             store.schema_version().unwrap(),
             Store::supported_schema_version()
         );
+    }
+
+    #[test]
+    fn older_rooms_keep_their_room_id_folder() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute(
+            "INSERT INTO rooms (id, title, state, created_at, updated_at) \
+             VALUES (7, 'Fix login', 'ready', 'now', 'now')",
+            [],
+        )
+        .unwrap();
+        let store = Store::configure(conn).unwrap();
+        let room = atreon_core::RoomId::new(7).unwrap();
+        assert_eq!(store.room(room).unwrap().unwrap().dir, "room-7");
+        assert_eq!(store.room_by_dir("room-7").unwrap(), Some(room));
     }
 
     #[test]

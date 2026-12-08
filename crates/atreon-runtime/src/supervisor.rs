@@ -363,7 +363,7 @@ impl Supervisor {
             .inner
             .root
             .rooms_dir()
-            .join(req.room.dir_name())
+            .join(self.inner.store().room_dir_name(req.room)?)
             .join(req.anchor.as_str());
         if req.cwd != expected || !req.cwd.is_dir() {
             return bad(format!(
@@ -424,7 +424,7 @@ impl Supervisor {
             .inner
             .root
             .rooms_dir()
-            .join(req.room.dir_name())
+            .join(self.inner.store().room_dir_name(req.room)?)
             .join(".atreon/sessions")
             .join(session_id.to_string())
             .join(run_id.to_string());

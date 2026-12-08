@@ -321,6 +321,26 @@ impl RoomKind {
     }
 }
 
+/// The folder name of a new room under `<root>/rooms`: the title in kebab
+/// case, with the ID in front when it was chosen (a work item number, for
+/// example), as in the default branch: `fix-login` or `500-fix-login`.
+/// `None` when the title has no letters or digits; the room then keeps
+/// `room-<id>`. A name shaped like `room-<n>` is left to that fallback.
+pub fn room_dir_slug(title: &str, id: Option<crate::RoomId>) -> Option<String> {
+    let slug = branch_slug(title);
+    if slug.is_empty() {
+        return None;
+    }
+    let name = match id {
+        Some(id) => format!("{id}-{slug}"),
+        None => slug,
+    };
+    let legacy = name
+        .strip_prefix("room-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    Some(if legacy { format!("{name}-room") } else { name })
+}
+
 /// Maximum length of the generated part of a branch name.
 const MAX_SLUG: usize = 60;
 
@@ -544,5 +564,29 @@ mod tests {
         assert!("release_blocked".parse::<RoomState>().is_err());
         assert_eq!("interrupted".parse::<RunState>(), Ok(RunState::Interrupted));
         assert!("uncertain".parse::<RunState>().is_err());
+    }
+
+    #[test]
+    fn room_folders_follow_the_title() {
+        let id = crate::RoomId::new(500).ok();
+        assert_eq!(
+            room_dir_slug("Fix login", None).as_deref(),
+            Some("fix-login")
+        );
+        assert_eq!(
+            room_dir_slug("Fix login", id).as_deref(),
+            Some("500-fix-login")
+        );
+        assert_eq!(
+            room_dir_slug("Añadir menú", None).as_deref(),
+            Some("anadir-menu")
+        );
+        assert_eq!(room_dir_slug("!!!", id), None);
+        // Never the shape of an older `room-<id>` folder.
+        assert_eq!(
+            room_dir_slug("Room 3", None).as_deref(),
+            Some("room-3-room")
+        );
+        assert_eq!(room_dir_slug("Room 3b", None).as_deref(), Some("room-3b"));
     }
 }

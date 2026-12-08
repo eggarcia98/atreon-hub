@@ -501,6 +501,34 @@ fn failure_on_second_of_three_repos_is_recoverable() {
 }
 
 #[test]
+fn room_folders_are_named_after_the_title_and_never_reused() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let rooms = f.tmp.path().join("root/rooms");
+    // A folder on disk that is not a room is left alone.
+    fs::create_dir(rooms.join("fix-login")).unwrap();
+    let ws = f.ws();
+    let first = ws
+        .create_room("Fix login", &[member("frontend", "main")])
+        .unwrap();
+    assert_eq!(first.dir, "fix-login-2");
+    assert!(rooms.join("fix-login-2/frontend/.git").is_file());
+    assert_eq!(ws.room_by_dir("fix-login-2").unwrap(), Some(first.id));
+    assert_eq!(ws.room_by_dir("fix-login").unwrap(), None);
+    let second = ws
+        .create_room_with(
+            &RoomRequest {
+                branch: Some("feat/fix-login-again".into()),
+                ..RoomRequest::titled("Fix login")
+            },
+            &[member("frontend", "main")],
+        )
+        .unwrap();
+    assert_eq!(second.dir, "fix-login-3");
+    assert_eq!(ws.room_dir(second.id), rooms.join("fix-login-3"));
+}
+
+#[test]
 fn unexpected_room_directory_is_not_adopted() {
     let mut f = Fixture::new();
     f.add_repo("frontend");
@@ -508,9 +536,10 @@ fn unexpected_room_directory_is_not_adopted() {
     fs::create_dir(&stray).unwrap();
     fs::write(stray.join("keep.txt"), "operator data").unwrap();
 
+    // A title without letters or digits falls back to `room-<id>`.
     let err = f
         .ws()
-        .create_room("t", &[member("frontend", "main")])
+        .create_room("!!!", &[member("frontend", "main")])
         .unwrap_err();
     assert!(
         err.to_string().contains("unexpected existing path"),

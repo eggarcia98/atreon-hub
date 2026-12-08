@@ -45,7 +45,7 @@ One developer at a desk in daylight, often for hours, switching between a few ro
 
 ```text
 ┌─────────────────────────────────────────┬┬──────────────────────────────────────┐
-│ ← ⌂ [/srv/atreon/rooms/room-7/frontend] ☰ ▦ ↓ ⟳ ││ ▤ …/room-7/frontend/src/app.ts ● Save │
+│ ← ⌂ [/srv/atreon/rooms/fix-login/frontend] ☰ ▦ ↓ ⟳ ││ ▤ …/fix-login/frontend/src/app.ts ● Save │
 ├─────────────────────────────────────────┤├──────────────────────────────────────┤
 │  ▭        ▭        ▤                    ││  1  import { … }                     │
 │  src      docs     README.md            ││  2                                   │

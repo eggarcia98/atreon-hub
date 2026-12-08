@@ -698,11 +698,8 @@ fn locate(inner: &StateInner, path: &Path) -> Result<Place, ApiError> {
         let Some(dir) = parts.next() else {
             return Ok(Place::Rooms);
         };
-        let room = dir
-            .strip_prefix("room-")
-            .and_then(|n| n.parse::<u64>().ok())
-            .and_then(|n| RoomId::new(n).ok())
-            .filter(|r| r.dir_name() == dir)
+        let room = ws
+            .room_by_dir(dir)?
             .ok_or_else(|| FileError::NotFound(format!("{} is not a room", path.display())))?;
         let record = ws.room(room)?;
         let Some(what) = parts.next() else {
@@ -848,24 +845,17 @@ pub(crate) async fn list_dir(
             }
             Place::Rooms => {
                 let ws = inner.workspace();
-                let mut entries: Vec<EntryDto> = ws
+                // `rooms()` lists the newest first.
+                let entries: Vec<EntryDto> = ws
                     .rooms()?
                     .iter()
-                    .filter(|r| is_real_dir(&ws.root().rooms_dir().join(r.id.dir_name())))
+                    .filter(|r| is_real_dir(&ws.root().rooms_dir().join(&r.dir)))
                     .map(|r| {
-                        let mut e = dir_entry(r.id.dir_name(), None);
+                        let mut e = dir_entry(r.dir.clone(), None);
                         e.label = Some(format!("#{} {}", r.id.get(), r.title));
                         e
                     })
                     .collect();
-                entries.sort_by_key(|e| {
-                    std::cmp::Reverse(
-                        e.name
-                            .trim_start_matches("room-")
-                            .parse::<u64>()
-                            .unwrap_or(0),
-                    )
-                });
                 FolderDto {
                     path: ws.root().rooms_dir().display().to_string(),
                     parent: Some(home.display().to_string()),
@@ -888,12 +878,7 @@ pub(crate) async fn list_dir(
                     entries.push(dir_entry(".atreon", None));
                 }
                 FolderDto {
-                    path: ws
-                        .root()
-                        .rooms_dir()
-                        .join(room.dir_name())
-                        .display()
-                        .to_string(),
+                    path: ws.room_dir(room).display().to_string(),
                     parent: Some(ws.root().rooms_dir().display().to_string()),
                     writable: false,
                     entries,
@@ -1015,7 +1000,7 @@ fn folder_sources(
         Place::Room(room) => {
             let ws = inner.workspace();
             let record = ws.room(room)?;
-            let dir = ws.root().rooms_dir().join(room.dir_name());
+            let dir = ws.room_dir(room);
             let mut out: Vec<_> = record
                 .members
                 .iter()

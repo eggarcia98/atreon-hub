@@ -427,7 +427,7 @@ async fn room_lifecycle_over_http() {
         body["members"][0]["path"]
             .as_str()
             .unwrap()
-            .ends_with(&format!("rooms/room-{room}/frontend"))
+            .ends_with(&"rooms/fix-login/frontend")
     );
 
     let (s, body) = server.get(&format!("/rooms/{room}/release-plan")).await;
@@ -674,11 +674,11 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
         "{screen}"
     );
     assert!(
-        screen.contains(&format!("rooms/room-{multi}/backend --session-id")),
+        screen.contains("rooms/both/backend --session-id"),
         "{screen}"
     );
     assert!(
-        screen.contains(&format!("rooms/room-{multi}/frontend|")),
+        screen.contains("rooms/both/frontend|"),
         "cwd is the anchor: {screen}"
     );
 
@@ -745,10 +745,7 @@ async fn claude_code_sessions_start_and_resume_by_exact_id() {
     let anchored_id = anchored["id"].as_str().unwrap().to_owned();
     let screen = output_until(&server, &anchored_id, "AUTOUPDATER:1|").await;
     assert!(!screen.contains("--add-dir"), "{screen}");
-    assert!(
-        screen.contains(&format!("rooms/room-{multi}/backend|")),
-        "{screen}"
-    );
+    assert!(screen.contains("rooms/both/backend|"), "{screen}");
     server
         .post(&format!("/runs/{anchored_id}/stop"), json!({}))
         .await;
@@ -1130,9 +1127,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     let text = preview["text"].as_str().unwrap().to_owned();
     assert!(text.contains("## Room repositories"), "{text}");
     assert!(
-        text.contains(&format!(
-            "rooms/room-{room}/backend (branch feat/both; not granted"
-        )),
+        text.contains("rooms/both/backend (branch feat/both; not granted"),
         "{text}"
     );
     // The same text without the matching flag is refused at launch.
@@ -1230,7 +1225,7 @@ async fn rooms_accept_an_id_kind_and_branch() {
         room["members"][0]["path"]
             .as_str()
             .unwrap()
-            .ends_with("rooms/room-42/frontend")
+            .ends_with("rooms/42-payment-outage/frontend")
     );
 
     let (s, custom) = server
@@ -1365,9 +1360,10 @@ async fn pasted_images_are_saved_in_the_room() {
     let (s, body) = paste(png).await;
     assert_eq!(s, 201, "{body}");
     let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
-    let pastes = server.tmp.path().join(format!(
-        "root/rooms/room-{room}/.atreon/uploads/screenshots"
-    ));
+    let pastes = server
+        .tmp
+        .path()
+        .join("root/rooms/fix-login/.atreon/uploads/screenshots");
     assert_eq!(path.parent().unwrap(), pastes);
     assert!(path.extension().is_some_and(|e| e == "png"));
     assert_eq!(fs::read(&path).unwrap(), png);
@@ -1652,7 +1648,7 @@ fn url_encode(s: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
     let server = start().await;
-    let room = server.ready_room().await;
+    server.ready_room().await;
     let home = server.tmp.path().join("root");
     let claude = server.tmp.path().join("skills-home/.claude");
     fs::create_dir_all(&claude).unwrap();
@@ -1680,8 +1676,8 @@ async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
     let (_, list) = server
         .get(&format!("/files/list?path={}", q(&home.join("rooms"))))
         .await;
-    assert_eq!(names(&list), [format!("room-{room}").as_str()]);
-    let room_dir = home.join(format!("rooms/room-{room}"));
+    assert_eq!(names(&list), ["fix-login"]);
+    let room_dir = home.join("rooms/fix-login");
     let (_, list) = server
         .get(&format!("/files/list?path={}", q(&room_dir)))
         .await;
@@ -1760,8 +1756,8 @@ async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_explorer_uploads_and_downloads_files() {
     let server = start().await;
-    let room = server.ready_room().await;
-    let room_dir = server.tmp.path().join(format!("root/rooms/room-{room}"));
+    server.ready_room().await;
+    let room_dir = server.tmp.path().join("root/rooms/fix-login");
     let worktree = room_dir.join("frontend");
     let upload = |dir: &std::path::Path, name: &str, replace: bool, body: Vec<u8>| {
         let url = server.url(&format!(
@@ -1901,7 +1897,7 @@ async fn the_file_explorer_uploads_and_downloads_files() {
         .bytes()
         .await
         .unwrap();
-    assert!(String::from_utf8_lossy(&zip).contains(&format!("room-{room}/frontend/README.md")));
+    assert!(String::from_utf8_lossy(&zip).contains("fix-login/frontend/README.md"));
 
     // Search looks under the folder only.
     let (s, body) = server
@@ -1963,10 +1959,7 @@ async fn room_azure_links_are_listed_and_removed_one_by_one() {
     assert_eq!(body, json!({"links": []}));
 
     // A link written by `atreon azure link`, in the format of one link.
-    let private = server
-        .tmp
-        .path()
-        .join(format!("root/rooms/room-{room}/.atreon"));
+    let private = server.tmp.path().join("root/rooms/fix-login/.atreon");
     let snapshot = |root: u32| {
         json!({"root": root, "tree": false, "organization": "contoso", "project": "Web",
                "fetched_at": "2026-12-07T00:00:00Z", "items": [

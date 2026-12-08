@@ -143,17 +143,53 @@ impl Workspace {
         self.root.repositories_dir().join(repo.as_str())
     }
 
-    /// `<root>/rooms/room-<id>`.
+    /// `<root>/rooms/<room folder>`: named after the title for new rooms,
+    /// `room-<id>` for older ones (see [`RoomRecord::dir`]).
     pub fn room_dir(&self, room: RoomId) -> PathBuf {
-        self.root.rooms_dir().join(room.dir_name())
+        let name = self
+            .store
+            .room_dir_name(room)
+            .unwrap_or_else(|_| room.dir_name());
+        self.root.rooms_dir().join(name)
     }
 
-    /// `<root>/rooms/room-<id>/<repo>`: a room worktree.
+    /// The room whose folder under `<root>/rooms` is `dir`.
+    pub fn room_by_dir(&self, dir: &str) -> Result<Option<RoomId>, WorkspaceError> {
+        Ok(self.store.room_by_dir(dir)?)
+    }
+
+    /// A free folder name for a new room: the title in kebab case (with
+    /// the chosen ID in front), then `-2`, `-3`… while it is taken by
+    /// another room or anything on disk. `None` falls back to `room-<id>`.
+    fn new_room_dir(
+        &self,
+        title: &str,
+        id: Option<RoomId>,
+    ) -> Result<Option<String>, WorkspaceError> {
+        let Some(base) = atreon_core::room_dir_slug(title, id) else {
+            return Ok(None);
+        };
+        for n in 1..=100u32 {
+            let name = if n == 1 {
+                base.clone()
+            } else {
+                format!("{base}-{n}")
+            };
+            if self.store.room_by_dir(&name)?.is_none()
+                && !fsops::exists(&self.root.rooms_dir().join(&name))?
+            {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `<root>/rooms/<room folder>/<repo>`: a room worktree.
     pub fn worktree_path(&self, room: RoomId, repo: &RepoId) -> PathBuf {
         self.room_dir(room).join(repo.as_str())
     }
 
-    /// `<root>/rooms/room-<id>/.atreon`.
+    /// `<root>/rooms/<room folder>/.atreon`.
     pub fn private_dir(&self, room: RoomId) -> PathBuf {
         self.room_dir(room).join(".atreon")
     }
@@ -370,7 +406,7 @@ impl Workspace {
             if self.store.room(id)?.is_some() {
                 return Err(atreon_store::StoreError::RoomExists(id).into());
             }
-            let dir = self.room_dir(id);
+            let dir = self.root.rooms_dir().join(id.dir_name());
             if fsops::exists(&dir)? {
                 return Err(WorkspaceError::PathExists(dir));
             }
@@ -426,11 +462,13 @@ impl Workspace {
                 base_commit: commit,
             });
         }
+        let dir = self.new_room_dir(&title, request.id)?;
         let new = NewRoom {
             id: request.id,
             title: &title,
             kind: request.kind,
             branch: branch.as_deref(),
+            dir: dir.as_deref(),
         };
         let (room, op) = self.store.create_room(&new, &resolved)?;
         self.provision(room, op, true)
@@ -745,7 +783,7 @@ impl Workspace {
         if self.room(room)?.state.allows_release() {
             self.release_room(room)?;
         }
-        let dir = self.room_dir(room);
+        let dir = self.root.rooms_dir().join(&record.dir);
         if fsops::exists(&dir)? {
             // After the release only `.atreon/` may remain; anything else
             // that appeared meanwhile stops the deletion.

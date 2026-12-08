@@ -690,7 +690,7 @@ fn launch_blocking(
             // Azure DevOps is taught by the global `atreon-azure` skill.
             Some(atreon_findings::agent_instructions(
                 &cli.program,
-                room,
+                &record.dir,
                 &members,
             ))
         }

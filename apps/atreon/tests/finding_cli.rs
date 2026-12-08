@@ -104,7 +104,7 @@ fn agent_records_a_finding_from_its_worktree() {
     let loaded = Config::load(&config).unwrap();
     let _lock = InstanceLock::acquire(&ManagedRoot::open(&loaded).unwrap()).unwrap();
 
-    let src = root.join("rooms/room-1/backend/src");
+    let src = root.join("rooms/auth/backend/src");
     let add = |cwd: &Path, extra: &[&str]| {
         let mut args = vec![
             "finding",
@@ -125,7 +125,7 @@ fn agent_records_a_finding_from_its_worktree() {
     let id = ok(add(&src, &["--location", "src/auth.rs:1"]));
     let id = id.trim();
     assert_eq!(id.len(), 36, "{id}");
-    let file = root.join(format!("rooms/room-1/.atreon/findings/{id}.md"));
+    let file = root.join(format!("rooms/auth/.atreon/findings/{id}.md"));
     let doc = fs::read_to_string(&file).unwrap();
     assert!(doc.contains("origin: agent\n"), "{doc}");
     assert!(doc.contains("repository: backend\n"), "{doc}");
@@ -141,7 +141,7 @@ fn agent_records_a_finding_from_its_worktree() {
 
     fails(add(here, &[]), "not inside a room worktree");
     fails(
-        add(&root.join("rooms/room-1"), &[]),
+        add(&root.join("rooms/auth"), &[]),
         "not inside a room worktree",
     );
     fails(add(&src, &["--repo", "frontend"]), "not part of room 1");

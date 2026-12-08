@@ -36,8 +36,8 @@ Instances stay separate in everything the hub controls: managed root, database, 
   .config/atreon/config.toml
   .local/share/atreon/                          # development managed root
     repositories/frontend/                      # fixture repository
-    rooms/room-101/frontend/
-    rooms/room-101/.atreon/
+    rooms/fix-login/frontend/
+    rooms/fix-login/.atreon/
     data/manager.db
 /etc/systemd/system/
   atreon@.service                               # shared unit template

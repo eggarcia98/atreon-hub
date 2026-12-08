@@ -12,7 +12,7 @@ All paths below are relative to one explicitly configured, instance-specific man
     frontend/                         # base checkout (managed clone)
     backend/                          # base checkout (managed clone)
   rooms/
-    room-101/
+    fix-login/                        # a room titled "Fix login"
       frontend/                       # real linked Git worktree
       .atreon/
         findings/
@@ -22,7 +22,7 @@ All paths below are relative to one explicitly configured, instance-specific man
         uploads/                      # sent to agents from terminals (optional)
           screenshots/                # pasted images
           files/                      # dropped or pasted files
-    room-102/
+    500-payment-outage/               # created with ID 500 (a work item)
       frontend/                       # real linked Git worktree
       backend/                        # real linked Git worktree
       .atreon/
@@ -30,6 +30,8 @@ All paths below are relative to one explicitly configured, instance-specific man
         sessions/
         handoff.json
 ```
+
+A room's folder is named when the room is created and never changes, even if the title does: the title in kebab case (accents folded, at most 60 characters), with the ID in front when it was chosen (`500-payment-outage`, like the default branch). The name is stored with the room (`rooms.dir`); nothing parses it. If another room or anything on disk already has the name, `-2`, `-3`… is added; a title without letters or digits, or a name shaped like `room-<n>`, gives `room-<id>`. Rooms created before folder names existed keep `room-<id>`: renaming a folder would break its Git worktrees and the provider sessions, which are tied to the directory path.
 
 Never create manager-managed symlinks or `data/rooms/`. Git's worktree `.git` pointer file is expected and is not a symlink. Manager filesystem operations never follow repository-tracked symlinks. The room root is not a Git repository. `.atreon/` sits outside every worktree so it never ends up in repository commits.
 
@@ -113,7 +115,7 @@ Findings are created in two ways:
     --title "Token not refreshed" --body "..." [--location src/auth.rs:42]
   ```
 
-  The command reads the instance `config.toml` (found through `ATREON_CONFIG`, which the server sets for every agent), determines the room from the current directory (which must be inside one of the instance's room worktrees, `rooms/room-<id>/<repo>/...`), validates every field and the repository membership, assigns `id`, `origin: agent` and `created_at`, and writes the file atomically. `--repo` defaults to the repository of the current directory. It prints the new ID; `atreon finding list` prints the room's findings. The agent runs it through its normal shell tool, subject to the tool's own approval prompts.
+  The command reads the instance `config.toml` (found through `ATREON_CONFIG`, which the server sets for every agent), determines the room from the current directory (which must be inside one of the instance's room worktrees, `rooms/<room folder>/<repo>/...`, looked up by folder name), validates every field and the repository membership, assigns `id`, `origin: agent` and `created_at`, and writes the file atomically. `--repo` defaults to the repository of the current directory. It prints the new ID; `atreon finding list` prints the room's findings. The agent runs it through its normal shell tool, subject to the tool's own approval prompts.
 
   The command runs while the server holds the instance lock, so it never takes the lock: it opens SQLite only to read the room and its repositories (refusing a schema version other than its own) and creates the file under a new random ID, linking a flushed temporary file into place so an existing file is never replaced.
 

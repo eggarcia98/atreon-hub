@@ -161,7 +161,8 @@ impl RoomId {
         self.0.get()
     }
 
-    /// Directory name under `rooms/`, for example `room-101`.
+    /// `room-<id>`: the folder of rooms created before folder names and of
+    /// rooms whose title gives no name (see `RoomRecord::dir`).
     pub fn dir_name(&self) -> String {
         format!("room-{}", self.0)
     }

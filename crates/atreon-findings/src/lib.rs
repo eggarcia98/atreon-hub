@@ -454,7 +454,8 @@ pub fn handoff_skill_body(program: &Path) -> String {
 /// handoff rules and how to record a finding when the operator asks.
 /// `program` is the absolute path of the `atreon` binary; the instance
 /// config reaches the agent through `ATREON_CONFIG`.
-pub fn agent_instructions(program: &Path, room: RoomId, repositories: &[RepoId]) -> String {
+/// `room_dir` is the room's folder name under `<root>/rooms`.
+pub fn agent_instructions(program: &Path, room_dir: &str, repositories: &[RepoId]) -> String {
     format!(
         "This session runs inside Atreon Hub, {room_dir}, with repositories: {repos}.\n\
          \n\
@@ -471,7 +472,6 @@ pub fn agent_instructions(program: &Path, room: RoomId, repositories: &[RepoId])
          --repo defaults to the repository of the current directory. The command prints the new \
          finding ID. Run `{program} finding list` to see the room's findings. Only record \
          findings when the operator asks; never edit or delete files under .atreon/.",
-        room_dir = room.dir_name(),
         repos = join(repositories),
         rules = handoff_rules(program),
         program = program.display(),
@@ -629,10 +629,10 @@ mod tests {
     fn agent_instructions_name_the_command_and_repositories() {
         let text = agent_instructions(
             Path::new("/home/svc/.local/bin/atreon"),
-            RoomId::new(4).unwrap(),
+            "fix-login",
             &[repo("frontend"), repo("backend")],
         );
-        assert!(text.contains("room-4, with repositories: frontend, backend"));
+        assert!(text.contains("fix-login, with repositories: frontend, backend"));
         assert!(text.contains("/home/svc/.local/bin/atreon finding add --type"));
         assert!(text.contains("run `/home/svc/.local/bin/atreon handoff show`"));
         assert!(text.contains("--clear-next-steps"));

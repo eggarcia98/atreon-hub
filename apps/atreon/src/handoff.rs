@@ -75,10 +75,10 @@ pub(crate) fn run(config: &Path, cmd: HandoffCommand) -> Result<ExitCode> {
         HandoffCommand::Show { room, all } => {
             let room = match room {
                 Some(id) => RoomId::new(id).context("invalid room ID")?,
-                None => locate(&root.rooms_dir(), &cwd)?.0,
+                None => locate(&store, &root.rooms_dir(), &cwd)?.0,
             };
             room_record(&store, room)?;
-            match room_files(&root, room).handoff() {
+            match room_files(&root, &store, room)?.handoff() {
                 Ok(h) => print!("{}", h.to_text(all)),
                 Err(FilesError::MissingHandoff) => println!("No handoff yet for this room."),
                 Err(e) => return Err(e.into()),
@@ -92,7 +92,7 @@ pub(crate) fn run(config: &Path, cmd: HandoffCommand) -> Result<ExitCode> {
             clear_next_steps,
             findings,
         } => {
-            let (room, _) = locate(&root.rooms_dir(), &cwd)?;
+            let (room, _) = locate(&store, &root.rooms_dir(), &cwd)?;
             let record = room_record(&store, room)?;
             let patch = HandoffPatch {
                 goal,
@@ -113,13 +113,12 @@ pub(crate) fn run(config: &Path, cmd: HandoffCommand) -> Result<ExitCode> {
                      --clear-next-steps or --finding"
                 );
             }
-            let saved =
-                room_files(&root, room).update_handoff(&patch, &members(&record), &saved_by())?;
-            println!(
-                "Handoff of {} saved at {}.",
-                room.dir_name(),
-                saved.updated_at
-            );
+            let saved = room_files(&root, &store, room)?.update_handoff(
+                &patch,
+                &members(&record),
+                &saved_by(),
+            )?;
+            println!("Handoff of {} saved at {}.", record.dir, saved.updated_at);
         }
     }
     Ok(ExitCode::SUCCESS)

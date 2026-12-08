@@ -14,7 +14,7 @@ The **anchor** is the worktree used as the tool's working directory. It is chose
 The room root and the base checkouts under `repositories/` are never launch directories.
 
 ```text
-rooms/room-102/
+rooms/payment-outage/
   frontend/       # default anchor when both repositories are selected
   backend/        # additional directory granted to the agent
   .atreon/    # manager files; not passed to the agent
