@@ -538,7 +538,10 @@ pub fn plan_rules(program: &Path) -> String {
          \"...\" [--parent <id>] [--estimate <hours>] [--label <layer>]... [--file \
          <repo>:<path>]... [--body \"<what to do, Markdown>\"] [--check \"<how to verify>\"]...`.\n\
          4. Keep status current: `{p} plan set <id> --status <todo|doing|blocked|done|dropped> \
-         [--note \"<what was done, how it was verified>\"]`. Status changes are logged. Never \
+         --note \"<what changed and how it was verified>\"`. Status changes are logged with the \
+         note, so make it specific: name the files, behavior or results (\"Dates now keep the \
+         precision found; 12 parser tests pass\"), never a generic \"done\" or \"implemented and \
+         verified\". Never \
          delete work: mark it `dropped`. Tick checks with `{p} plan check <id> <n> [--note \
          \"<evidence>\"]` (`--undo` to untick, `--add \"<text>\"` for a new one).\n\
          5. Log what a reader needs to follow the work, against its item: `{p} plan log --kind \

@@ -496,6 +496,16 @@ async fn room_docs_site_is_read_only_and_safe() {
                     body: "[x](javascript:alert(1))".into(),
                     checks: vec![],
                 }),
+                PlanOp::UpdateItem {
+                    id: "T1".into(),
+                    title: None,
+                    status: Some(ItemStatus::Blocked),
+                    estimate_hours: None,
+                    labels: None,
+                    files: None,
+                    body: None,
+                    note: Some("Waiting for the API".into()),
+                },
                 PlanOp::Log {
                     kind: LogKind::Decision,
                     item: Some("T1".into()),
@@ -519,12 +529,18 @@ async fn room_docs_site_is_read_only_and_safe() {
     assert!(csp.starts_with("default-src 'none'"), "{csp}");
     let index = r.text().await.unwrap();
     assert!(index.contains("href=\"/rooms/fix-login\""), "{index}");
-    assert!(index.contains("1 of 1"), "{index}");
+    assert!(index.contains("0 of 1"), "{index}");
 
     let page = get("/rooms/fix-login").await.unwrap().text().await.unwrap();
     assert!(page.contains("<h1>Fix login</h1>"), "{page}");
     assert!(page.contains("Validate input"), "{page}");
     assert!(page.contains("Use zod"), "{page}");
+    // A status change leads with the new status and the item it is about.
+    assert!(
+        page.contains("Blocked</span> <a class=\"lref\" href=\"#i-T1\"><span class=\"mono\">T1</span> Validate input</a>"),
+        "{page}"
+    );
+    assert!(page.contains("Was done ·"), "{page}");
     assert!(page.contains("feat/fix-login"), "{page}");
     assert!(!page.contains("<script"), "{page}");
     assert!(!page.contains("href=\"javascript"), "{page}");

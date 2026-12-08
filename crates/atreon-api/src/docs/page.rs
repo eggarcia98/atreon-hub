@@ -353,25 +353,59 @@ fn item_anchor(id: &str) -> String {
     format!("i-{id}")
 }
 
-fn log_entries(out: &mut String, entries: &[&LogEntry], now: OffsetDateTime, show_item: bool) {
+/// A status change the plan logged itself, as `old → new`.
+fn transition(title: &str) -> Option<(ItemStatus, ItemStatus)> {
+    let (from, to) = title.split_once(" → ")?;
+    Some((ItemStatus::parse(from).ok()?, ItemStatus::parse(to).ok()?))
+}
+
+/// Log entries, newest first. Each leads with what happened: a status
+/// change shows the item and its new status; anything else shows its
+/// title, with the item it is about underneath. The kind, time and
+/// author follow in the meta line.
+fn log_entries(
+    out: &mut String,
+    plan: &Plan,
+    entries: &[&LogEntry],
+    now: OffsetDateTime,
+    show_item: bool,
+) {
     out.push_str("<ol class=\"log\">");
     for e in entries {
+        let item = e.item.as_deref().and_then(|id| plan.item(id));
+        let item_link = |i: &Item| {
+            format!(
+                "<a class=\"lref\" href=\"#{}\"><span class=\"mono\">{}</span> {}</a>",
+                esc(&item_anchor(&i.id)),
+                esc(&i.id),
+                esc(&i.title)
+            )
+        };
+        let (head, from) = match (transition(&e.title), item) {
+            (Some((from, to)), Some(i)) if show_item => {
+                (format!("{} {}", status_pill(to), item_link(i)), Some(from))
+            }
+            (Some((from, to)), _) => (status_pill(to), Some(from)),
+            (None, Some(i)) if show_item => (
+                format!(
+                    "<span class=\"lt\">{}</span><span class=\"labout\">{}</span>",
+                    esc(&e.title),
+                    item_link(i)
+                ),
+                None,
+            ),
+            (None, _) => (format!("<span class=\"lt\">{}</span>", esc(&e.title)), None),
+        };
         let _ = write!(
             out,
-            "<li class=\"k-{}\"><div class=\"lh\"><span class=\"kind\">{}</span><span class=\"lt\">{}</span></div><div class=\"lm\">{} · {}{}</div>",
+            "<li class=\"k-{}\"><div class=\"lh\">{head}</div><div class=\"lm\">{} · {} · {}</div>",
             e.kind.as_str(),
-            kind_label(e.kind),
-            esc(&e.title),
+            match from {
+                Some(f) => format!("Was {}", status_label(f).to_lowercase()),
+                None => kind_label(e.kind).to_owned(),
+            },
             when(&e.at, now),
             esc(&e.by),
-            match (&e.item, show_item) {
-                (Some(i), true) => format!(
-                    " · <a class=\"mono\" href=\"#{}\">{}</a>",
-                    esc(&item_anchor(i)),
-                    esc(i)
-                ),
-                _ => String::new(),
-            }
         );
         if !e.body.is_empty() {
             let _ = write!(out, "<div class=\"md\">{}</div>", markdown::render(&e.body));
@@ -488,7 +522,7 @@ fn item_html(
             },
             entries.len()
         );
-        log_entries(out, &latest, now, false);
+        log_entries(out, plan, &latest, now, false);
         out.push_str("</details>");
     }
     for kid in kids {
@@ -793,7 +827,7 @@ pub(crate) fn room(
                     "Newest first.".into()
                 }
             );
-            log_entries(&mut m, &latest, now, true);
+            log_entries(&mut m, plan, &latest, now, true);
             m.push_str("</section>");
         }
     }
