@@ -51,6 +51,92 @@
   /** Files being sent to the server, after a paste or drop. */
   let pasting = $state(0);
   let dropping = $state(false);
+  /** Text the agent copied (OSC 52) that the browser would not take without a click. */
+  let pendingCopy = $state<string | null>(null);
+  let copiedNote = $state(false);
+
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  /** Largest text an agent may copy at once. */
+  const MAX_COPY = 1024 * 1024;
+
+  /**
+   * Copies to this computer's clipboard. Safari and the desktop app accept
+   * it only during a key press or click, so a call outside one may fail.
+   */
+  async function writeClipboard(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Older path, also bound to a user action.
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch {
+        ok = false;
+      }
+      area.remove();
+      term?.focus();
+      return ok;
+    }
+  }
+
+  function flashCopied() {
+    copiedNote = true;
+    setTimeout(() => (copiedNote = false), 1200);
+  }
+
+  /** Cmd+C on macOS, Ctrl+C or Ctrl+Shift+C elsewhere, copy a selection; without one, Ctrl+C still interrupts. */
+  function onKey(e: KeyboardEvent): boolean {
+    if (e.type !== 'keydown' || e.key.toLowerCase() !== 'c' || e.altKey) return true;
+    const combo = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!combo || !term.hasSelection()) return true;
+    e.preventDefault();
+    const text = term.getSelection();
+    void writeClipboard(text).then((ok) => {
+      if (ok) {
+        term.clearSelection();
+        flashCopied();
+      }
+    });
+    return false;
+  }
+
+  /** OSC 52: an agent (Claude Code's /copy, OpenCode's selection) sets the clipboard. */
+  function onOsc52(data: string): boolean {
+    const [, payload] = data.split(';', 2);
+    // `?` asks to read the clipboard: never answered.
+    if (!payload || payload === '?' || payload.length > (MAX_COPY * 4) / 3 + 4) return true;
+    let text: string;
+    try {
+      text = new TextDecoder().decode(fromBase64(payload));
+    } catch {
+      return true;
+    }
+    void writeClipboard(text).then((ok) => {
+      if (ok) {
+        flashCopied();
+        pendingCopy = null;
+      } else {
+        pendingCopy = text;
+      }
+    });
+    return true;
+  }
+
+  async function copyPending() {
+    if (pendingCopy !== null && (await writeClipboard(pendingCopy))) {
+      pendingCopy = null;
+      flashCopied();
+    }
+    term.focus();
+  }
 
   const encoder = new TextEncoder();
 
@@ -227,10 +313,15 @@
       fontSize: 13,
       lineHeight: 1.15,
       theme: TERMINAL_THEMES[theme],
+      // Agents that use the mouse (OpenCode) take plain drags; Option-drag
+      // (Shift-drag elsewhere) still selects text to copy.
+      macOptionClickForcesSelection: true,
     });
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container);
+    term.attachCustomKeyEventHandler(onKey);
+    term.parser.registerOscHandler(52, onOsc52);
     // Captured before the terminal's own handler, so an image is not lost.
     container.addEventListener('paste', onPaste, true);
     term.onData((data) => {
@@ -274,6 +365,15 @@
   ondrop={onDrop}
 >
   <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
+  {#if pendingCopy !== null}
+    <div class="float copy {theme}" role="status">
+      <Icon name="info" size={13} />The agent copied text
+      <button class="take" onclick={copyPending}>Copy to clipboard</button>
+      <button class="take" onclick={() => (pendingCopy = null)} aria-label="Dismiss">✕</button>
+    </div>
+  {:else if copiedNote}
+    <div class="float copy {theme}" role="status"><Icon name="check" size={13} />Copied</div>
+  {/if}
   {#if outcome || !connected || controller !== 'me' || notice || pasting}
     <div class="float {theme}" role="status">
       {#if pasting}
@@ -348,6 +448,16 @@
     font-size: var(--fs-sm);
     border-radius: 999px;
     z-index: 2;
+  }
+
+  .float.copy {
+    top: auto;
+    bottom: 8px;
+    padding-right: 10px;
+  }
+
+  .float.copy:has(button) {
+    padding-right: 4px;
   }
 
   .float.light {
