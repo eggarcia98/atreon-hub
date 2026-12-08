@@ -96,6 +96,27 @@
     return s === 'running' || s === 'starting';
   };
 
+  // Close the shown tab: Cmd+W on macOS, Ctrl+Shift+W elsewhere (as in
+  // terminals, so Ctrl+W still reaches the shell), and Alt+W (Option+W)
+  // everywhere, since a browser keeps the first two for itself. Caught
+  // before the terminal sees the keys.
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  function isCloseKey(e: KeyboardEvent): boolean {
+    if (e.code !== 'KeyW' || e.repeat) return false;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) return true;
+    if (mac) return e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+    return e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
+  }
+
+  function onWindowKey(event: KeyboardEvent) {
+    if (room === undefined || !isCloseKey(event)) return;
+    if (document.querySelector('[role="dialog"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (shownFile) void closeFile(room, shownFile);
+    else if (ui.view.kind === 'session' && sessions.includes(ui.view.run)) closeRun(ui.view.run);
+  }
+
   function onkey(event: KeyboardEvent, id: string) {
     if (event.key === 'Delete' || (event.key === 'w' && (event.ctrlKey || event.metaKey))) {
       event.preventDefault();
@@ -103,6 +124,8 @@
     }
   }
 </script>
+
+<svelte:window onkeydowncapture={onWindowKey} />
 
 {#if sessions.length || files.length}
   <div class="tabs" role="tablist" aria-label="Room tabs">
@@ -114,7 +137,7 @@
           class="open"
           role="tab"
           aria-selected={active}
-          title={tooltip(id)}
+          title={`${tooltip(id)}\nClose: ${mac ? '⌘W' : 'Ctrl+Shift+W'} or ${mac ? '⌥W' : 'Alt+W'}`}
           onclick={() => openRun(id)}
           onkeydown={(e) => onkey(e, id)}
         >
