@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, deriveRepoId, errorMessage, type Repository } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
@@ -92,8 +93,11 @@
       repo.state === 'ready'
         ? `This deletes its base checkout (repositories/${repo.id}) on the server.`
         : 'This also deletes anything the failed clone left on the server.';
-    if (!confirm(`Remove ${repo.id} from the catalog? ${what} Rooms that use it block the removal.`))
-      return;
+    const ok = await ask(
+      `Remove ${repo.id} from the catalog? ${what} Rooms that use it block the removal.`,
+      { confirmLabel: 'Remove', danger: true },
+    );
+    if (!ok) return;
     busy = true;
     error = '';
     notice = '';

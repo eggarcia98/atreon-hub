@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { ApiError, api, clearToken, errorMessage, getToken, type Instance } from './lib/api';
   import { data, startPolling } from './lib/data.svelte';
+  import ConfirmDialog from './lib/ConfirmDialog.svelte';
   import NewRoomModal from './lib/NewRoomModal.svelte';
   import { ui } from './lib/router.svelte';
   import SessionTabs from './lib/SessionTabs.svelte';
@@ -107,6 +108,7 @@
     {/key}
   {/if}
 {/if}
+<ConfirmDialog />
 
 <style>
   .lazy {

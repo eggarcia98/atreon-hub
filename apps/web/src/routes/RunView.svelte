@@ -2,6 +2,7 @@
   // One run's terminal. An agent run shares the screen with the room's
   // console: the agent on top, a manual shell below, split by a draggable
   // divider. A console run opened on its own fills the screen.
+  import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, errorMessage, type Run, type Room } from '../lib/api';
   import AgentIcon from '../lib/AgentIcon.svelte';
@@ -137,7 +138,11 @@
 
   async function stop() {
     const what = run?.console ? 'this console' : 'this run';
-    if (!confirm(`Stop ${what}? The program and its child processes will be ended.`)) return;
+    const ok = await ask(`Stop ${what}? The program and its child processes will be ended.`, {
+      confirmLabel: 'Stop',
+      danger: true,
+    });
+    if (!ok) return;
     stopping = true;
     error = '';
     try {

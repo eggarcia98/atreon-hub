@@ -92,6 +92,7 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 - Motion lasts 120 to 250 ms and only conveys state. Reduced motion is respected.
 - No hero numbers, eyebrow labels, gradient text, glass effects, side-stripe borders or nested cards.
 - Inside a window, panels sit flat: the findings and handoff editors lose their card border there.
+- Ask for confirmation with the page's own dialog (`ask()` in `lib/confirm.svelte.ts`), never `window.confirm`, `alert` or `prompt`: the desktop app's webview (wry 0.58 on macOS) does not implement them, so `confirm` returns false at once without showing anything.
 
 ## Limitations
 

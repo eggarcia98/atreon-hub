@@ -1,6 +1,7 @@
 <script lang="ts">
   // Connections to outside services. Azure DevOps is the first: its token is
   // sent once and never shown back.
+  import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, errorMessage, type AzureSettings } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
@@ -68,8 +69,12 @@
     });
   };
 
-  const remove = () => {
-    if (!confirm('Remove the Azure DevOps connection and its token from this instance? Links already saved in rooms are kept.')) return;
+  const remove = async () => {
+    const ok = await ask(
+      'Remove the Azure DevOps connection and its token from this instance? Links already saved in rooms are kept.',
+      { confirmLabel: 'Remove', danger: true },
+    );
+    if (!ok) return;
     return act(async () => {
       await api.removeAzure();
       azure = null;

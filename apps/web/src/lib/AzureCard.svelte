@@ -1,6 +1,7 @@
 <script lang="ts">
   // The room's Azure tab: the linked work items, each with its descendants,
   // as snapshots. Work item text is shown as plain text, never as HTML.
+  import { ask } from './confirm.svelte';
   import { onMount } from 'svelte';
   import { api, errorMessage, type AzureLinks, type AzureSnapshot } from './api';
   import Icon from './Icon.svelte';
@@ -76,8 +77,12 @@
 
   const refresh = () => act(async () => show(await api.refreshAzure(roomId)));
 
-  const unlink = (s: AzureSnapshot) => {
-    if (!confirm(`Remove #${s.root} from this room? Nothing changes in Azure DevOps.`)) return;
+  const unlink = async (s: AzureSnapshot) => {
+    const ok = await ask(`Remove #${s.root} from this room? Nothing changes in Azure DevOps.`, {
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (!ok) return;
     return act(async () => show(await api.unlinkAzure(roomId, s.root)));
   };
 

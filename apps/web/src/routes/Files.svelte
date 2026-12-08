@@ -45,6 +45,7 @@
   // Files: a folder browser over the instance's own areas (rooms and the
   // agents' configuration), with an address bar, list and icon views, and
   // an editor beside it. The server decides what may be shown or edited.
+  import { ask } from '../lib/confirm.svelte';
   import MarkdownIt from 'markdown-it';
   import { onDestroy, onMount, tick } from 'svelte';
   import {
@@ -192,10 +193,11 @@
           await uploadFile(dir, f.name, f.file, false, progress);
         } catch (e) {
           if (!(e instanceof ApiError && e.code === 'file_exists')) throw e;
-          replace ??= confirm(
+          replace ??= await ask(
             files.length === 1
               ? `${f.name} already exists in this folder. Replace it?`
-              : `${f.name} already exists. Replace the files that already exist? Cancel keeps them and uploads only the new ones.`,
+              : `${f.name} already exists. Replace the files that already exist? Keep leaves them and uploads only the new ones.`,
+            { confirmLabel: 'Replace', cancelLabel: files.length === 1 ? 'Cancel' : 'Keep', danger: true },
           );
           if (!replace) continue;
           await uploadFile(dir, f.name, f.file, true, progress);
@@ -431,13 +433,16 @@
     localStorage.setItem(WIDTH_KEY, String(Math.round(width)));
   }
 
-  function confirmDiscard(): boolean {
-    return !dirty || confirm(`Discard unsaved changes to ${file?.name}?`);
+  async function confirmDiscard(): Promise<boolean> {
+    return (
+      !dirty ||
+      ask(`Discard unsaved changes to ${file?.name}?`, { confirmLabel: 'Discard', danger: true })
+    );
   }
 
   async function open(path: string, force = false) {
     if (!force && file && file.path === path) return;
-    if (!force && !confirmDiscard()) return;
+    if (!force && !(await confirmDiscard())) return;
     opening = true;
     fileError = '';
     conflict = false;
@@ -497,9 +502,9 @@
     }
   }
 
-  function reload() {
+  async function reload() {
     if (!file) return;
-    if (!conflict && !confirmDiscard()) return;
+    if (!conflict && !(await confirmDiscard())) return;
     open(file.path, true);
   }
 
