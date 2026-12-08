@@ -1,8 +1,15 @@
 <script lang="ts">
   // The app's left panel: instance, the four places (overview,
-  // repositories, agents, files) and every room. A room opens in the room
-  // window; its live agent or console opens as a session tab.
-  import { AGENT_LABELS, type Activity, type Instance, type PullRequest, type Room } from './api';
+  // repositories, agents, files) and every room. A room opens its latest
+  // agent session; its settings button opens the room window.
+  import {
+    AGENT_LABELS,
+    api,
+    type Activity,
+    type Instance,
+    type PullRequest,
+    type Room,
+  } from './api';
   import AgentIcon from './AgentIcon.svelte';
   import { data, ensureRun, isOpen } from './data.svelte';
   import Icon, { type IconName } from './Icon.svelte';
@@ -10,6 +17,20 @@
   import StateBadge from './StateBadge.svelte';
 
   let { instance, ondisconnect }: { instance: Instance; ondisconnect: () => void } = $props();
+
+  // The room's latest agent session: the running one, else the most recent
+  // run. A room without any opens its window, to start one.
+  async function enterRoom(t: Room) {
+    if (t.active_run) return openSession(t.active_run);
+    try {
+      const runs = (await api.runs(t.id)).filter((r) => !r.console);
+      runs.sort((a, b) => b.started_at.localeCompare(a.started_at));
+      if (runs[0]) return openSession(runs[0].id);
+    } catch {
+      // Fall back to the room window.
+    }
+    openRoom(t.id);
+  }
 
   let filter = $state('');
   let search: HTMLInputElement | undefined = $state();
@@ -122,7 +143,7 @@
   {@const pulls = pullsOf(t)}
   {@const live = isOpen(t) && !!t.active_run}
   <li class:current={t.id === current} class:dim={!isOpen(t)}>
-    <button class="room" onclick={() => openRoom(t.id)} title="Open room #{t.id}">
+    <button class="room" onclick={() => enterRoom(t)} title="Open the latest session of room #{t.id}">
       <span class="line1">
         <StateBadge state={t.state} dot />
         <span class="title">{t.title}</span>
@@ -141,6 +162,15 @@
         </span>
       {/if}
     </button>
+    <span class="side">
+      <button
+        class="settings"
+        title="Room settings: agents, conversations, findings, handoff"
+        aria-label="Settings of room #{t.id}"
+        onclick={() => openRoom(t.id)}
+      >
+        <Icon name="settings" size={14} />
+      </button>
     {#if pulls.length}
       <span class="pulls">
         {#each pulls as pr (pr.repo_id + pr.number)}
@@ -157,6 +187,7 @@
         {/each}
       </span>
     {/if}
+    </span>
     {#if live && showSessions}
       <div class="sessions">
         {@render session(t.active_run!)}
@@ -496,12 +527,41 @@
   }
 
   /* Pull request: GitHub's state colours. */
+  .side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    padding: 3px 4px 0 0;
+  }
+
+  .settings {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-3);
+    opacity: 0;
+  }
+
+  li:hover .settings,
+  li.current .settings,
+  .settings:focus-visible {
+    opacity: 1;
+  }
+
+  .settings:hover {
+    background: var(--chrome-hover);
+    color: var(--ink);
+  }
+
   .pulls {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     gap: 2px;
-    padding: 24px 8px 0 0;
+    padding: 0 4px 0 0;
   }
 
   .pr {
