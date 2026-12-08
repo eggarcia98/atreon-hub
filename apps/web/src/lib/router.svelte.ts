@@ -91,14 +91,17 @@ export function openRoom(id: number): void {
   ui.inspect = id;
 }
 
-/** Closes a session tab; the run itself keeps going. */
-export function closeTab(run: string): void {
+/**
+ * Closes a session tab; the run itself keeps going. When it was shown,
+ * `next` (another session of the same room) is shown instead, or the
+ * overview.
+ */
+export function closeTab(run: string, next?: string): void {
   const i = ui.tabs.indexOf(run);
   if (i < 0) return;
   ui.tabs.splice(i, 1);
   saveTabs();
   if (ui.view.kind === 'session' && ui.view.run === run) {
-    const next = ui.tabs[Math.min(i, ui.tabs.length - 1)];
     go(next ? `/runs/${next}` : '/');
   }
 }

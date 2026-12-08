@@ -1,0 +1,216 @@
+<script lang="ts">
+  // The room's files as a tree, in a panel beside the session. A click on
+  // a file opens it in a tab of the room. Uploads, downloads and search
+  // stay in the Files view, which "Open in Files" reaches.
+  import { api, errorMessage, type Folder, type Room } from './api';
+  import Icon from './Icon.svelte';
+  import { openFiles as openFilesView } from './router.svelte';
+  import { activeFile, openFile, roomTabs, savePanel, togglePanel } from './roomTabs.svelte';
+
+  let { room }: { room: Room } = $props();
+
+  // `<rooms>/room-<id>`: the folder holding the room's worktrees and .atreon.
+  const root = $derived(room.members[0]?.path.replace(/\/[^/]+\/?$/, '') ?? '');
+
+  let folders = $state<Record<string, Folder>>({});
+  let errors = $state<Record<string, string>>({});
+  let expanded = $state<Record<string, boolean>>({});
+
+  async function load(path: string) {
+    try {
+      folders[path] = await api.listDir(path);
+      delete errors[path];
+    } catch (e) {
+      errors[path] = errorMessage(e);
+    }
+  }
+
+  function toggle(path: string) {
+    expanded[path] = !expanded[path];
+    if (expanded[path] && !folders[path]) void load(path);
+  }
+
+  async function refresh() {
+    const open = [root, ...Object.keys(expanded).filter((p) => expanded[p])];
+    folders = {};
+    await Promise.all(open.map(load));
+  }
+
+  $effect(() => {
+    if (root && !folders[root]) void load(root);
+  });
+
+  const shown = $derived(activeFile(room.id));
+
+  // Resizing from the panel's left edge, saved on release.
+  function startResize(e: PointerEvent) {
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startW = roomTabs.panel.width;
+    const move = (m: PointerEvent) => {
+      roomTabs.panel.width = Math.min(600, Math.max(180, startW + startX - m.clientX));
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      savePanel();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+  }
+</script>
+
+{#snippet tree(path: string, depth: number)}
+  {#if errors[path]}
+    <p class="error" style:padding-left="{depth * 14 + 8}px">{errors[path]}</p>
+  {:else if !folders[path]}
+    <p class="muted" style:padding-left="{depth * 14 + 8}px">Loading…</p>
+  {:else}
+    {#each folders[path].entries as e (e.name)}
+      {@const child = `${path}/${e.name}`}
+      {#if e.kind === 'dir'}
+        <button class="node" style:padding-left="{depth * 14 + 6}px" onclick={() => toggle(child)} title={child}>
+          <Icon name={expanded[child] ? 'chevron-down' : 'chevron-right'} size={12} />
+          <Icon name="folder" size={14} />
+          <span class="name">{e.label ?? e.name}</span>
+        </button>
+        {#if expanded[child]}{@render tree(child, depth + 1)}{/if}
+      {:else}
+        <button
+          class="node"
+          class:current={shown === child}
+          style:padding-left="{depth * 14 + 24}px"
+          onclick={() => openFile(room.id, child)}
+          title={child}
+        >
+          <Icon name="file" size={14} />
+          <span class="name">{e.name}</span>
+        </button>
+      {/if}
+    {/each}
+    {#if folders[path].entries.length === 0}
+      <p class="muted" style:padding-left="{depth * 14 + 24}px">Empty</p>
+    {/if}
+    {#if folders[path].truncated}
+      <p class="muted" style:padding-left="{depth * 14 + 24}px">More entries not shown</p>
+    {/if}
+  {/if}
+{/snippet}
+
+<aside class="explorer" style:width="{roomTabs.panel.width}px" aria-label="Room files">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="grip" title="Drag to resize" onpointerdown={startResize}></div>
+  <header>
+    <span class="title">Explorer</span>
+    <button class="ghost icon" title="Refresh" aria-label="Refresh" onclick={refresh}>
+      <Icon name="refresh" size={14} />
+    </button>
+    <button
+      class="ghost icon"
+      title="Open in Files (upload, download, search)"
+      aria-label="Open in Files"
+      onclick={() => openFilesView(root)}
+    >
+      <Icon name="external" size={14} />
+    </button>
+    <button class="ghost icon" title="Hide the explorer" aria-label="Hide the explorer" onclick={togglePanel}>
+      <Icon name="x" size={14} />
+    </button>
+  </header>
+  <div class="nodes">
+    {#if root}{@render tree(root, 0)}{/if}
+  </div>
+</aside>
+
+<style>
+  .explorer {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  .grip {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    cursor: col-resize;
+    z-index: 1;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 38px;
+    padding: 0 6px 0 12px;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+
+  .title {
+    flex: 1;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--ink-2);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .icon {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+  }
+
+  .nodes {
+    flex: 1;
+    overflow: auto;
+    padding: 4px 0;
+  }
+
+  .node {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    height: 24px;
+    padding-right: 8px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    justify-content: flex-start;
+    font-weight: 400;
+    color: var(--ink-2);
+    user-select: none;
+  }
+
+  .node:hover {
+    background: var(--chrome-hover);
+  }
+
+  .node.current {
+    background: var(--accent-soft, var(--chrome-hover));
+    color: var(--ink);
+  }
+
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  p {
+    margin: 2px 0;
+    font-size: var(--fs-sm);
+  }
+</style>

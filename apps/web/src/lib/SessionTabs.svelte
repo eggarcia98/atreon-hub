@@ -1,10 +1,34 @@
 <script lang="ts">
-  // Open sessions as tabs across the top of the workspace. Closing a tab
+  // The tabs of the room in view: its sessions (the agent, a console opened
+  // on its own) and the files opened from its explorer. Other rooms' tabs
+  // stay open and come back when their room is shown. Closing a session tab
   // only hides it here; the agent keeps running on the server.
   import AgentIcon from './AgentIcon.svelte';
   import { data, refreshRun, roomById } from './data.svelte';
   import Icon from './Icon.svelte';
   import { closeTab, openSession, ui } from './router.svelte';
+  import {
+    activeFile,
+    closeFile,
+    isDirty,
+    roomFiles,
+    showFile,
+    showSession,
+  } from './roomTabs.svelte';
+
+  const room = $derived.by(() => {
+    if (ui.view.kind !== 'session') return undefined;
+    const run = ui.view.run;
+    return (
+      data.runs[run]?.room_id ??
+      data.rooms.find((t) => t.active_run === run || t.active_console === run)?.id
+    );
+  });
+  const sessions = $derived(
+    room === undefined ? [] : ui.tabs.filter((id) => data.runs[id]?.room_id === room),
+  );
+  const files = $derived(roomFiles(room));
+  const shownFile = $derived(activeFile(room));
 
   $effect(() => {
     for (const id of ui.tabs) if (!data.runs[id]) void refreshRun(id);
@@ -17,6 +41,28 @@
     return run?.console ? `${name} · console` : name;
   }
 
+  const fileName = (path: string) => path.split('/').pop() ?? path;
+
+  function openRun(id: string) {
+    if (room !== undefined) showSession(room);
+    openSession(id);
+  }
+
+  /** Closes a session tab, showing another session of the room if any. */
+  function closeRun(id: string) {
+    const i = sessions.indexOf(id);
+    const rest = sessions.filter((s) => s !== id);
+    closeTab(id, rest[Math.min(i, rest.length - 1)]);
+  }
+
+  function onFileKey(event: KeyboardEvent, path: string) {
+    if (room === undefined) return;
+    if (event.key === 'Delete' || (event.key === 'w' && (event.ctrlKey || event.metaKey))) {
+      event.preventDefault();
+      void closeFile(room, path);
+    }
+  }
+
   const live = (id: string) => {
     const s = data.runs[id]?.state;
     return s === 'running' || s === 'starting';
@@ -25,23 +71,23 @@
   function onkey(event: KeyboardEvent, id: string) {
     if (event.key === 'Delete' || (event.key === 'w' && (event.ctrlKey || event.metaKey))) {
       event.preventDefault();
-      closeTab(id);
+      closeRun(id);
     }
   }
 </script>
 
-{#if ui.tabs.length}
-  <div class="tabs" role="tablist" aria-label="Open sessions">
-    {#each ui.tabs as id (id)}
+{#if sessions.length || files.length}
+  <div class="tabs" role="tablist" aria-label="Room tabs">
+    {#each sessions as id (id)}
       {@const run = data.runs[id]}
-      {@const active = ui.view.kind === 'session' && ui.view.run === id}
+      {@const active = ui.view.kind === 'session' && ui.view.run === id && !shownFile}
       <div class="tab" class:active class:ended={run && !live(id)}>
         <button
           class="open"
           role="tab"
           aria-selected={active}
           title={label(id)}
-          onclick={() => openSession(id)}
+          onclick={() => openRun(id)}
           onkeydown={(e) => onkey(e, id)}
         >
           {#if run?.tool && !run.console}
@@ -55,7 +101,32 @@
             <span class="dot" class:review aria-label={review ? 'Needs review' : 'Running'} title={review ? 'Needs review' : undefined}></span>
           {/if}
         </button>
-        <button class="close" title="Close tab (the session keeps running)" aria-label="Close tab" onclick={() => closeTab(id)}>
+        <button class="close" title="Close tab (the session keeps running)" aria-label="Close tab" onclick={() => closeRun(id)}>
+          <Icon name="x" size={13} />
+        </button>
+      </div>
+    {/each}
+    {#each files as path (path)}
+      {@const active = shownFile === path}
+      <div class="tab file" class:active>
+        <button
+          class="open"
+          role="tab"
+          aria-selected={active}
+          title={path}
+          onclick={() => room !== undefined && showFile(room, path)}
+          onkeydown={(e) => onFileKey(e, path)}
+        >
+          <Icon name="file" size={14} />
+          <span class="name">{fileName(path)}</span>
+          {#if isDirty(path)}<span class="dot" aria-label="Unsaved changes" title="Unsaved changes"></span>{/if}
+        </button>
+        <button
+          class="close"
+          title="Close the file"
+          aria-label="Close the file"
+          onclick={() => room !== undefined && closeFile(room, path)}
+        >
           <Icon name="x" size={13} />
         </button>
       </div>
@@ -75,6 +146,11 @@
     overflow-x: auto;
     flex-shrink: 0;
     scrollbar-width: none;
+  }
+
+  .tab.file {
+    min-width: 90px;
+    max-width: 200px;
   }
 
   .tab {

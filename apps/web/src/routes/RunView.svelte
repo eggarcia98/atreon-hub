@@ -18,13 +18,21 @@
     type TerminalTheme,
   } from '../lib/terminalTheme';
   import TerminalView from '../lib/TerminalView.svelte';
+  import RoomExplorer from '../lib/RoomExplorer.svelte';
+  import { activeFile, roomFiles, roomTabs, togglePanel } from '../lib/roomTabs.svelte';
 
   let { id }: { id: string } = $props();
+
 
   let run = $state<Run | null>(null);
   let room = $state<Room | null>(null);
   let error = $state('');
   let stopping = $state(false);
+
+  // A file tab of the room shown in place of the terminal; the terminal
+  // stays connected underneath.
+  const files = $derived(roomFiles(run?.room_id));
+  const shownFile = $derived(activeFile(run?.room_id));
 
   // Split layout, remembered in this browser only.
   const LAYOUT_KEY = 'atreon.runLayout';
@@ -213,6 +221,18 @@
         <button class="icon" title="Room details" aria-label="Room details" onclick={() => openRoom(run!.room_id)}>
           <Icon name="list" />
         </button>
+        {#if room}
+          <button
+            class="icon"
+            class:on={roomTabs.panel.open}
+            aria-pressed={roomTabs.panel.open}
+            title={roomTabs.panel.open ? 'Hide the explorer' : 'Show the explorer'}
+            aria-label="Explorer"
+            onclick={togglePanel}
+          >
+            <Icon name="panel-right" />
+          </button>
+        {/if}
         {#if !run.console && room}
           <button
             class="icon"
@@ -257,12 +277,22 @@
     </div>
     {#if error}<p class="error">{error}</p>{/if}
 
+    <div class="work">
     <div
       class="split {theme}"
       bind:this={split}
       style:grid-template-rows={withConsole ? `${layout.top}fr 9px ${1 - layout.top}fr` : '1fr'}
     >
-      <div class="pane">
+      <div class="pane top">
+        {#if files.length}
+          <!-- Loaded on first use: the editor is the largest part of the UI. -->
+          {#await import('../lib/FileTab.svelte') then { default: FileTab }}
+            {#each files as path (path)}
+              <FileTab {path} active={shownFile === path} />
+            {/each}
+          {/await}
+        {/if}
+        <div class="term" class:covered={!!shownFile}>
         {#if run.state === 'interrupted'}
           <div class="gone">
             <Icon name="alert-circle" size={18} />
@@ -275,6 +305,7 @@
         {:else}
           <TerminalView runId={id} onexit={load} edge={withConsole ? 'top' : 'all'} {theme} />
         {/if}
+        </div>
       </div>
       {#if withConsole && room}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -283,6 +314,10 @@
           <ConsolePane {room} {anchor} {theme} onchange={loadRoom} />
         </div>
       {/if}
+    </div>
+    {#if room && roomTabs.panel.open}
+      <RoomExplorer {room} />
+    {/if}
     </div>
   </div>
 {:else if error}
@@ -426,10 +461,31 @@
     margin: 0 8px;
   }
 
-  .split {
+  .work {
     flex: 1;
     min-height: 0;
+    display: flex;
+    gap: 10px;
+  }
+
+  .split {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
     display: grid;
+  }
+
+  .pane.top {
+    position: relative;
+  }
+
+  .term {
+    height: 100%;
+  }
+
+  /* Hidden, not removed: the terminal keeps its connection and size. */
+  .term.covered {
+    visibility: hidden;
   }
 
   .pane {
