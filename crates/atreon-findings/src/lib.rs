@@ -21,14 +21,15 @@ pub use finding::{
     NewFinding, Origin, Severity,
 };
 pub use handoff::{
-    HANDOFF_VERSION, Handoff, HandoffEdit, HandoffPatch, MAX_ITEM_CHARS, MAX_ITEMS, MAX_TEXT_CHARS,
-    PromptContext, PromptRepo, RepoAccess, render_prompt,
+    HANDOFF_VERSION, Handoff, HandoffEdit, HandoffPatch, HandoffUpdate, MAX_ITEM_CHARS, MAX_ITEMS,
+    MAX_TEXT_CHARS, MAX_UPDATES, NewUpdate, PromptContext, PromptRepo, RepoAccess, SHOWN_UPDATES,
+    render_prompt,
 };
 
 /// Largest finding file read, in bytes.
 const MAX_FINDING_BYTES: u64 = 256 * 1024;
 /// Largest `handoff.json` read, in bytes.
-const MAX_HANDOFF_BYTES: u64 = 1024 * 1024;
+const MAX_HANDOFF_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Errors raised while reading or writing room files.
 #[derive(Debug, thiserror::Error)]
@@ -107,11 +108,6 @@ impl RoomFiles {
         self.dir.join("handoff.json")
     }
 
-    /// Earlier versions of `handoff.json`, one file per save.
-    pub fn handoff_history_dir(&self) -> PathBuf {
-        self.dir.join("handoff-history")
-    }
-
     /// Serializes handoff saves between the server and `atreon handoff`
     /// commands run by agents; released when the file is dropped.
     fn lock_handoff(&self) -> Result<std::fs::File, FilesError> {
@@ -131,35 +127,25 @@ impl RoomFiles {
         Ok(file)
     }
 
-    /// Copies the current `handoff.json`, as it is, into the history
-    /// before it is replaced. Nothing is copied when there is no file or
-    /// it holds an empty handoff.
-    fn archive_handoff(&self) -> Result<(), FilesError> {
-        let text = match fsx::read_bounded(&self.handoff_path(), MAX_HANDOFF_BYTES)? {
-            Some(fsx::ReadOutcome::Text(text)) => text,
-            // Not readable as text: left where it is and replaced, as
-            // before; the operator saw it flagged.
-            _ => return Ok(()),
-        };
-        if Handoff::parse(&text, self.room).is_ok_and(|h| h.is_empty()) {
+    /// Keeps an invalid `handoff.json`, as it is, next to it
+    /// (`handoff.invalid-<UTC time>-<random>.json`) before the operator's
+    /// save replaces it.
+    fn set_aside_invalid_handoff(&self) -> Result<(), FilesError> {
+        let Some(fsx::ReadOutcome::Text(text)) =
+            fsx::read_bounded(&self.handoff_path(), MAX_HANDOFF_BYTES)?
+        else {
+            // Not readable as text: replaced, as before.
             return Ok(());
-        }
-        let dir = self.handoff_history_dir();
-        use std::os::unix::fs::DirBuilderExt;
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(FilesError::io(&dir, e)),
-        }
-        if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-            return Err(FilesError::io(&dir, io::Error::other("not a real folder")));
-        }
+        };
         let stamp: String = now_utc().chars().filter(char::is_ascii_digit).collect();
         loop {
             let mut suffix = [0u8; 3];
-            getrandom::fill(&mut suffix).map_err(|e| FilesError::io(&dir, io::Error::other(e)))?;
+            getrandom::fill(&mut suffix)
+                .map_err(|e| FilesError::io(&self.dir, io::Error::other(e)))?;
             let suffix: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
-            let path = dir.join(format!("{stamp}-{suffix}.json"));
+            let path = self
+                .dir
+                .join(format!("handoff.invalid-{stamp}-{suffix}.json"));
             match fsx::create_atomic(&path, text.as_bytes()) {
                 Err(FilesError::Exists(_)) => continue,
                 other => return other,
@@ -167,10 +153,11 @@ impl RoomFiles {
         }
     }
 
-    /// Writes `edit` as the new handoff, saved by `by`, keeping the
-    /// previous version in the history. The caller holds the lock.
+    /// Saves `edit` over `current` (the log so far), appending its update
+    /// with the time and `by`. The caller holds the lock.
     fn write_handoff(
         &self,
+        current: Option<Handoff>,
         edit: HandoffEdit,
         members: &[RepoId],
         by: &str,
@@ -179,29 +166,38 @@ impl RoomFiles {
         for id in &edit.finding_ids {
             self.finding(*id, members)?;
         }
+        // Nothing changed: nothing is written.
+        if let Some(current) = &current
+            && edit.update.is_none()
+            && current.edit() == edit
+            && current.repositories == members
+        {
+            return Ok(current.clone());
+        }
+        let now = now_utc();
+        let mut updates = current.map(|c| c.updates).unwrap_or_default();
+        if let Some(update) = edit.update {
+            updates.push(HandoffUpdate {
+                at: now.clone(),
+                by: by.to_owned(),
+                progress: update.progress,
+                decisions: update.decisions,
+            });
+        }
         let handoff = Handoff {
             version: HANDOFF_VERSION,
             room_id: self.room.get(),
             repositories: members.to_vec(),
             goal: edit.goal,
-            progress: edit.progress,
-            decisions: edit.decisions,
             next_steps: edit.next_steps,
             finding_ids: edit.finding_ids,
             source_session_id: edit.source_session_id,
             source_run_id: edit.source_run_id,
-            updated_at: now_utc(),
+            updates,
+            updated_at: now,
             updated_by: Some(by.to_owned()),
         };
         handoff.validate(self.room).map_err(FilesError::Invalid)?;
-        // An unchanged handoff is not saved again.
-        if let Ok(current) = self.handoff()
-            && current.edit() == handoff.edit()
-            && current.repositories == handoff.repositories
-        {
-            return Ok(current);
-        }
-        self.archive_handoff()?;
         fsx::write_atomic(&self.handoff_path(), &handoff.to_json())?;
         Ok(handoff)
     }
@@ -354,10 +350,10 @@ impl RoomFiles {
         Handoff::parse(&text, self.room).map_err(FilesError::InvalidHandoff)
     }
 
-    /// Replaces `handoff.json` with `edit`, saved by `by` (`operator`, or
-    /// `agent:<tool>`). Every referenced finding must be a valid finding
-    /// of this room. The previous version goes to the history. An invalid
-    /// existing file is replaced too (a copy is kept): the operator saw it
+    /// Saves the operator's (or `by`'s) `edit`: the current-state fields
+    /// are replaced and its update, if any, is appended to the log. Every
+    /// referenced finding must be a valid finding of this room. An invalid
+    /// existing file is set aside and replaced: the operator saw it
     /// flagged and chose to save.
     pub fn save_handoff(
         &self,
@@ -366,7 +362,16 @@ impl RoomFiles {
         by: &str,
     ) -> Result<Handoff, FilesError> {
         let _lock = self.lock_handoff()?;
-        self.write_handoff(edit, members, by)
+        let current = match self.handoff() {
+            Ok(h) => Some(h),
+            Err(FilesError::MissingHandoff) => None,
+            Err(FilesError::InvalidHandoff(_)) => {
+                self.set_aside_invalid_handoff()?;
+                None
+            }
+            Err(e) => return Err(e),
+        };
+        self.write_handoff(current, edit, members, by)
     }
 
     /// Applies an agent's `patch` to the current handoff, or to an empty
@@ -386,7 +391,8 @@ impl RoomFiles {
             }
             Err(e) => return Err(e),
         };
-        self.write_handoff(patch.apply(&current), members, by)
+        let edit = patch.apply(&current);
+        self.write_handoff(Some(current), edit, members, by)
     }
 }
 
@@ -419,17 +425,19 @@ pub fn handoff_rules(program: &Path) -> String {
          operator's request: `{p} handoff update --goal \"<what the work is for>\" --progress \
          \"<where it stands>\" --next-step \"<first step>\"`.\n\
          3. Keep it up to date after each meaningful step (a commit, a finished part, a decision, \
-         a change of plan) and before you stop or the operator says they are done:\n\
-         \x20  - `--progress` replaces the progress: write where the work stands now, not a log.\n\
-         \x20  - `--decision \"<decision and why>\"` adds a decision (repeatable).\n\
+         a change of plan) and before you stop or the operator says they are done. The handoff \
+         is one log in time order: each update with `--progress` or `--decision` adds an entry \
+         with the time and your tool; earlier entries are never changed.\n\
+         \x20  - `--progress \"<what changed and where the work stands now>\"` adds an entry.\n\
+         \x20  - `--decision \"<decision and why>\"` adds a decision to that entry (repeatable).\n\
          \x20  - `--next-step \"<step>\"` (repeatable, in order) replaces the next steps; \
          `--clear-next-steps` when nothing is left.\n\
          \x20  - `--finding <id>` references a finding of the room.\n\
          \x20  - `--goal` replaces the goal; change it only when the operator changes it.\n\
          4. Keep it short and factual, so another agent can continue the work from it. Never \
          put secrets, tokens, passwords or credentials in it.\n\
-         5. Use only the command: never edit files under .atreon/ yourself. Every save keeps \
-         the previous version, so the operator can see what changed.",
+         5. Use only the command: never edit files under .atreon/ yourself. `handoff show` lists \
+         the latest entries; `handoff show --all` lists every one.",
         p = program.display(),
     )
 }
@@ -631,11 +639,12 @@ mod tests {
     }
 
     #[test]
-    fn agent_updates_create_and_keep_every_version() {
+    fn agent_updates_append_to_one_log() {
         let (_tmp, files, members) = setup();
         let patch = HandoffPatch {
             goal: Some("Add login".into()),
             next_steps: Some(vec!["Write the form".into()]),
+            progress: Some("Started".into()),
             ..Default::default()
         };
         // No handoff yet: the agent creates it.
@@ -644,21 +653,25 @@ mod tests {
             .unwrap();
         assert_eq!(first.goal, "Add login");
         assert_eq!(first.updated_by.as_deref(), Some("agent:claude"));
-        let history = files.handoff_history_dir();
-        assert!(!history.exists(), "nothing to keep before the first save");
+        assert_eq!(first.updates.len(), 1);
+        assert_eq!(first.updates[0].by, "agent:claude");
 
-        // The same change again saves nothing.
-        files
-            .update_handoff(&patch, &members, "agent:claude")
-            .unwrap();
-        assert!(!history.exists());
+        // Changing nothing writes nothing and adds no entry.
+        let same = HandoffPatch {
+            goal: Some("Add login".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            files.update_handoff(&same, &members, "agent:x").unwrap(),
+            first
+        );
 
         let finding = files.add_finding(new_finding("backend"), &members).unwrap();
         let second = files
             .update_handoff(
                 &HandoffPatch {
                     progress: Some("Form done".into()),
-                    add_decisions: vec!["Use sessions, not JWT".into()],
+                    decisions: vec!["Use sessions, not JWT".into()],
                     next_steps: Some(vec![]),
                     add_finding_ids: vec![finding.id, finding.id],
                     ..Default::default()
@@ -668,17 +681,32 @@ mod tests {
             )
             .unwrap();
         assert_eq!(second.goal, "Add login", "unset fields are kept");
-        assert_eq!(second.decisions, ["Use sessions, not JWT"]);
         assert!(second.next_steps.is_empty());
         assert_eq!(second.finding_ids, [finding.id]);
-        let kept: Vec<_> = fs::read_dir(&history).unwrap().collect();
-        assert_eq!(kept.len(), 1);
-        let old = fs::read_to_string(kept[0].as_ref().unwrap().path()).unwrap();
+        assert_eq!(second.updates.len(), 2);
         assert_eq!(
-            Handoff::parse(&old, RoomId::new(3).unwrap()).unwrap(),
-            first
+            second.updates[0], first.updates[0],
+            "earlier entries are kept"
         );
-        assert!(second.to_text().contains("by agent:codex"));
+        assert_eq!(second.updates[1].by, "agent:codex");
+        assert_eq!(second.updates[1].decisions, ["Use sessions, not JWT"]);
+        assert_eq!(files.handoff().unwrap(), second);
+        let text = second.to_text(false);
+        assert!(
+            text.contains("by agent:codex") && text.contains("Form done"),
+            "{text}"
+        );
+
+        // The operator edits the current state and adds an entry.
+        let edit = HandoffEdit {
+            update: Some(NewUpdate {
+                progress: "Reviewed".into(),
+                decisions: vec![],
+            }),
+            ..second.edit()
+        };
+        let third = files.save_handoff(edit, &members, "operator").unwrap();
+        assert_eq!(third.updates.len(), 3);
 
         // An invalid file is never replaced by an agent.
         fs::write(files.handoff_path(), "{ hand edit").unwrap();
@@ -690,10 +718,15 @@ mod tests {
             fs::read_to_string(files.handoff_path()).unwrap(),
             "{ hand edit"
         );
-        // The operator's save keeps a copy of it.
+        // The operator's save sets it aside first.
         files
             .save_handoff(HandoffEdit::default(), &members, "operator")
             .unwrap();
-        assert_eq!(fs::read_dir(&history).unwrap().count(), 2);
+        let aside: Vec<_> = fs::read_dir(files.handoff_path().parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with("handoff.invalid-"))
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
     }
 }

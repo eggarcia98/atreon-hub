@@ -833,15 +833,21 @@ async fn findings_and_confirmed_handoff() {
         (409, Some("handoff_empty"))
     );
 
-    let edit = json!({"goal": "Fix login", "progress": "", "decisions": ["Keep JWT"],
+    let edit = json!({"goal": "Fix login",
         "next_steps": ["Write the test"], "finding_ids": [fid],
-        "source_session_id": null, "source_run_id": null});
+        "source_session_id": null, "source_run_id": null,
+        "update": {"progress": "Found it", "decisions": ["Keep JWT"]}});
     let mut unknown = edit.clone();
     unknown["finding_ids"] = json!(["00000000-0000-4000-8000-000000000000"]);
     assert_eq!(server.put(&handoff, unknown).await.0, 404);
     let (s, saved) = server.put(&handoff, edit).await;
     assert_eq!(s, 200, "{saved}");
     assert_eq!(saved["handoff"]["repositories"], json!(["frontend"]));
+    assert_eq!(saved["handoff"]["updates"][0]["by"], "operator");
+    assert_eq!(
+        saved["handoff"]["updates"][0]["decisions"],
+        json!(["Keep JWT"])
+    );
 
     let shell = json!({"tool": "shell", "anchor": "frontend"});
     assert_eq!(
@@ -996,7 +1002,7 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
     let (s, _) = server
         .put(
             &format!("/rooms/{room}/handoff"),
-            json!({"goal": "Port the API", "progress": "", "decisions": [], "next_steps": [],
+            json!({"goal": "Port the API", "next_steps": [],
                    "finding_ids": [], "source_session_id": null, "source_run_id": null}),
         )
         .await;
@@ -1110,7 +1116,7 @@ async fn opencode_is_anchor_only_and_receives_the_handoff_with_prompt() {
     server
         .put(
             &format!("/rooms/{room}/handoff"),
-            json!({"goal": "Check it", "progress": "", "decisions": [], "next_steps": [],
+            json!({"goal": "Check it", "next_steps": [],
                    "finding_ids": [], "source_session_id": null, "source_run_id": null}),
         )
         .await;

@@ -17,7 +17,7 @@ Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in
 - **Agents and skills.** See which agents are installed and signed in, sign them in from the browser, and manage the global skills each agent can see.
 - **Azure DevOps.** Link an epic, story, bug or task to a room with its child items, let agents read work items on request, and post HTML progress comments after you approve them. See [integrations](docs/INTEGRATIONS.md).
 - **Findings.** Record bugs, security notes and improvements per room, from the UI or by asking an agent, as plain Markdown files next to the work.
-- **Handoff.** Each room keeps a shared context (goal, progress, decisions, next steps): agents read it before they start and keep it up to date with `atreon handoff`, every version is kept, and you can edit it or send it as the reviewed first message of a new session.
+- **Handoff.** Each room keeps a shared context (goal, progress, decisions, next steps): agents read it before they start and keep it up to date with `atreon handoff`, progress is kept as a log in time order, and you can edit it or send it as the reviewed first message of a new session.
 - **Safe cleanup.** Removing worktrees, or deleting a whole room, is checked first: uncommitted changes, unfinished merges and locked worktrees block it, and branches are always kept.
 - **Isolated instances.** Run production and development side by side, each with its own data, port, token and service.
 

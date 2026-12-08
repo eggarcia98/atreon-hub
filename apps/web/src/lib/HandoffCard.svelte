@@ -39,9 +39,10 @@
 
   type Draft = {
     goal: string;
+    nextSteps: string;
+    /** A new log entry; empty when none is added. */
     progress: string;
     decisions: string;
-    nextSteps: string;
     findingIds: string[];
     sourceSession: string;
   };
@@ -50,8 +51,8 @@
     const h = s.handoff;
     return {
       goal: h?.goal ?? '',
-      progress: h?.progress ?? '',
-      decisions: (h?.decisions ?? []).join('\n'),
+      progress: '',
+      decisions: '',
       nextSteps: (h?.next_steps ?? []).join('\n'),
       findingIds: [...(h?.finding_ids ?? [])],
       sourceSession: h?.source_session_id ?? '',
@@ -65,14 +66,14 @@
       .filter((l) => l !== '');
 
   function toEdit(d: Draft): HandoffEdit {
+    const decisions = lines(d.decisions);
     return {
       goal: d.goal,
-      progress: d.progress,
-      decisions: lines(d.decisions),
       next_steps: lines(d.nextSteps),
       finding_ids: d.findingIds,
       source_session_id: d.sourceSession || null,
       source_run_id: null,
+      update: d.progress.trim() || decisions.length ? { progress: d.progress, decisions } : null,
     };
   }
 
@@ -201,8 +202,8 @@
   <h2>Handoff</h2>
   <p class="muted">
     Shared context of the room. Agents read it before they start and keep it up to date with
-    <code>atreon handoff</code>; you can edit it here too. Every save keeps the previous version in
-    <code>.atreon/handoff-history/</code>.
+    <code>atreon handoff</code>; you can edit it here too. Progress and decisions form a log in time
+    order: each save can add an entry, and earlier entries are never changed.
   </p>
   {#if current.error}
     <p class="error">
@@ -213,7 +214,7 @@
   {#if changedMeanwhile && current.handoff}
     <p class="error">
       The handoff was saved{who(current.handoff.updated_by)} while you were editing. Saving now
-      replaces it (that version is kept in the history).
+      replaces the goal, next steps and findings with yours (the log is kept and your update is added).
       <button onclick={takeLatest}>Show the latest and drop my changes</button>
     </p>
   {/if}
@@ -224,17 +225,37 @@
       <textarea bind:value={draft.goal} rows="2"></textarea>
     </label>
     <label>
-      Progress so far
-      <textarea bind:value={draft.progress} rows="3"></textarea>
+      Next steps (one per line)
+      <textarea bind:value={draft.nextSteps} rows="3"></textarea>
     </label>
+    <div class="log">
+      <span class="legend">Updates (oldest first)</span>
+      {#if !current.handoff?.updates.length}
+        <p class="muted">No updates yet.</p>
+      {:else}
+        <ol>
+          {#each current.handoff.updates as u, i (i)}
+            <li>
+              <span class="muted">{new Date(u.at).toLocaleString()} · {who(u.by).replace(/^ by /, '')}</span>
+              {#if u.progress}<p>{u.progress}</p>{/if}
+              {#if u.decisions?.length}
+                <ul>
+                  {#each u.decisions as d, j (j)}<li>{d}</li>{/each}
+                </ul>
+              {/if}
+            </li>
+          {/each}
+        </ol>
+      {/if}
+    </div>
     <div class="cols">
       <label>
-        Decisions (one per line)
-        <textarea bind:value={draft.decisions} rows="3"></textarea>
+        Add an update: progress
+        <textarea bind:value={draft.progress} rows="3"></textarea>
       </label>
       <label>
-        Next steps (one per line)
-        <textarea bind:value={draft.nextSteps} rows="3"></textarea>
+        Decisions of this update (one per line)
+        <textarea bind:value={draft.decisions} rows="3"></textarea>
       </label>
     </div>
     {#if findings.findings.length > 0 || missing.length > 0}
@@ -368,6 +389,39 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .log {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .log .legend {
+    color: var(--ink-3);
+    font-size: var(--fs-sm);
+  }
+
+  .log ol {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 10px;
+    border-left: 2px solid var(--line);
+    max-height: 320px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .log p {
+    margin: 2px 0 0;
+    white-space: pre-wrap;
+  }
+
+  .log ul {
+    margin: 2px 0 0;
+    padding-left: 18px;
   }
 
   .cols {

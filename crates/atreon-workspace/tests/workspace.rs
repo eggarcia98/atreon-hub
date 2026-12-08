@@ -223,7 +223,7 @@ fn single_repo_room_layout() {
     assert_eq!(mode(&handoff), 0o600);
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&handoff).unwrap()).unwrap();
-    assert_eq!(json["version"], 1);
+    assert_eq!(json["version"], 2);
     assert_eq!(json["room_id"], 1);
     assert_eq!(json["repositories"], serde_json::json!(["frontend"]));
 

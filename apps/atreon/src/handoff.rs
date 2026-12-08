@@ -2,9 +2,9 @@
 //!
 //! Agents run these from inside a room worktree, as the managed
 //! `atreon-handoff` skill and the session instructions describe: they read
-//! the handoff before starting work and keep it up to date. Every save
-//! keeps the previous version in `.atreon/handoff-history/`, and a lock
-//! serializes saves with the server.
+//! the handoff before starting work and keep it up to date. Progress and
+//! decisions are appended to the handoff's log with the time and the tool;
+//! a lock serializes saves with the server.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -23,6 +23,9 @@ pub(crate) enum HandoffCommand {
     Show {
         #[arg(long)]
         room: Option<u64>,
+        /// Every update of the log, not only the latest ones.
+        #[arg(long)]
+        all: bool,
     },
     /// Update the handoff of the room whose worktree contains the current
     /// directory; creates it when the room has none. Unset fields are kept.
@@ -30,10 +33,11 @@ pub(crate) enum HandoffCommand {
         /// What the room's work is for. Replaces the goal.
         #[arg(long)]
         goal: Option<String>,
-        /// Where the work stands now. Replaces the progress.
+        /// What changed and where the work stands now. Adds an entry to
+        /// the log.
         #[arg(long)]
         progress: Option<String>,
-        /// A decision to add, with its reason. Repeatable.
+        /// A decision, with its reason, for the new entry. Repeatable.
         #[arg(long = "decision")]
         decisions: Vec<String>,
         /// The next steps, in order. Repeatable; replaces the list.
@@ -68,14 +72,14 @@ pub(crate) fn run(config: &Path, cmd: HandoffCommand) -> Result<ExitCode> {
     let (root, store) = open(config)?;
     let cwd = std::env::current_dir().context("could not read the current directory")?;
     match cmd {
-        HandoffCommand::Show { room } => {
+        HandoffCommand::Show { room, all } => {
             let room = match room {
                 Some(id) => RoomId::new(id).context("invalid room ID")?,
                 None => locate(&root.rooms_dir(), &cwd)?.0,
             };
             room_record(&store, room)?;
             match room_files(&root, room).handoff() {
-                Ok(h) => print!("{}", h.to_text()),
+                Ok(h) => print!("{}", h.to_text(all)),
                 Err(FilesError::MissingHandoff) => println!("No handoff yet for this room."),
                 Err(e) => return Err(e.into()),
             }
@@ -93,8 +97,7 @@ pub(crate) fn run(config: &Path, cmd: HandoffCommand) -> Result<ExitCode> {
             let patch = HandoffPatch {
                 goal,
                 progress,
-                decisions: None,
-                add_decisions: decisions,
+                decisions,
                 next_steps: if clear_next_steps {
                     Some(Vec::new())
                 } else if next_steps.is_empty() {

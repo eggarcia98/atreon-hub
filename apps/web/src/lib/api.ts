@@ -218,20 +218,31 @@ export type NewFinding = {
   action: string | null;
 };
 
+/** One entry of the handoff log; entries are only ever appended. */
+export type HandoffUpdate = {
+  at: string;
+  /** `operator`, or `agent:<tool>`. */
+  by: string;
+  progress: string;
+  decisions?: string[];
+};
+
 export type HandoffEdit = {
   goal: string;
-  progress: string;
-  decisions: string[];
   next_steps: string[];
   finding_ids: string[];
   source_session_id: string | null;
   source_run_id: string | null;
+  /** An entry to append to the log. */
+  update?: { progress: string; decisions: string[] } | null;
 };
 
-export type Handoff = HandoffEdit & {
+export type Handoff = Omit<HandoffEdit, 'update'> & {
   version: number;
   room_id: number;
   repositories: string[];
+  /** The log, oldest first. */
+  updates: HandoffUpdate[];
   updated_at: string;
   /** `operator`, or `agent:<tool>`; absent in older files. */
   updated_by?: string | null;
