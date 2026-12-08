@@ -198,15 +198,6 @@ fn progress_sentence(p: &Progress, budget: Option<f64>) -> String {
 
 const STYLE_LINKS: &str = r#"<link rel="preload" href="/assets/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/docs.css">"#;
 
-/// What to ask a room's agent, and the command it runs. Agents learn the
-/// commands from their session instructions and the managed skills.
-const CHEAT_SHEET: &str = "<section class=\"cheat\" aria-labelledby=\"cheat-h\"><p class=\"toc-h\" id=\"cheat-h\">Ask an agent</p><dl>\
-<div><dt>Plan</dt><dd>“Update the room plan”</dd><dd><code>atreon plan show</code></dd></div>\
-<div><dt>Handoff</dt><dd>“Update the handoff before you stop”</dd><dd><code>atreon handoff show</code></dd></div>\
-<div><dt>Findings</dt><dd>“Record this as a finding”</dd><dd><code>atreon finding add</code></dd></div>\
-<div><dt>Azure DevOps</dt><dd>“Read work item 5745”</dd><dd><code>atreon azure</code></dd></div>\
-</dl><p class=\"cheat-n\">Run inside the room. Every agent knows these.</p></section>";
-
 /// The page shell. `toc` entries are (anchor, label, depth).
 fn shell(
     instance: &str,
@@ -265,10 +256,9 @@ fn shell(
         rail.push_str("<p class=\"empty\">No rooms yet.</p>");
     }
 
-    let mut toc_html =
-        String::from("<aside class=\"toc\" aria-label=\"On this page and cheat sheet\">");
+    let mut toc_html = String::new();
     if !toc.is_empty() {
-        toc_html.push_str("<nav class=\"toc-nav\" aria-label=\"On this page\"><p class=\"toc-h\">On this page</p><ul>");
+        toc_html.push_str("<aside class=\"toc\" aria-label=\"On this page\"><p class=\"toc-h\">On this page</p><ul>");
         for (anchor, label, depth) in toc {
             let _ = write!(
                 toc_html,
@@ -277,10 +267,8 @@ fn shell(
                 esc(label)
             );
         }
-        toc_html.push_str("</ul></nav>");
+        toc_html.push_str("</ul></aside>");
     }
-    toc_html.push_str(CHEAT_SHEET);
-    toc_html.push_str("</aside>");
 
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex,nofollow\"><meta name=\"referrer\" content=\"no-referrer\"><title>{title} · Atreon Hub</title>{STYLE_LINKS}</head><body>\

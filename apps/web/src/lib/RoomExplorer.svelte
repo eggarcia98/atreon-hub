@@ -4,6 +4,7 @@
   // stay in the Files view, which "Open in Files" reaches.
   import { api, errorMessage, type Folder, type Room } from './api';
   import ChangesPanel from './ChangesPanel.svelte';
+  import CheatSheet from './CheatSheet.svelte';
   import Icon from './Icon.svelte';
   import { openFiles as openFilesView } from './router.svelte';
   import { activeFile, openFile, roomTabs, savePanel, togglePanel } from './roomTabs.svelte';
@@ -139,6 +140,7 @@
       <ChangesPanel {room} />
     {:else if root}{@render tree(root, 0)}{/if}
   </div>
+  <CheatSheet />
 </aside>
 
 <style>
