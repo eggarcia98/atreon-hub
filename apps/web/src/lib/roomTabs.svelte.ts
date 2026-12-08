@@ -37,12 +37,33 @@ function write(key: string, value: unknown) {
   }
 }
 
+type Panel = { open: boolean; width: number; view: 'files' | 'changes' };
+
 export const roomTabs = $state({
   rooms: read<Record<string, RoomFiles>>(FILES_KEY, {}),
-  /** Unsaved edits by file path. */
+  /** Unsaved edits by tab key (a file path, or a diff key). */
   drafts: {} as Record<string, Draft>,
-  panel: read<{ open: boolean; width: number }>(PANEL_KEY, { open: true, width: 280 }),
+  panel: { open: true, width: 280, view: 'files', ...read<Partial<Panel>>(PANEL_KEY, {}) } as Panel,
+  /** Bumped after a change is saved, accepted or rejected, so lists refresh. */
+  changesTick: 0,
 });
+
+/**
+ * Tabs that review a Git change are keyed `diff:<scope>:<repo>:<path>`;
+ * other tabs are absolute file paths.
+ */
+export type DiffRef = { scope: 'uncommitted' | 'branch'; repo: string; path: string };
+
+export const diffKey = (d: DiffRef) => `diff:${d.scope}:${d.repo}:${d.path}`;
+
+export function parseDiff(key: string): DiffRef | null {
+  const m = /^diff:(uncommitted|branch):([^:]+):(.+)$/.exec(key);
+  return m ? { scope: m[1] as DiffRef['scope'], repo: m[2], path: m[3] } : null;
+}
+
+export function changed() {
+  roomTabs.changesTick++;
+}
 
 function entry(room: number): RoomFiles {
   return (roomTabs.rooms[room] ??= { files: [], active: null });
@@ -94,7 +115,7 @@ export function showSession(room: number) {
 /** Closes a file tab, asking first when it has unsaved edits. */
 export async function closeFile(room: number, path: string) {
   if (isDirty(path)) {
-    const name = path.split('/').pop();
+    const name = (parseDiff(path)?.path ?? path).split('/').pop();
     const ok = await ask(`Close ${name} and discard its unsaved changes?`, {
       confirmLabel: 'Discard',
       danger: true,

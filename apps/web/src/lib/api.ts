@@ -54,6 +54,54 @@ export type Room = {
 
 export type RunState = 'starting' | 'running' | 'succeeded' | 'failed' | 'stopped' | 'interrupted';
 
+export type ChangeKind =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'renamed'
+  | 'copied'
+  | 'type_changed'
+  | 'untracked'
+  | 'conflict';
+
+export type ChangedFile = {
+  /** Relative to the worktree. */
+  path: string;
+  orig_path: string | null;
+  kind: ChangeKind;
+  /** Accepted (in the index). */
+  staged: boolean;
+  /** Not yet accepted. */
+  unstaged: boolean;
+  added: number | null;
+  removed: number | null;
+};
+
+export type ChangeScope = 'uncommitted' | 'branch';
+
+/** A room worktree's changes, from Git. */
+export type RepoChanges = {
+  repo_id: string;
+  path: string;
+  branch: string | null;
+  head: string | null;
+  base: string;
+  merge_base: string | null;
+  ahead: number;
+  behind: number;
+  operation: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null;
+  uncommitted: ChangedFile[];
+  branch_files: ChangedFile[];
+  truncated: boolean;
+};
+
+/** The earlier version of a changed file. */
+export type Original =
+  | { kind: 'absent' }
+  | { kind: 'text'; content: string }
+  | { kind: 'binary'; size: number }
+  | { kind: 'too_large'; size: number };
+
 /** A TCP port a room's process listens on, on the server. */
 export type RoomPort = {
   port: number;
@@ -454,6 +502,22 @@ export const api = {
   runs: (room: number) => request<Run[]>('GET', `/rooms/${room}/runs`),
   sessions: (room: number) => request<Session[]>('GET', `/rooms/${room}/sessions`),
   ports: (room: number) => request<RoomPort[]>('GET', `/rooms/${room}/ports`),
+  changes: (room: number) => request<RepoChanges[]>('GET', `/rooms/${room}/changes`),
+  changeOriginal: (room: number, repo: string, path: string, scope: ChangeScope) =>
+    request<Original>(
+      'GET',
+      `/rooms/${room}/changes/original?${new URLSearchParams({ repo, path, scope })}`,
+    ),
+  acceptChange: (room: number, repo: string, path: string, scope: ChangeScope) =>
+    request<void>('POST', `/rooms/${room}/changes/accept`, { repo, path, scope }),
+  unacceptChange: (room: number, repo: string, path: string, scope: ChangeScope) =>
+    request<void>('POST', `/rooms/${room}/changes/unaccept`, { repo, path, scope }),
+  rejectChange: (room: number, repo: string, path: string, scope: ChangeScope) =>
+    request<{ backup: string | null }>('POST', `/rooms/${room}/changes/reject`, {
+      repo,
+      path,
+      scope,
+    }),
   /** What each live run appears to be doing, by run ID. */
   activity: () => request<Record<string, Activity>>('GET', '/activity'),
   /** The newest pull request of each room branch, read with gh. */

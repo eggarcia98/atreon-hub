@@ -286,9 +286,13 @@
       <div class="pane top">
         {#if files.length}
           <!-- Loaded on first use: the editor is the largest part of the UI. -->
-          {#await import('../lib/FileTab.svelte') then { default: FileTab }}
+          {#await Promise.all([import('../lib/FileTab.svelte'), import('../lib/DiffTab.svelte')]) then [{ default: FileTab }, { default: DiffTab }]}
             {#each files as path (path)}
-              <FileTab {path} active={shownFile === path} />
+              {#if path.startsWith('diff:')}
+                {#if room}<DiffTab tabKey={path} {room} active={shownFile === path} />{/if}
+              {:else}
+                <FileTab {path} active={shownFile === path} />
+              {/if}
             {/each}
           {/await}
         {/if}

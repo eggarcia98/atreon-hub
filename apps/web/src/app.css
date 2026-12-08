@@ -35,6 +35,13 @@
   --danger: oklch(0.53 0.16 28);
   --danger-soft: oklch(0.965 0.02 28);
 
+  /* Diffs: added and removed lines (soft) and the changed text in them. */
+  --diff-add-soft: oklch(0.965 0.035 155);
+  --diff-add: oklch(0.9 0.07 155);
+  --diff-del-soft: oklch(0.965 0.025 28);
+  --diff-del: oklch(0.9 0.06 28);
+  --diff-info-soft: oklch(0.96 0.03 245);
+
   /* Shape */
   --r-sm: 6px;
   --r-md: 8px;

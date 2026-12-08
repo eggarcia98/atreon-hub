@@ -43,6 +43,16 @@ const ALIASES: Record<string, string> = {
   lock: 'toml',
 };
 
+/** Language support for a key from {@link languageOf}; none when it fails to load. */
+export async function loadLanguage(key: string | null): Promise<Extension> {
+  if (!key) return [];
+  try {
+    return await LANGUAGES[key]();
+  } catch {
+    return [];
+  }
+}
+
 /** The language key of a file name, if it has one. */
 export function languageOf(name: string): string | null {
   const lower = name.toLowerCase();
@@ -54,7 +64,7 @@ export function languageOf(name: string): string | null {
   return key in LANGUAGES ? key : null;
 }
 
-const theme = EditorView.theme({
+export const theme = EditorView.theme({
   '&': {
     height: '100%',
     fontSize: 'var(--fs-base)',

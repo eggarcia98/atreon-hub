@@ -216,6 +216,7 @@ dependencies = [
  "atreon-instance",
  "atreon-store",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

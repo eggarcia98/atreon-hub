@@ -11,6 +11,7 @@ atreon-core.workspace = true
 atreon-findings.workspace = true
 atreon-instance.workspace = true
 atreon-store.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

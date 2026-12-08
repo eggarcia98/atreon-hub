@@ -3,6 +3,7 @@
   // a file opens it in a tab of the room. Uploads, downloads and search
   // stay in the Files view, which "Open in Files" reaches.
   import { api, errorMessage, type Folder, type Room } from './api';
+  import ChangesPanel from './ChangesPanel.svelte';
   import Icon from './Icon.svelte';
   import { openFiles as openFilesView } from './router.svelte';
   import { activeFile, openFile, roomTabs, savePanel, togglePanel } from './roomTabs.svelte';
@@ -102,7 +103,21 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="grip" title="Drag to resize" onpointerdown={startResize}></div>
   <header>
-    <span class="title">Explorer</span>
+    <span class="views" role="tablist" aria-label="Panel">
+      {#each [['files', 'Explorer'], ['changes', 'Changes']] as [v, label] (v)}
+        <button
+          role="tab"
+          class="view"
+          class:on={roomTabs.panel.view === v}
+          aria-selected={roomTabs.panel.view === v}
+          onclick={() => {
+            roomTabs.panel.view = v as 'files' | 'changes';
+            savePanel();
+          }}>{label}</button
+        >
+      {/each}
+    </span>
+    {#if roomTabs.panel.view === 'files'}
     <button class="ghost icon" title="Refresh" aria-label="Refresh" onclick={refresh}>
       <Icon name="refresh" size={14} />
     </button>
@@ -114,12 +129,15 @@
     >
       <Icon name="external" size={14} />
     </button>
+    {/if}
     <button class="ghost icon" title="Hide the explorer" aria-label="Hide the explorer" onclick={togglePanel}>
       <Icon name="x" size={14} />
     </button>
   </header>
   <div class="nodes">
-    {#if root}{@render tree(root, 0)}{/if}
+    {#if roomTabs.panel.view === 'changes'}
+      <ChangesPanel {room} />
+    {:else if root}{@render tree(root, 0)}{/if}
   </div>
 </aside>
 
@@ -156,13 +174,28 @@
     flex-shrink: 0;
   }
 
-  .title {
+  .views {
     flex: 1;
-    font-size: var(--fs-sm);
+    display: flex;
+    gap: 2px;
+  }
+
+  .view {
+    height: 26px;
+    padding: 0 8px;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--fs-xs);
     font-weight: 600;
-    color: var(--ink-2);
     text-transform: uppercase;
     letter-spacing: 0.04em;
+    color: var(--ink-3);
+  }
+
+  .view.on {
+    color: var(--ink);
+    background: var(--chrome-hover);
   }
 
   .icon {

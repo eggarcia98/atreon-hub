@@ -46,6 +46,7 @@ A *linked worktree* is an extra working directory of an existing repository, cre
 | `.atreon/sessions/` | Per-run terminal output logs; not a copy of the provider conversation |
 | `.atreon/handoff.json` | Shared cross-agent context, kept by the room's agents (`atreon handoff update`) and the operator: the current goal and next steps, and a chronological log of updates that is only appended to. `.atreon/.handoff.lock` serializes saves. Not an execution queue |
 | `.atreon/azure.json` | Snapshot of the room's linked Azure DevOps work items; refreshed on request, never kept in sync |
+| `.atreon/discarded/` | Copies of files the operator rejected in the Changes panel, taken just before Git restored them: `<UTC time>-<random>-<repo>/<path in the worktree>`. Kept with the room, never deleted by the server |
 | `.atreon/uploads/` | What the operator sent to the room's agents from a terminal: pasted images in `screenshots/` (`<UTC time>-<random>-screenshot.<ext>`) and dropped or pasted files in `files/` (`<UTC time>-<random>-<name>`), one new file each, 0600; kept with the room, never deleted by the server |
 | `data/integrations/` | Integration settings, one file per service, mode 0600; see [integrations](INTEGRATIONS.md) |
 | Provider-native store | Native conversation state, owned by the tool under the service user's home |

@@ -2047,3 +2047,76 @@ async fn a_room_lists_the_ports_its_processes_listen_on() {
         .post(&format!("/runs/{shell_id}/stop"), json!({}))
         .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn room_changes_can_be_reviewed_accepted_and_rejected() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let (_, dto) = server.get(&format!("/rooms/{room}")).await;
+    let worktree = PathBuf::from(dto["members"][0]["path"].as_str().unwrap());
+    fs::write(worktree.join("README.md"), "changed\n").unwrap();
+    fs::write(worktree.join("new.txt"), "one\ntwo\n").unwrap();
+
+    let (s, list) = server.get(&format!("/rooms/{room}/changes")).await;
+    assert_eq!(s, 200, "{list}");
+    let repo = &list[0];
+    assert_eq!(repo["repo_id"], "frontend");
+    let files = repo["uncommitted"].as_array().unwrap();
+    let readme = files.iter().find(|f| f["path"] == "README.md").unwrap();
+    assert_eq!(
+        (readme["kind"].as_str(), readme["added"].as_u64()),
+        (Some("modified"), Some(1))
+    );
+    let new = files.iter().find(|f| f["path"] == "new.txt").unwrap();
+    assert_eq!(
+        (new["kind"].as_str(), new["added"].as_u64()),
+        (Some("untracked"), Some(2))
+    );
+
+    let url =
+        format!("/rooms/{room}/changes/original?repo=frontend&path=README.md&scope=uncommitted");
+    let (s, original) = server.get(&url).await;
+    assert_eq!(s, 200, "{original}");
+    assert_eq!(original, json!({"kind": "text", "content": "hi\n"}));
+    // Only listed files: anything else is refused.
+    let url = format!("/rooms/{room}/changes/original?repo=frontend&path=../x&scope=uncommitted");
+    assert_eq!(server.get(&url).await.0, 422);
+
+    let file = |path: &str| json!({"repo": "frontend", "path": path, "scope": "uncommitted"});
+    let (s, b) = server
+        .post(&format!("/rooms/{room}/changes/accept"), file("new.txt"))
+        .await;
+    assert_eq!(s, 200, "{b}");
+    let (_, list) = server.get(&format!("/rooms/{room}/changes")).await;
+    let new = list[0]["uncommitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "new.txt")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (new["kind"].as_str(), new["staged"].as_bool()),
+        (Some("added"), Some(true))
+    );
+
+    // Rejecting keeps a copy in the room's .atreon/discarded.
+    let (s, b) = server
+        .post(&format!("/rooms/{room}/changes/reject"), file("README.md"))
+        .await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(
+        fs::read_to_string(worktree.join("README.md")).unwrap(),
+        "hi\n"
+    );
+    let backup = PathBuf::from(b["backup"].as_str().unwrap());
+    assert!(
+        backup.starts_with(worktree.parent().unwrap().join(".atreon/discarded")),
+        "{backup:?}"
+    );
+    assert_eq!(fs::read_to_string(backup).unwrap(), "changed\n");
+    let (s, _) = server
+        .post(&format!("/rooms/{room}/changes/reject"), file("README.md"))
+        .await;
+    assert_eq!(s, 422, "nothing left to reject");
+}

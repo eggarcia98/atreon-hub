@@ -11,6 +11,7 @@
     activeFile,
     closeFile,
     isDirty,
+    parseDiff,
     roomFiles,
     showFile,
     showSession,
@@ -41,7 +42,10 @@
     return run?.console ? `${name} · console` : name;
   }
 
-  const fileName = (path: string) => path.split('/').pop() ?? path;
+  const fileName = (path: string) => {
+    const d = parseDiff(path);
+    return (d?.path ?? path).split('/').pop() ?? path;
+  };
 
   function openRun(id: string) {
     if (room !== undefined) showSession(room);
@@ -113,11 +117,11 @@
           class="open"
           role="tab"
           aria-selected={active}
-          title={path}
+          title={parseDiff(path) ? `Review ${parseDiff(path)?.path} (${parseDiff(path)?.scope})` : path}
           onclick={() => room !== undefined && showFile(room, path)}
           onkeydown={(e) => onFileKey(e, path)}
         >
-          <Icon name="file" size={14} />
+          <Icon name={path.startsWith('diff:') ? 'branch' : 'file'} size={14} />
           <span class="name">{fileName(path)}</span>
           {#if isDirty(path)}<span class="dot" aria-label="Unsaved changes" title="Unsaved changes"></span>{/if}
         </button>

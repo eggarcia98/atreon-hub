@@ -10,6 +10,7 @@
 
 mod archive;
 mod auth;
+mod changes;
 mod dto;
 mod error;
 mod files;

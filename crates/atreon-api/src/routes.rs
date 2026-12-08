@@ -21,7 +21,9 @@ use crate::dto::{
     SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
 };
 use crate::state::StateInner;
-use crate::{ApiError, AppState, auth, files, findings, integrations, pastes, ports, terminal};
+use crate::{
+    ApiError, AppState, auth, changes, files, findings, integrations, pastes, ports, terminal,
+};
 
 /// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
 const FILE_BODY_LIMIT: usize = 8 * 1024 * 1024;
@@ -49,6 +51,11 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/rooms/{id}/runs", get(list_runs).post(launch))
         .route("/rooms/{id}/sessions", get(list_sessions))
         .route("/rooms/{id}/ports", get(room_ports))
+        .route("/rooms/{id}/changes", get(changes::list))
+        .route("/rooms/{id}/changes/original", get(changes::original))
+        .route("/rooms/{id}/changes/accept", post(changes::accept))
+        .route("/rooms/{id}/changes/unaccept", post(changes::unaccept))
+        .route("/rooms/{id}/changes/reject", post(changes::reject))
         .route("/rooms/{id}/sessions/titles", get(session_titles))
         .route("/rooms/{id}/console", post(open_console))
         .route(

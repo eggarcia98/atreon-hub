@@ -5,6 +5,7 @@
 //! the store first, so [`Workspace::reconcile`] can finish or fail it
 //! truthfully after an interruption.
 
+pub mod changes;
 mod error;
 mod fsops;
 mod git;
