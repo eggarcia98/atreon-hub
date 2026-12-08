@@ -1,6 +1,6 @@
 <script lang="ts">
   // The room window: start or open its agent, its worktrees, findings,
-  // handoff from the plan, history and lifecycle. Opened from the sidebar or the overview.
+  // handoff from the plan and lifecycle. Opened from the sidebar or the overview.
   import { onMount } from 'svelte';
   import {
     AGENT_LABELS,
@@ -10,7 +10,6 @@
     type Findings,
     type LaunchOptions,
     type ReleasePlan,
-    type Run,
     type Session,
     type SessionScope,
     type Room,
@@ -28,11 +27,10 @@
 
   let { id, onclose }: { id: number; onclose: () => void } = $props();
 
-  type Tab = 'overview' | 'conversations' | 'findings' | 'azure' | 'handoff';
+  type Tab = 'overview' | 'findings' | 'azure' | 'handoff';
   let tab = $state<Tab>('overview');
 
   let room = $state<Room | null>(null);
-  let runs = $state<Run[]>([]);
   let sessions = $state<Session[]>([]);
   let tools = $state<Tool[]>([]);
   let toolName = $state('');
@@ -46,8 +44,6 @@
   let findings = $state<Findings>({ findings: [], invalid: [] });
   let filesError = $state('');
   let titles = $state<Record<string, string>>({});
-  let showAll = $state(false);
-  let showRuns = $state(false);
   const LIST = 3;
 
   // Whether agents are told the plan rules and how to record findings
@@ -82,8 +78,6 @@
     findings.findings.filter((f) => f.status === 'open' || f.status === 'acknowledged').length,
   );
   const activeTool = $derived(ensureRun(room?.active_run)?.tool ?? undefined);
-  // The tool of a listed run, from its session.
-  const toolOf = (run: Run) => run.tool ?? sessions.find((s) => s.id === run.session_id)?.tool;
 
   // Default anchor: "frontend" if present, else the first repository ID in
   // ASCII order (the same rule the adapters document).
@@ -95,18 +89,15 @@
   async function load() {
     try {
       let all: Session[];
-      let allRuns: Run[];
       let allTools: Tool[];
-      [room, allRuns, all, allTools] = await Promise.all([
+      [room, all, allTools] = await Promise.all([
         api.room(id),
-        api.runs(id),
         api.sessions(id),
         api.tools(),
       ]);
       // The shell is always there beside the agent (the console): it is not
-      // an agent to start, a conversation or a run worth listing.
+      // an agent to start or a conversation worth listing.
       tools = allTools.filter((t) => t.name !== 'shell');
-      runs = allRuns.filter((r) => !r.console && r.tool !== 'shell');
       sessions = all.filter((s) => !s.last_run?.console && s.tool !== 'shell');
       if (!anchor && room) anchor = defaultAnchor(room);
       if (!toolName) toolName = tools.find((t) => t.available)?.name ?? '';
@@ -133,7 +124,6 @@
       (b.last_run?.started_at ?? b.created_at).localeCompare(a.last_run?.started_at ?? a.created_at),
     ),
   );
-  const visible = $derived(showAll ? ordered : ordered.slice(0, LIST));
   const titleOf = (s: Session) => titles[s.id] ?? `${label(s.tool)} conversation`;
   const branches = $derived([...new Set(room?.members.map((m) => m.branch) ?? [])]);
 
@@ -238,11 +228,10 @@
   </header>
 
   <div class="tabs" role="tablist">
-    {#each [['overview', 'Overview'], ['conversations', 'Conversations'], ['findings', 'Findings'], ['azure', 'Azure'], ['handoff', 'Handoff']] as [key, name] (key)}
+    {#each [['overview', 'Overview'], ['findings', 'Findings'], ['azure', 'Azure'], ['handoff', 'Handoff']] as [key, name] (key)}
       <button role="tab" class:on={tab === key} aria-selected={tab === key} onclick={() => (tab = key as Tab)}>
         {name}
         {#if key === 'findings' && openFindings > 0}<span class="count">{openFindings}</span>{/if}
-        {#if key === 'conversations' && sessions.length > 0}<span class="count">{sessions.length}</span>{/if}
       </button>
     {/each}
   </div>
@@ -315,12 +304,7 @@
 
       {#if sessions.length > 0}
         <section>
-          <div class="section-head">
-            <h3>Recent conversations</h3>
-            {#if sessions.length > LIST}
-              <button class="link small" onclick={() => (tab = 'conversations')}>All {sessions.length}</button>
-            {/if}
-          </div>
+          <h3>Recent conversations</h3>
           {@render conversations(ordered.slice(0, LIST))}
         </section>
       {/if}
@@ -393,45 +377,6 @@
                   })}>Remove worktrees</button
               >
             </div>
-          {/if}
-        </section>
-      {/if}
-    {:else if tab === 'conversations'}
-      {#if error}<p class="error">{error}</p>{/if}
-      {#if sessions.length === 0}
-        <p class="muted">No conversations yet. Start an agent from Overview.</p>
-      {:else}
-        {@render conversations(visible)}
-        {#if ordered.length > LIST}
-          <button class="link small more" onclick={() => (showAll = !showAll)}>
-            {showAll ? 'Show fewer' : `Show all ${ordered.length}`}
-          </button>
-        {/if}
-      {/if}
-
-      {#if runs.length > 0}
-        <section>
-          <button class="disclosure" aria-expanded={showRuns} onclick={() => (showRuns = !showRuns)}>
-            <Icon name={showRuns ? 'chevron-down' : 'chevron-right'} size={14} />Run log
-            <span class="count">{runs.length}</span>
-          </button>
-          {#if showRuns}
-            <ul class="rows runs">
-              {#each runs as run (run.id)}
-                <li>
-                  <StateBadge state={run.state} dot />
-                  <span class="grow-text">
-                    {#if run.console}Console{:else}{toolOf(run) ? label(toolOf(run)!) : 'Agent'}{/if}
-                    {#if run.tool_version}<span class="muted mono small">{run.tool_version}</span>{/if}
-                  </span>
-                  {#if run.exit_code !== null || run.exit_signal}
-                    <span class="muted mono small">{run.exit_signal ? `signal ${run.exit_signal}` : `exit ${run.exit_code}`}</span>
-                  {/if}
-                  <span class="muted small when" title={new Date(run.started_at).toLocaleString()}>{ago(run.started_at)}</span>
-                  <button class="ghost small" onclick={() => openSession(run.id)}>View</button>
-                </li>
-              {/each}
-            </ul>
           {/if}
         </section>
       {/if}
@@ -637,11 +582,6 @@
     color: var(--ink-3);
   }
 
-  .section-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-  }
 
   footer {
     display: flex;
@@ -839,25 +779,8 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .more {
-    align-self: flex-start;
-    margin-top: -8px;
-  }
 
-  .disclosure {
-    height: 26px;
-    padding: 0 6px 0 2px;
-    border: none;
-    background: none;
-    box-shadow: none;
-    color: var(--ink-2);
-    font-size: var(--fs-sm);
-    gap: 6px;
-  }
 
-  .runs {
-    margin-top: 6px;
-  }
 
   .plan {
     padding: 12px 14px;
