@@ -60,6 +60,18 @@ fn pct(p: &Progress) -> Option<u32> {
     (p.total > 0).then(|| ((p.done as f64 / p.total as f64) * 100.0).round() as u32)
 }
 
+/// A room's progress in the rail: a short track and the percentage while
+/// work remains, a check once everything is done, nothing without a plan.
+fn rail_progress(p: &Progress) -> String {
+    match pct(p) {
+        None => String::new(),
+        Some(100) => "<span class=\"rp done\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"m3.5 8.5 3 3 6-7\"/></svg><span class=\"sr\">Complete</span></span>".into(),
+        Some(n) => format!(
+            "<span class=\"rp\"><span class=\"mini\" aria-hidden=\"true\"><i class=\"w{n}\"></i></span>{n}%</span>"
+        ),
+    }
+}
+
 fn hours(h: f64) -> String {
     let s = format!("{h:.2}");
     format!("{} h", s.trim_end_matches('0').trim_end_matches('.'))
@@ -231,19 +243,11 @@ fn shell(
             let here = Some(r.record.dir.as_str()) == current;
             let _ = write!(
                 rail,
-                "<li><a href=\"{}\"{}><span class=\"rt\">{}</span><span class=\"rp\">{}</span>{}</a></li>",
+                "<li><a href=\"{}\"{}><span class=\"rt\">{}</span>{}</a></li>",
                 r.href(),
                 if here { " aria-current=\"page\"" } else { "" },
                 esc(&r.record.title),
-                pct(&p).map(|n| format!("{n}%")).unwrap_or_default(),
-                if p.total > 0 {
-                    format!(
-                        "<span class=\"rl\" aria-hidden=\"true\"><i class=\"w{}\"></i></span>",
-                        pct(&p).unwrap_or(0)
-                    )
-                } else {
-                    String::new()
-                }
+                rail_progress(&p)
             );
         }
         rail.push_str("</ul></details>");
