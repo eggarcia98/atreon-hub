@@ -75,6 +75,7 @@ name = "atreon"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "atreon-adapters",
  "atreon-api",
  "atreon-azure",
  "atreon-core",

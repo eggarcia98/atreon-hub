@@ -52,7 +52,8 @@
   let showRuns = $state(false);
   const LIST = 3;
 
-  // Whether agents are told how to record findings (`--append-system-prompt`).
+  // Whether agents are told the handoff rules and how to record findings
+  // (`--append-system-prompt`).
   // Remembered in this browser only.
   const INSTRUCTIONS_KEY = 'atreon.agentInstructions';
   function readInstructions(): boolean {
@@ -148,6 +149,14 @@
       filesError = errorMessage(e);
     }
   }
+
+  // Agents update the handoff while they work: reread it while its tab
+  // is open. An unsaved edit is kept (see HandoffCard).
+  $effect(() => {
+    if (tab !== 'handoff') return;
+    const timer = setInterval(loadFiles, 10_000);
+    return () => clearInterval(timer);
+  });
 
   async function act(action: () => Promise<unknown>) {
     busy = true;
@@ -299,7 +308,7 @@
                 {/if}
               {/if}
               {#if tool?.supports_system_prompt}
-                <label class="check" title="Tells the agent, in its system prompt, how to record findings and, when connected, how to read Azure DevOps work items">
+                <label class="check" title="Tells the agent, in its system prompt, to read and keep the room handoff, how to record findings and, when connected, how to read Azure DevOps work items">
                   <input type="checkbox" bind:checked={agentInstructions} />
                   Atreon instructions
                 </label>

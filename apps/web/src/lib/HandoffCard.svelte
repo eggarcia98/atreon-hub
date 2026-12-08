@@ -78,16 +78,30 @@
 
   // The saved state the draft started from; reset when the server's
   // handoff changes (after a save or reload).
+  // An agent may save while the operator edits: the edit is kept and the
+  // newer version is announced instead of replacing it.
   let draft = $state<Draft>(toDraft({ handoff: null, error: null }));
   let saved = $state('');
+  let changedMeanwhile = $state(false);
   $effect(() => {
     const fresh = JSON.stringify(toDraft(current));
-    if (fresh !== saved) {
-      saved = fresh;
-      draft = toDraft(current);
+    if (fresh === saved) return;
+    if (saved !== '' && JSON.stringify(draft) !== saved) {
+      changedMeanwhile = true;
+      return;
     }
+    saved = fresh;
+    draft = toDraft(current);
+    changedMeanwhile = false;
   });
   const dirty = $derived(JSON.stringify(draft) !== saved);
+  function takeLatest() {
+    saved = JSON.stringify(toDraft(current));
+    draft = toDraft(current);
+    changedMeanwhile = false;
+  }
+  const who = (by: string | null | undefined) =>
+    !by ? '' : by === 'operator' ? ' by you' : ` by ${by.replace(/^agent:?/, 'agent ').trim()}`;
 
   let error = $state('');
   let busy = $state(false);
@@ -101,6 +115,8 @@
     try {
       await api.saveHandoff(room.id, toEdit(draft));
       preview = null;
+      saved = '';
+      changedMeanwhile = false;
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -184,8 +200,9 @@
 <div class="card">
   <h2>Handoff</h2>
   <p class="muted">
-    Context for a <em>new</em> session (any tool). Only you edit it; it is sent to an agent only when
-    you start a session from it and confirm the exact text.
+    Shared context of the room. Agents read it before they start and keep it up to date with
+    <code>atreon handoff</code>; you can edit it here too. Every save keeps the previous version in
+    <code>.atreon/handoff-history/</code>.
   </p>
   {#if current.error}
     <p class="error">
@@ -193,6 +210,13 @@
     </p>
   {/if}
   {#if error}<p class="error">{error}</p>{/if}
+  {#if changedMeanwhile && current.handoff}
+    <p class="error">
+      The handoff was saved{who(current.handoff.updated_by)} while you were editing. Saving now
+      replaces it (that version is kept in the history).
+      <button onclick={takeLatest}>Show the latest and drop my changes</button>
+    </p>
+  {/if}
 
   <div class="form">
     <label>
@@ -252,7 +276,9 @@
       {#if dirty}
         <button disabled={busy} onclick={() => (draft = JSON.parse(saved))}>Discard changes</button>
       {:else if current.handoff}
-        <span class="muted">Saved {new Date(current.handoff.updated_at).toLocaleString()}</span>
+        <span class="muted">
+          Saved {new Date(current.handoff.updated_at).toLocaleString()}{who(current.handoff.updated_by)}
+        </span>
       {/if}
     </div>
   </div>

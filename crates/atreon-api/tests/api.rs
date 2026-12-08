@@ -863,7 +863,7 @@ async fn findings_and_confirmed_handoff() {
     // Launch only with exactly the previewed text.
     let launch = |key: &str, prompt: &str, instructions: bool| {
         json!({"tool": "claude-code", "anchor": "frontend", "idempotency_key": key,
-               "rows": 40, "cols": 200, "handoff_prompt": prompt,
+               "rows": 100, "cols": 250, "handoff_prompt": prompt,
                "agent_instructions": instructions})
     };
     let (s, b) = server
@@ -884,6 +884,7 @@ async fn findings_and_confirmed_handoff() {
         screen.contains("--append-system-prompt This session runs inside Atreon Hub"),
         "{screen}"
     );
+    assert!(screen.contains("handoff show"), "{screen}");
     assert!(
         screen.contains("/opt/aim/bin/atreon finding add"),
         "{screen}"

@@ -233,6 +233,8 @@ export type Handoff = HandoffEdit & {
   room_id: number;
   repositories: string[];
   updated_at: string;
+  /** `operator`, or `agent:<tool>`; absent in older files. */
+  updated_by?: string | null;
 };
 
 /** `handoff` is null when the file is invalid; `error` says why. */

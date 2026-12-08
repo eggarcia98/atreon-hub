@@ -151,7 +151,9 @@ pub(crate) async fn save_handoff(
                 .filter(|r| r.room_id == room)
                 .ok_or_else(|| ApiError::invalid(format!("run {run} is not in this room")))?;
         }
-        let saved = ws.room_files(room).save_handoff(body, &members(&record))?;
+        let saved = ws
+            .room_files(room)
+            .save_handoff(body, &members(&record), "operator")?;
         Ok(Json(HandoffDto {
             handoff: Some(saved),
             error: None,

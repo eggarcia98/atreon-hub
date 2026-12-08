@@ -768,11 +768,15 @@ fn launch_blocking(
         }
     };
 
-    // Lets `atreon finding add` find this instance from the agent.
+    // Lets `atreon finding` and `atreon handoff` find this instance from
+    // the agent, and record which tool saved the handoff.
     if let Some(cli) = &inner.tools.agent_cli {
         command
             .env
             .push(("ATREON_CONFIG".into(), cli.config.clone().into_os_string()));
+        command
+            .env
+            .push(("ATREON_TOOL".into(), body.tool.clone().into()));
     }
 
     let launched = inner.supervisor.launch(LaunchRequest {

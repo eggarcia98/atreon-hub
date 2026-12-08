@@ -2,6 +2,7 @@
 
 mod azure;
 mod finding;
+mod handoff;
 mod instance;
 mod repo;
 mod room;
@@ -43,6 +44,9 @@ enum Command {
     /// Record or list room findings (also used by agents).
     #[command(subcommand)]
     Finding(finding::FindingCommand),
+    /// Read or update the room's handoff (also used by agents).
+    #[command(subcommand)]
+    Handoff(handoff::HandoffCommand),
     /// Read Azure DevOps work items, link them to a room and post comments
     /// (also used by agents).
     #[command(subcommand)]
@@ -249,6 +253,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Repo(cmd) => repo::run(&mut open_workspace(&config)?, cmd),
         Command::Room(cmd) => room::run(&mut open_workspace(&config)?, cmd),
         Command::Finding(cmd) => finding::run(&config, cmd),
+        Command::Handoff(cmd) => handoff::run(&config, cmd),
         Command::Azure(cmd) => azure::run(&config, cmd),
     }
 }

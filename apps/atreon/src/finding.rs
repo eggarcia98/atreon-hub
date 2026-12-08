@@ -101,11 +101,11 @@ pub(crate) fn room_record(store: &Store, room: RoomId) -> Result<RoomRecord> {
         .with_context(|| format!("room {room} does not exist in this instance"))
 }
 
-fn room_files(root: &ManagedRoot, room: RoomId) -> RoomFiles {
+pub(crate) fn room_files(root: &ManagedRoot, room: RoomId) -> RoomFiles {
     RoomFiles::new(room, root.rooms_dir().join(room.dir_name()).join(".atreon"))
 }
 
-fn members(record: &RoomRecord) -> Vec<RepoId> {
+pub(crate) fn members(record: &RoomRecord) -> Vec<RepoId> {
     record.members.iter().map(|m| m.repo_id.clone()).collect()
 }
 

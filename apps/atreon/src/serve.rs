@@ -47,6 +47,23 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
             .with_context(|| format!("config {}", config_path.display()))?,
     };
     let tools = Tools::detect(&home, Some(agent_cli));
+    // Every agent, OpenCode included (it takes no system-prompt text),
+    // learns the handoff rules from this managed skill.
+    if let Some(cli) = &tools.agent_cli {
+        let body = atreon_findings::handoff_skill_body(&cli.program);
+        match atreon_adapters::install_managed_skill(
+            &tools.home,
+            tools.config_home.as_deref(),
+            &atreon_adapters::ManagedSkill {
+                name: atreon_findings::HANDOFF_SKILL_NAME,
+                description: atreon_findings::HANDOFF_SKILL_DESCRIPTION,
+                body: &body,
+            },
+        ) {
+            Ok(dirs) => eprintln!("Handoff skill at {}", dirs.join(", ")),
+            Err(why) => eprintln!("warning: handoff skill not installed: {why}"),
+        }
+    }
     match &tools.claude {
         Ok(claude) => {
             let status = claude.status();
