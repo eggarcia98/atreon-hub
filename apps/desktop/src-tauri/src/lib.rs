@@ -379,7 +379,14 @@ async fn connect(
     app.state::<Forwards>()
         .set_host(&label, profile.ssh_host.trim());
 
-    let url: Url = format!("http://127.0.0.1:{}/", profile.local_port)
+    // A fresh query on every connect makes the webview fetch the page from
+    // the server instead of its cache, so an upgraded instance shows its new
+    // UI at once (the UI then follows later upgrades by itself).
+    let launch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let url: Url = format!("http://127.0.0.1:{}/?launch={launch}", profile.local_port)
         .parse()
         .map_err(|e| format!("Bad local address: {e}"))?;
     if let Some(window) = window {

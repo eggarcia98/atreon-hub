@@ -110,3 +110,13 @@ Colours are OKLCH: stone neutrals with a slight warm tint and a single patina-te
 - There is no dark theme for the interface yet; only the terminals are dark.
 - On a light terminal some agent colours can be hard to read; switch back to dark or set the agent's own theme (for example `/theme` in Claude Code). OpenCode cannot use a light terminal.
 - The design has not been verified with automated screenshots: the development host has no browser.
+
+## UI updates
+
+An upgrade must never require clearing a cache by hand. Three parts make sure of it:
+
+- The server sends the UI with `Cache-Control: no-cache`, so a browser or the desktop app revalidates it on every load (a short 304 response when nothing changed).
+- Each UI build has its own ID, compiled into the page and written to `version.json`. An open page reads `version.json` every minute and whenever it comes back into view. When the ID differs, the server was upgraded: the page reloads itself at a quiet moment, when it comes back into view or after 30 s without keyboard, pointer or wheel input, so typing in a terminal or a form is not cut off. Terminals reconnect and runs keep going on the server. When something unsaved would be lost (a file edit, an open *New room* form), it shows a notice with a *Reload* button instead and waits.
+- The desktop app opens the instance with a new `?launch=` query on every connect, so even a page cached before these rules existed is fetched again.
+
+A desktop app built before this change keeps its old cache until it is rebuilt once, or until its cache is cleared.

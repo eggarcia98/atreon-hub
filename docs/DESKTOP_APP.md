@@ -15,7 +15,7 @@ The desktop app (`apps/desktop`, Tauri 2) gives each instance its own window and
 
 1. The **launcher** lists connection profiles. A profile has a name, an SSH host (an alias from `~/.ssh/config` or `user@host`), the instance's port on the server and a local port on this computer.
 2. **Connect** runs `/usr/bin/ssh -N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:<local>:127.0.0.1:<server> -- <host>`. It waits up to 25 s for the local port to open; if `ssh` exits first, its last message is shown.
-3. The app opens a window at `http://127.0.0.1:<local>/`: the instance's own UI. Sign in there with the instance token, as in a browser. The token is kept in that window's storage for that local port, so each profile keeps its own.
+3. The app opens a window at `http://127.0.0.1:<local>/?launch=<time>`: the instance's own UI. The changing query makes the window fetch the page from the server, never from its cache, so an upgraded instance shows its new UI on the next connect; an open window follows upgrades by itself (see [UI updates](UI_DESIGN.md#ui-updates)). Sign in there with the instance token, as in a browser. The token is kept in that window's storage for that local port, so each profile keeps its own.
 4. **Closing the window ends its tunnel**; quitting the app ends them all. Agents keep running on the server, exactly as when a browser tab closes.
 5. **Connect** on a profile that is already open brings its window to the front. If its tunnel has dropped (sleep, network change), it opens a new one and reloads the window.
 

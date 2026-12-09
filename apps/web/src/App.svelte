@@ -13,6 +13,7 @@
   import Login from './routes/Login.svelte';
   import Repositories from './routes/Repositories.svelte';
   import RunView from './routes/RunView.svelte';
+  import { reloadNow, startUpdateChecks, update } from './lib/update.svelte';
 
   let instance = $state<Instance | null>(null);
   let checking = $state(true);
@@ -51,6 +52,7 @@
   onMount(() => {
     if (getToken()) verify();
     else checking = false;
+    return startUpdateChecks();
   });
 </script>
 
@@ -106,9 +108,33 @@
     {/key}
   {/if}
 {/if}
+{#if update.available}
+  <div class="updated" role="status">
+    Atreon was updated. Save your edits, then reload to use the new version.
+    <button class="small primary" onclick={reloadNow}>Reload</button>
+  </div>
+{/if}
 <ConfirmDialog />
 
 <style>
+  .updated {
+    position: fixed;
+    left: 50%;
+    bottom: 16px;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-raise);
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    transform: translateX(-50%);
+  }
+
   .lazy {
     display: flex;
     flex-direction: column;

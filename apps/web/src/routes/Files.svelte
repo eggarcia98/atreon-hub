@@ -62,6 +62,7 @@
   import { createEditor, languageOf, type CodeEditor } from '../lib/codeEditor';
   import Icon from '../lib/Icon.svelte';
   import { ui } from '../lib/router.svelte';
+  import { trackUnsaved } from '../lib/update.svelte';
 
   let places = $state<FilePlaces | null>(null);
   let folder = $state<Folder | null>(null);
@@ -520,6 +521,9 @@
       up();
     }
   }
+
+  // An upgrade waits for these edits instead of reloading over them.
+  onMount(() => trackUnsaved(() => dirty));
 
   function onbeforeunload(e: BeforeUnloadEvent) {
     if (dirty) e.preventDefault();
