@@ -1,7 +1,9 @@
 <script lang="ts">
   // The room's console: a manual shell beside the agent, in the agent's
-  // worktree. It opens by itself when the pane is shown; any client
-  // attaches to the running one. Type `exit` to end it.
+  // worktree. It opens by itself when the pane is shown beside a running
+  // agent; beside an ended one it waits for the operator, so viewing an old
+  // session never starts a shell that keeps the room from closing. Any
+  // client attaches to the running one. Type `exit` to end it.
   import { onMount } from 'svelte';
   import { api, ApiError, errorMessage, newIdempotencyKey, type Room } from './api';
   import type { TerminalTheme } from './terminalTheme';
@@ -11,11 +13,14 @@
     room,
     anchor,
     theme = 'dark',
+    autostart = true,
     onchange,
   }: {
     room: Room;
     anchor: string;
     theme?: TerminalTheme;
+    /** Open a console when the pane is shown and none runs. */
+    autostart?: boolean;
     onchange: () => Promise<void>;
   } = $props();
 
@@ -84,7 +89,7 @@
   }
 
   onMount(() => {
-    if (!runId) void open();
+    if (!runId && autostart) void open();
   });
 </script>
 
@@ -108,10 +113,10 @@
       {:else if busy}
         Opening the console…
       {:else}
-        Console ended.
+        {ended ? 'Console ended.' : 'No console.'}
       {/if}
       {#if room.state === 'ready' && !busy}
-        <button class="link" onclick={open}>Open again</button>
+        <button class="link" onclick={open}>{ended ? 'Open again' : 'Open console'}</button>
       {/if}
     </div>
   {/if}

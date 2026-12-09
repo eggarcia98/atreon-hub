@@ -310,7 +310,13 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="divider" title="Drag to resize" onpointerdown={drag}></div>
         <div class="pane">
-          <ConsolePane {room} {anchor} {theme} onchange={loadRoom} />
+          <ConsolePane
+            {room}
+            {anchor}
+            {theme}
+            autostart={run.state === 'running' || run.state === 'starting'}
+            onchange={loadRoom}
+          />
         </div>
       {/if}
     </div>
