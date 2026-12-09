@@ -4,7 +4,7 @@
 
 Atreon Hub runs Claude Code, Codex and OpenCode on a server you control, each in its own Git worktree, and gathers what they touch in one place: live terminals, repositories, findings and the context to pick work back up. Connect from any computer with a browser, leave whenever you like, and come back to find every agent exactly where it was.
 
-> **Status:** MVP in active development. Rooms, worktrees, live terminals, the three agent adapters, findings, handoff and the production installer work end to end. A first desktop app (macOS) is in testing; see [desktop app](docs/DESKTOP_APP.md) and the [roadmap](#roadmap).
+> **Status:** MVP complete (v0.1.0, 2026-12-09). Rooms, worktrees, live terminals, the three agent adapters, findings, room plans and docs, and the production installer work end to end. A first desktop app (macOS) is in testing; see [desktop app](docs/DESKTOP_APP.md) and the [roadmap](#roadmap). Next: the [future hardening](docs/IMPLEMENTATION_PLAN.md#phases) items, in owner-chosen batches.
 
 ## Features
 

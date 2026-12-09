@@ -49,6 +49,8 @@ Technical choices:
 | **D1 Room plans and docs** | `plan.json` and `atreon plan`, the plan as the only room record (the handoff is generated from it; old `handoff.json` files are moved in once), plan rules in the agent instructions and the managed `atreon-plan` skill, the read-only room docs site on its own port, the sidebar link, the Cloudflare Tunnel and Access guide; see [room docs](ROOM_DOCS.md) | An agent in a room writes and updates a plan with the command; invalid input is refused without changing the file; the docs site lists every room and renders its plan with no scripts, a strict Content-Security-Policy and no API or state-changing routes; the owner reads it through their own domain behind Cloudflare Access. | — |
 | **R Hardening** | The "Future hardening" items from each document, in owner-chosen batches | Defined per batch. | — |
 
+**Status (2026-12-09):** P0–P7 and D1 are complete and the MVP is closed at v0.1.0. The [acceptance evidence](INSTALLATION_AND_DEPLOYMENT.md#mvp-acceptance-evidence) passed across runs on 2026-12-04 (every section passed in at least one run; reports under `~/.local/state/atreon-evidence/`). Later work is phase R, plus features the owner asks for.
+
 Testing rules for all phases:
 
 - Unit tests cover state machines and adapter argument building before platform tests.
