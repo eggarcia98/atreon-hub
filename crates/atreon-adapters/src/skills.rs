@@ -4,7 +4,7 @@
 //! its `name` and `description`. Each tool reads its own folders, and some
 //! read the others' folders too, so the same skill may be visible to one,
 //! two or all three agents. The folders come from each tool's documentation
-//! and are verified per installed version (see docs/AGENT_ADAPTERS.md).
+//! and are verified per installed version (see docs/agents.md).
 //! Only direct children of a folder are skills; hidden entries and folders
 //! without a `SKILL.md` (such as Claude Code's own `synced/`) are skipped.
 //! Nothing here runs a tool or follows instructions inside a skill: the

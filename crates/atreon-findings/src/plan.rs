@@ -5,7 +5,7 @@
 //! Agents never write the file or any HTML themselves: they run `atreon
 //! plan ...`, each command becomes one or more [`PlanOp`]s, and the whole
 //! document is validated and replaced atomically under a lock. The log is
-//! only ever appended to. See `docs/ROOM_DOCS.md`.
+//! only ever appended to. See `docs/room-docs.md`.
 
 use std::fmt::Write as _;
 

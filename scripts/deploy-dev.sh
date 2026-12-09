@@ -4,7 +4,7 @@
 # production user.
 #
 # Usage: scripts/deploy-dev.sh
-# Then restart the development server (see docs/INSTALLATION_AND_DEPLOYMENT.md).
+# Then restart the development server (see docs/administration.md).
 set -euo pipefail
 
 DEV_USER=${ATREON_DEV_USER:-atreon-dev}

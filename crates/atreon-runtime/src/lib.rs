@@ -6,7 +6,7 @@
 //! resize and stop. Agents keep running when every client detaches.
 //!
 //! See "Launch and run" and "Terminal attachment" in
-//! `docs/SESSION_DESIGN.md`.
+//! `docs/contributing/architecture.md`.
 
 mod error;
 mod pty;

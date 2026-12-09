@@ -1,7 +1,7 @@
 //! Pure domain types for Atreon Hub.
 //!
 //! This crate performs no I/O. It defines validated identifiers and the room
-//! and run state machines described in `docs/SESSION_DESIGN.md`.
+//! and run state machines described in `docs/concepts.md` and `docs/contributing/architecture.md`.
 
 mod ids;
 mod state;

@@ -1,6 +1,6 @@
 // Port forwards through the desktop app. In the app, an instance window may
 // ask it to forward a port of its server to this computer over SSH (see
-// docs/DESKTOP_APP.md). In a plain browser there is no app: the UI shows the
+// docs/desktop-app.md). In a plain browser there is no app: the UI shows the
 // `ssh` command to run instead.
 
 export type Forward = { remote: number; local: number };

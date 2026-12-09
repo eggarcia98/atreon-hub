@@ -1,7 +1,7 @@
 /*
  * Atreon Hub design tokens and base elements.
  * Light, restrained: stone neutrals, ink text and one patina-teal accent
- * for actions, selection and live state. See docs/UI_DESIGN.md.
+ * for actions, selection and live state. See docs/contributing/architecture.md.
  */
 :root {
   /* Surfaces */

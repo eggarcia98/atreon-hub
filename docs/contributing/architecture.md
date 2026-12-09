@@ -1,0 +1,113 @@
+# Architecture notes
+
+For contributors. These notes explain how the code is organized and the rules that keep user data safe. Product behavior is described in the [user guides](../../README.md#documentation).
+
+## Components
+
+One binary, `atreon`. Its `serve` command runs everything in one process: the HTTP API, the terminal WebSocket, the run supervisor, Git workspace management and the agent adapters. It also serves the built web UI, with `Cache-Control: no-cache`.
+
+| Path | Owns |
+|---|---|
+| `crates/atreon-core` | IDs and room/run state machines (no I/O) |
+| `crates/atreon-instance` | Instance config, root validation, instance lock |
+| `crates/atreon-store` | SQLite schema, migrations, operation journal, backup |
+| `crates/atreon-workspace` | Clones, room worktrees, release and delete checks, startup reconciliation |
+| `crates/atreon-findings` | Finding files, `plan.json` and the handoff generated from it |
+| `crates/atreon-runtime` | Supervisor: PTYs, process groups, `vt100` screen state, control lease, output logs |
+| `crates/atreon-adapters` | Launch rules per agent: argument vectors, anchor, extra directories, native session IDs, tested versions |
+| `crates/atreon-azure` | Azure DevOps Boards client |
+| `crates/atreon-api` | Axum routes (`routes.rs`), token auth, terminal protocol (`terminal.rs`), files, changes, room docs site (`docs/`) |
+| `apps/atreon` | CLI entry point, installer, upgrade |
+| `apps/web` | Svelte 5 UI with xterm.js and CodeMirror; design tokens in `src/app.css` |
+| `apps/desktop` | Tauri 2 shell: profiles, SSH tunnels, port forwards |
+
+All API endpoints are under `/api/v1`, take a bearer token, and return errors as `{"error": {"code", "message"}}`. The terminal WebSocket authenticates with the token in its first message. `routes.rs` is the endpoint reference.
+
+Blocking work (Git, SQLite, process control) runs on the blocking pool, never on async threads. Workspace operations are serialized by one lock.
+
+## Data and authority
+
+```text
+<managed-root>/
+  data/manager.db                 # catalog, rooms, sessions, runs, operation journal
+  data/integrations/*.json        # integration settings (0600)
+  repositories/<repo-id>/         # base checkouts: never pulled, switched or edited
+  rooms/<room folder>/
+    <repo-id>/                    # linked worktree
+    .atreon/                      # plan.json, findings/, sessions/<session>/<run>/output.log,
+                                  # azure.json, uploads/, discarded/
+```
+
+- **The config file** (0600) holds the instance name, ID, root, excludes, port and token. The server never writes it.
+- **SQLite** holds relationships and history.
+- **Git** is the truth for files, refs and worktrees.
+- **`.atreon/`** files are the truth for findings and the plan, with no copy in SQLite. They live outside every worktree, so they never get committed.
+- **Room folder names** are fixed at creation. Never rename them: worktrees and agent sessions are tied to the path.
+
+**Writes.** Room files are written atomically: write a temporary file, flush it, then rename it. Files are 0600 and folders 0700. Every path is derived from validated IDs, never from display names. Parents are checked for symlinks before anything is created.
+
+**Operation journal.** Before any Git or filesystem step, record its intent in SQLite, and record progress per repository. On startup, unfinished operations are reconciled against `git worktree list --porcelain`. A destructive step is never repeated blindly, and an unexpected path is never overwritten.
+
+## Rooms
+
+- **Provision.**
+  1. Resolve each base ref to a commit.
+  2. Run `git worktree add -b <branch> <path> <commit>` for each repository. With an existing branch, run `git worktree add <path> <branch>` instead, or create the branch from `origin/<branch>` with upstream set.
+  3. Create `.atreon/` last.
+  4. Verify every worktree, then mark the room `ready`.
+
+  An existing branch or path stops the room; nothing is forced or reused. A failure leaves `provision_failed`, which can be retried.
+- **Release** removes worktrees with `git worktree remove`, never `--force`. It is blocked by any of:
+  - an active run or console;
+  - a lock or an unregistered path;
+  - tracked or untracked changes;
+  - an operation in progress;
+  - a detached HEAD whose commit no branch contains.
+
+  Ignored files are listed before the user confirms. A partial release can be resumed.
+- **Delete** runs release first, then removes the room folder and its records. Branches, base checkouts and the agents' own history are always kept.
+
+## Runs
+
+- **Launch.** A run is recorded before its process starts.
+  - Each launch carries a client idempotency key: the same room and key return the existing run.
+  - The supervisor accepts only the anchor worktree as working directory, and enforces one agent run and one console per room in the same transaction.
+- **Processes.** The supervisor sets up each run like this:
+  - Each run gets its own PTY and process group.
+  - `PR_SET_PDEATHSIG` is set from one dedicated spawner thread, so agents die with the server.
+  - The process is waited on with `waitid(WNOWAIT)` and reaped only after its outcome is recorded.
+  - Stop sends `SIGTERM` and `SIGHUP`, then `SIGKILL`.
+
+  The only `unsafe` block in the workspace is in `atreon-runtime/src/pty.rs`.
+- **Attach.** A client gets a screen snapshot, then live output with no gap. One client controls input and size at a time. A slow client is disconnected rather than silently skipping output.
+- **Restart.** Unfinished runs become `interrupted` on startup. The server reruns nothing. The web UI resumes an interrupted session from an open tab, once, using an idempotency key derived from the interrupted run.
+
+## Adapters
+
+Every adapter launches the absolute executable, resolved and versioned before each launch, with an explicit argument vector and a minimal environment:
+
+- `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `TERM`;
+- `ATREON_CONFIG` and `ATREON_TOOL`.
+
+Never build shell strings from names, refs, paths or prompts.
+
+| | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| Other worktrees | `--add-dir` each | `--sandbox workspace-write` + `--add-dir` each | Refused |
+| New session ID | `--session-id <uuid>` (pre-assigned) | Linked later from `~/.codex/sessions/**/rollout-*.jsonl` | Linked later from `opencode session list` |
+| Resume | `--resume <id>` | `codex resume <id>` | `--session <id>` |
+| Instructions | `--append-system-prompt` | `-c developer_instructions=…` | `atreon-plan` skill |
+| Other | `DISABLE_AUTOUPDATER=1` | `--no-daemon`, no update check | — |
+
+Native IDs come only from a supported mechanism, never from terminal output. Resume targets the exact ID, never "latest". Unsupported modes are refused before launch, never narrowed silently. The tested version patterns are in `crates/atreon-adapters`. Verify a new minor version before adding it.
+
+## Development workflow
+
+- **Instances.** Source development, the development instance (user `ai-manager-dev`, deployed with `ATREON_DEV_USER=ai-manager-dev scripts/deploy-dev.sh`) and production are separate contexts. Never use production repositories, tokens, credentials, agent state or databases for development or tests.
+- **JavaScript.** pnpm only (no npm, npx or corepack). `pnpm-workspace.yaml` enforces the supply-chain rules:
+  - a 7-day minimum release age;
+  - no trust downgrades;
+  - no exotic sub-dependencies;
+  - install scripts only when reviewed.
+- **Tests.** Routine tests use disposable Git repositories and a fake agent. Live agent tests run only on the development instance.
+- **Release evidence.** `scripts/acceptance-evidence.sh` checks instance isolation, startup refusals and installer/upgrade safety on a host with both instances.

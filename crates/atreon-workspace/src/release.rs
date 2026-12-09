@@ -1,5 +1,5 @@
 //! Release checks: decide whether a room worktree can be removed safely.
-//! See "Release checks" in `docs/SESSION_DESIGN.md`.
+//! See "Rooms" in `docs/contributing/architecture.md`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};

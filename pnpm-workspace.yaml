@@ -5,7 +5,7 @@ packages:
   - apps/web
   - apps/desktop
 
-# ----- Supply-chain protection (see docs/INSTALLATION_AND_DEPLOYMENT.md) -----
+# ----- Supply-chain protection (see docs/contributing/architecture.md) -----
 
 # Do not install any version published less than 7 days ago (in minutes).
 # Most malicious releases are detected and removed within days.

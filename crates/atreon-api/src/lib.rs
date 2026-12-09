@@ -45,7 +45,7 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
 }
 
 /// The read-only room docs site, for its own loopback listener; see
-/// `docs/ROOM_DOCS.md`.
+/// `docs/room-docs.md`.
 pub fn docs_router(state: AppState) -> Router {
     docs::router(state)
 }

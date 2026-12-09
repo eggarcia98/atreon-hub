@@ -3,7 +3,7 @@
 //! An adapter knows how to find a tool's executable for the service user,
 //! report its version and readiness, and build the exact argument vector and
 //! environment to launch it in an anchor worktree. It never runs the tool's
-//! conversation itself and never calls a model. See `docs/AGENT_ADAPTERS.md`.
+//! conversation itself and never calls a model. See `docs/contributing/architecture.md` ("Adapters").
 
 mod claude;
 mod codex;

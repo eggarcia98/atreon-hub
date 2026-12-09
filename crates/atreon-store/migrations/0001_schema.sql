@@ -1,4 +1,4 @@
--- The instance schema. See docs/STORAGE_DESIGN.md and docs/SESSION_DESIGN.md.
+-- The instance schema. See docs/contributing/architecture.md.
 
 -- Instance identity. Exactly one row; it binds this database to the
 -- instance ID in config.toml so a config cannot be pointed at another

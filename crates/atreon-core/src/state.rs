@@ -1,4 +1,4 @@
-//! Room and run state machines from `docs/SESSION_DESIGN.md`.
+//! Room and run state machines (see `docs/concepts.md`).
 //!
 //! Guards that need external facts (for example "no active run" before Close)
 //! are checked by the caller; these types only define which transitions exist.
@@ -459,7 +459,7 @@ mod tests {
         RoomEvent::ReleaseCompleted,
     ];
 
-    /// The full allowed set, copied from the room state table in SESSION_DESIGN.md.
+    /// The full allowed set, the room transitions (see `docs/contributing/architecture.md`, "Rooms").
     fn allowed_room(from: RoomState, event: RoomEvent) -> Option<RoomState> {
         use RoomEvent as E;
         use RoomState as S;

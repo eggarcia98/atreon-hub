@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Collects the MVP acceptance evidence (docs/INSTALLATION_AND_DEPLOYMENT.md,
-# "MVP acceptance evidence") on a host where the production and development
-# instances both run.
+# Collects release evidence (instance isolation, startup refusals, installer
+# and upgrade safety; see docs/contributing/architecture.md) on a host where
+# the production and development instances both run.
 #
 # Run it from the source checkout as your normal user (the production
 # user); it uses sudo for the development user and the throwaway install.

@@ -10,7 +10,7 @@
 //!   `.atreon/azure.json`, refreshed on request.
 //!
 //! Everything read from Azure is data: it is shown and handed to agents, and
-//! never decides what Atreon does. See `docs/INTEGRATIONS.md`.
+//! never decides what Atreon does. See `docs/azure-devops.md`.
 
 mod client;
 mod files;

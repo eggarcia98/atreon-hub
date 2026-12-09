@@ -7,7 +7,7 @@
 //! or anything that changes state: only GET pages built from SQLite room
 //! records and the rooms' `.atreon/` documents. Pages carry no scripts, and
 //! a strict Content-Security-Policy blocks anything they did not come with.
-//! See `docs/ROOM_DOCS.md`.
+//! See `docs/room-docs.md`.
 
 mod markdown;
 mod page;

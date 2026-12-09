@@ -1,0 +1,78 @@
+# Using the workspace
+
+## Layout
+
+The **left panel** has the main pages (Overview, Repositories, Files, Agents, Integrations) and every room. Open rooms come first and closed ones are folded away. Each room shows:
+
+- its branch and its newest pull request;
+- its running agent, marked **Working** while the agent writes, or **Review** (amber) when it finished something you have not looked at yet.
+
+Clicking a room opens its running session. If nothing is running, it opens the room window, where you start or resume a conversation. The gear button always opens the room window.
+
+The **room window** has four tabs:
+
+- **Overview:** start an agent, see recent conversations, and see the worktrees;
+- **Findings**;
+- **Azure:** linked work items;
+- **Handoff.**
+
+Close, release and delete are in its footer.
+
+## Sessions
+
+A session shows the agent on top and the room's console below; drag the divider to resize them. The session bar holds:
+
+- the room's tabs;
+- room settings and the explorer;
+- the console toggle and the light/dark terminal switch;
+- **Stop**, which ends the agent and the console.
+
+Closing a tab never stops anything.
+
+Useful keys:
+
+| Action | Keys |
+|---|---|
+| Copy the selection | Cmd+C (macOS), Ctrl+C or Ctrl+Shift+C (elsewhere) |
+| Select text in agents that use the mouse | Option-drag (macOS), Shift-drag (elsewhere) |
+| Close the current tab | Alt+W / Option+W (also Cmd+W in the browser on macOS, Ctrl+Shift+W elsewhere) |
+| Save a file | Ctrl+S / Cmd+S |
+
+**Paste images or files** into a terminal, or drop them on it. They are saved in the room on the server, and their paths are typed for the agent. When an agent copies text, it goes to your clipboard. If the browser blocks that, a *Copy to clipboard* button appears.
+
+## Changes
+
+The right panel lists each worktree's Git changes:
+
+- **Conflicts**;
+- **Uncommitted**;
+- **Branch vs base**, which shows what a pull request would show.
+
+Open a file to review it side by side or inline. You can accept or reject whole files or single changes, and resolve conflicts block by block. Rejected files are copied to the room's `.atreon/discarded/` first. The hub never commits: commits are yours or the agent's.
+
+## Explorer and Files
+
+The explorer panel shows the room's folder. Files you open there appear as tabs in place of the terminal, which stays connected underneath.
+
+The **Files** page is a full file browser of the rooms and the agents' configuration folders. In it you can:
+
+- edit text files;
+- preview Markdown;
+- upload by dropping files on a folder;
+- download files, or whole folders as ZIP;
+- search by name.
+
+Credentials and the hub's own data are never shown.
+
+## Ports
+
+The bottom of the left panel lists the ports the room's processes listen on, such as a dev server an agent started.
+
+- In the desktop app, **Forward** opens the port on your computer.
+- In a browser, **Copy ssh** copies the tunnel command.
+
+A warning mark means the port is open to the network, not only to the server itself.
+
+## The UI updates itself
+
+After a server upgrade, the browser and the desktop app load the new UI by themselves. Reloading the UI never stops an agent.

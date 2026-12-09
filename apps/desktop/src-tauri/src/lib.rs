@@ -13,7 +13,7 @@
 //! An instance window may also forward a port of its server to the same
 //! port on this computer (`forward_port`), so a dev server an agent started
 //! opens in the local browser. That is the only command instance windows
-//! can use; see `docs/DESKTOP_APP.md`.
+//! can use; see `docs/desktop-app.md`.
 
 use std::collections::HashMap;
 use std::io::Read;

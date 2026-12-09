@@ -4,7 +4,7 @@
 //! Files are the canonical record (there is no copy in SQLite). Every
 //! write is atomic and owner-only; files that fail validation, for example
 //! after a hand edit, are reported as invalid and never deleted. See
-//! `docs/STORAGE_DESIGN.md` ("Room-local findings").
+//! `docs/concepts.md` ("Findings").
 
 mod finding;
 mod fsx;

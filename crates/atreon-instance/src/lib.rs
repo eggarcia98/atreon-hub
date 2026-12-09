@@ -1,6 +1,6 @@
 //! Instance configuration and isolation checks.
 //!
-//! See `docs/INSTALLATION_AND_DEPLOYMENT.md` ("Instance contract"). Every check
+//! See `docs/administration.md` ("Instances"). Every check
 //! fails closed: if isolation cannot be established, startup is refused.
 
 mod config;
