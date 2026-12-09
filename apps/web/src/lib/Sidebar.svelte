@@ -19,18 +19,11 @@
 
   let { instance, ondisconnect }: { instance: Instance; ondisconnect: () => void } = $props();
 
-  // The room's latest agent session: the running one, else the most recent
-  // run. A room without any opens its window, to start one.
-  async function enterRoom(t: Room) {
-    if (t.active_run) return openSession(t.active_run);
-    try {
-      const runs = (await api.runs(t.id)).filter((r) => !r.console);
-      runs.sort((a, b) => b.started_at.localeCompare(a.started_at));
-      if (runs[0]) return openSession(runs[0].id);
-    } catch {
-      // Fall back to the room window.
-    }
-    openRoom(t.id);
+  // A room with a running agent opens its session; any other opens the room
+  // window, to resume a conversation or start one.
+  function enterRoom(t: Room) {
+    if (t.active_run) openSession(t.active_run);
+    else openRoom(t.id);
   }
 
   let filter = $state('');
@@ -144,7 +137,7 @@
   {@const pulls = pullsOf(t)}
   {@const live = isOpen(t) && !!t.active_run}
   <li class:current={t.id === current} class:dim={!isOpen(t)}>
-    <button class="room" onclick={() => enterRoom(t)} title="Open the latest session of room #{t.id}">
+    <button class="room" onclick={() => enterRoom(t)} title={t.active_run ? `Open the running session of room #${t.id}` : `Open room #${t.id}`}>
       <span class="line1">
         <StateBadge state={t.state} dot />
         <span class="title">{t.title}</span>

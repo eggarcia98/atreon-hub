@@ -21,12 +21,15 @@
   let {
     runId,
     onexit,
+    ongone,
     autofocus = true,
     edge = 'all',
     theme = 'dark',
   }: {
     runId: string;
     onexit?: () => void;
+    /** The server no longer has the run, such as after it restarted. */
+    ongone?: () => void;
     autofocus?: boolean;
     edge?: 'all' | 'top' | 'bottom';
     theme?: TerminalTheme;
@@ -172,11 +175,13 @@
     if (disposed) return;
     const ws = new WebSocket(terminalUrl(runId));
     socket = ws;
+    let attached = false;
     ws.onopen = () => ws.send(terminalAuthMessage());
     ws.onmessage = (event) => {
       const m = JSON.parse(event.data as string);
       switch (m.type) {
         case 'snapshot':
+          attached = true;
           connected = true;
           notice = '';
           term.reset();
@@ -208,6 +213,8 @@
           break;
         case 'error':
           notice = m.message;
+          // Refused before any snapshot: the run is not live on the server.
+          if (!attached) ongone?.();
           break;
       }
     };

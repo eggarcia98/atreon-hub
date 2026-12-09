@@ -4,7 +4,7 @@
   // divider. A console run opened on its own fills the screen.
   import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
-  import { api, errorMessage, type Run, type Room } from '../lib/api';
+  import { api, errorMessage, newIdempotencyKey, type Run, type Room, type Session } from '../lib/api';
   import ConsolePane from '../lib/ConsolePane.svelte';
   import { data, refreshRooms } from '../lib/data.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -29,6 +29,10 @@
   let room = $state<Room | null>(null);
   let error = $state('');
   let stopping = $state(false);
+  /** This run's session, when it can be continued from here. */
+  let session = $state<Session | null>(null);
+  let resuming = $state(false);
+  let resumeError = $state('');
 
   // A file tab of the room shown in place of the terminal; the terminal
   // stays connected underneath.
@@ -136,8 +140,79 @@
       data.runs[id] = run;
       void refreshRooms();
       await loadRoom();
+      await checkResume();
     } catch (e) {
       error = errorMessage(e);
+    }
+  }
+
+  // A session cut off by the server (it restarted, so the agent's process
+  // is gone and the run is `interrupted`) is continued by itself, once, as
+  // the Resume button in the room would. Runs that ended otherwise (the
+  // agent exited, or was stopped) only offer the button here.
+  async function checkResume() {
+    const r = run;
+    session = null;
+    if (!r || r.console || r.state === 'running' || r.state === 'starting') return;
+    let s: Session | undefined;
+    try {
+      const [sessions, tools] = await Promise.all([api.sessions(r.room_id), api.tools()]);
+      s = sessions.find((x) => x.id === r.session_id);
+      const tool = tools.find((t) => t.name === s?.tool);
+      if (!s || !tool?.available || !tool.supports_resume || !s.native_session_id) return;
+    } catch {
+      return;
+    }
+    if (s.last_run && s.last_run.id !== r.id) {
+      // Already continued, here or in another window: follow it.
+      const next = s.last_run;
+      if (r.state === 'interrupted' && (next.state === 'running' || next.state === 'starting')) {
+        replaceTab(next.id);
+      }
+      return;
+    }
+    session = s;
+    if (r.state === 'interrupted') await resume(true);
+  }
+
+  /** Continues this run's session in a new run, shown in this tab. */
+  async function resume(auto = false) {
+    const r = run;
+    if (!r || !session || resuming) return;
+    if (room?.state !== 'ready' || room.active_run) {
+      resumeError = room?.active_run
+        ? 'The room already runs an agent.'
+        : 'The room is not ready; open it to see why.';
+      return;
+    }
+    resuming = true;
+    resumeError = '';
+    try {
+      // One key per interrupted run, so two windows resume it only once.
+      const key = auto ? `resume-after-${r.id}` : newIdempotencyKey();
+      const next = await api.resume(r.room_id, session, agentInstructions(), key);
+      void refreshRooms();
+      replaceTab(next.id);
+    } catch (e) {
+      resumeError = errorMessage(e);
+    } finally {
+      resuming = false;
+    }
+  }
+
+  function replaceTab(next: string) {
+    if (ui.tabs.includes(id)) closeTab(id, next);
+    else go(`/runs/${next}`);
+  }
+
+  const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1).replace(/\.?$/, '.')}`;
+
+  /** As set in the room window (remembered in this browser). */
+  function agentInstructions(): boolean {
+    try {
+      return localStorage.getItem('atreon.agentInstructions') !== 'off';
+    } catch {
+      return true;
     }
   }
 
@@ -222,6 +297,11 @@
     <div class="bar">
       <SessionTabs />
       {#if run.state !== 'running' && run.state !== 'starting'}<StateBadge state={run.state} />{/if}
+      {#if session && run.state !== 'interrupted' && !room?.active_run}
+        <button class="small" disabled={resuming} onclick={() => resume()} title="Continue this conversation">
+          <Icon name="play" size={12} />{resuming ? 'Resuming…' : 'Resume'}
+        </button>
+      {/if}
       <div class="actions">
         <button class="icon" title="Room details: {room?.title ?? `room ${run.room_id}`}" aria-label="Room details" onclick={() => openRoom(run!.room_id)}>
           <Icon name="settings" />
@@ -304,15 +384,27 @@
         <div class="term" class:covered={!!shownFile}>
         {#if run.state === 'interrupted'}
           <div class="gone">
-            <Icon name="alert-circle" size={18} />
-            <p>
-              {run.error ?? 'This run was interrupted.'} Its process no longer exists; start a new one
-              from the room.
-            </p>
-            <button onclick={() => openRoom(run!.room_id)}>Open room</button>
+            {#if resuming}
+              <span class="spinner"></span>
+              <p>The connection to this session was lost. Resuming the conversation…</p>
+            {:else}
+              <Icon name="alert-circle" size={18} />
+              <p>
+                {sentence(run.error ?? 'This run was interrupted')} Its process no longer exists{session
+                  ? '; resume the conversation to continue it.'
+                  : '; start a new one from the room.'}
+              </p>
+              {#if resumeError}<p class="error">{resumeError}</p>{/if}
+              <div class="row">
+                {#if session}
+                  <button class="primary" onclick={() => resume()}><Icon name="play" size={12} />Resume</button>
+                {/if}
+                <button onclick={() => openRoom(run!.room_id)}>Open room</button>
+              </div>
+            {/if}
           </div>
         {:else}
-          <TerminalView runId={id} onexit={load} edge={withConsole ? 'top' : 'all'} {theme} />
+          <TerminalView runId={id} onexit={load} ongone={load} edge={withConsole ? 'top' : 'all'} {theme} />
         {/if}
         </div>
       </div>
@@ -522,6 +614,11 @@
     color: var(--ink-2);
     border: 1px dashed var(--line-strong);
     border-radius: var(--r-lg);
+  }
+
+  .gone .row {
+    display: flex;
+    gap: 8px;
   }
 
   .gone p {

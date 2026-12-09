@@ -46,7 +46,7 @@ For each run, the supervisor feeds all output into an in-memory **terminal emula
 
 - `succeeded` / `failed`: the process exited with zero / non-zero status.
 - `stopped`: the operator requested Stop.
-- `interrupted`: the server ended while the run was unfinished. On startup, the server marks every run left in `starting` or `running` by a previous server process as `interrupted`. Nothing is rerun automatically.
+- `interrupted`: the server ended while the run was unfinished. On startup, the server marks every run left in `starting` or `running` by a previous server process as `interrupted`. The server reruns nothing by itself. A web UI tab that shows the interrupted run (left open while the server restarted, or reopened later) continues its session once, as the room's *Resume* would, when the run is the session's latest, the agent supports resuming and has a native session ID, and the room is ready with no agent running. It uses an idempotency key derived from the interrupted run, so two windows resume it only once; a window that finds the session already continued switches to the new run. Runs that ended any other way (the agent exited, or was stopped) are never resumed automatically; their tab offers a *Resume* button.
 
 ## Continuity
 
