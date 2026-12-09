@@ -403,9 +403,18 @@
         <button
           class="small"
           disabled={busy || !!room.active_run || !!room.active_console}
-          title={room.active_run || room.active_console ? 'Stop its agent and console first' : 'Nothing is deleted'}
+          title="Nothing is deleted"
           onclick={() => act(() => api.closeRoom(id))}>Close room</button
         >
+        {#if room.active_run || room.active_console}
+          <span class="blocked">
+            Stop {room.active_run && room.active_console
+              ? 'the agent and the console'
+              : room.active_run
+                ? 'the agent'
+                : 'the console'} to close
+          </span>
+        {/if}
       {/if}
       {#if room.state === 'closed'}
         <button class="small" disabled={busy} onclick={() => act(() => api.reopenRoom(id))}>Reopen</button>
@@ -520,6 +529,11 @@
     align-items: center;
     gap: 4px;
     font-size: var(--fs-xs);
+  }
+
+  .blocked {
+    color: var(--ink-3);
+    font-size: var(--fs-sm);
   }
 
   .close {
