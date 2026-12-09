@@ -362,6 +362,61 @@ impl Workspace {
             .map_err(Into::into)
     }
 
+    /// The branches a room could continue in `id`: local branches and
+    /// `origin/*` remote-tracking branches, merged by name and sorted. A
+    /// branch checked out in a worktree is marked `in_use`. Reads only what
+    /// the clone already has; fetch first to see new remote branches.
+    pub fn branches(&self, id: &RepoId) -> Result<Vec<BranchInfo>, WorkspaceError> {
+        self.ready_repository(id)?;
+        let path = self.repository_path(id);
+        let refs = self.git.nul_list(
+            &path,
+            &[
+                "for-each-ref",
+                "--format=%(refname)%00",
+                "refs/heads",
+                "refs/remotes/origin",
+            ],
+        )?;
+        let mut map: std::collections::BTreeMap<String, BranchInfo> = Default::default();
+        for r in refs {
+            let r = r.to_string_lossy();
+            let r = r.trim();
+            let (name, local) = if let Some(n) = r.strip_prefix("refs/heads/") {
+                (n, true)
+            } else if let Some(n) = r.strip_prefix("refs/remotes/origin/") {
+                (n, false)
+            } else {
+                continue;
+            };
+            if name.is_empty() || (!local && name == "HEAD") {
+                continue;
+            }
+            let entry = map.entry(name.to_owned()).or_insert_with(|| BranchInfo {
+                name: name.to_owned(),
+                local: false,
+                remote: false,
+                in_use: false,
+            });
+            if local {
+                entry.local = true;
+            } else {
+                entry.remote = true;
+            }
+        }
+        for w in self.git.worktrees(&path)? {
+            if let Some(b) = w
+                .branch
+                .as_deref()
+                .and_then(|b| b.strip_prefix("refs/heads/"))
+                && let Some(entry) = map.get_mut(b)
+            {
+                entry.in_use = true;
+            }
+        }
+        Ok(map.into_values().collect())
+    }
+
     /// All repositories in the catalog.
     /// The base ref a new room uses by default for `repo`: the remote's
     /// default branch (`origin/HEAD`, such as `origin/main` or
@@ -1134,4 +1189,16 @@ impl Workspace {
         }
         Ok(())
     }
+}
+
+/// One branch a room could continue: see [`Workspace::branches`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchInfo {
+    pub name: String,
+    /// `refs/heads/<name>` exists.
+    pub local: bool,
+    /// `refs/remotes/origin/<name>` exists.
+    pub remote: bool,
+    /// Checked out in a worktree (the base checkout or a room).
+    pub in_use: bool,
 }

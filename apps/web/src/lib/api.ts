@@ -10,6 +10,15 @@ export type Instance = {
   docs_url: string | null;
 };
 
+/** A branch a room could continue: local, on `origin`, or both. */
+export type Branch = {
+  name: string;
+  local: boolean;
+  remote: boolean;
+  /** Checked out in a worktree, so a room cannot take it. */
+  in_use: boolean;
+};
+
 export type Repository = {
   id: string;
   remote_url: string;
@@ -446,6 +455,8 @@ export const api = {
     request<Repository>('POST', '/repositories', id ? { id, url, frontend } : { url, frontend }),
   fetchRepository: (id: string) =>
     request<void>('POST', `/repositories/${encodeURIComponent(id)}/fetch`),
+  branches: (id: string) =>
+    request<Branch[]>('GET', `/repositories/${encodeURIComponent(id)}/branches`),
   /** Clone a failed repository again, optionally from another URL. */
   retryClone: (id: string, url: string) =>
     request<Repository>('POST', `/repositories/${encodeURIComponent(id)}/retry`, {

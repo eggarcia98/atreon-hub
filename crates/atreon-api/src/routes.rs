@@ -38,6 +38,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         )
         .route("/repositories/{id}", delete(remove_repository))
         .route("/repositories/{id}/fetch", post(fetch_repository))
+        .route("/repositories/{id}/branches", get(list_branches))
         .route("/repositories/{id}/retry", post(retry_clone))
         .route("/rooms", get(list_rooms).post(create_room))
         .route("/activity", get(activity))
@@ -286,6 +287,17 @@ async fn fetch_repository(
     blocking(&state, move |inner| {
         inner.workspace().fetch_repository(&repo_id(&id)?)?;
         Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn list_branches(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<crate::dto::RepoBranchDto>>, ApiError> {
+    blocking(&state, move |inner| {
+        let branches = inner.workspace().branches(&repo_id(&id)?)?;
+        Ok(Json(branches.into_iter().map(Into::into).collect()))
     })
     .await
 }

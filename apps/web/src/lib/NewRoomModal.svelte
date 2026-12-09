@@ -12,6 +12,7 @@
     type RoomKind,
   } from './api';
   import { refreshRooms } from './data.svelte';
+  import BranchPicker from './BranchPicker.svelte';
   import Icon from './Icon.svelte';
   import { go, openRoom } from './router.svelte';
 
@@ -76,12 +77,6 @@
     busy = true;
     error = '';
     try {
-      if (existing) {
-        // The branch may be new on the remote: fetch first. A failed fetch
-        // (offline remote) still lets a local branch be used.
-        step = 'Fetching…';
-        await Promise.allSettled(members.map((m) => api.fetchRepository(m.repo_id)));
-      }
       step = 'Creating worktrees…';
       const room = await api.createRoom({
         title: title.trim(),
@@ -178,20 +173,14 @@
     </fieldset>
 
     {#if existing}
-    <label>
-      Existing branch
-      <input
-        class="mono"
-        bind:value={existingBranch}
-        placeholder="feat/checkout-redesign"
-        maxlength="255"
-        required
-      />
+    <div class="field" role="group" aria-labelledby="existing-branch-label">
+      <span id="existing-branch-label">Existing branch</span>
+      <BranchPicker bind:value={existingBranch} repoIds={members.map((m) => m.repo_id)} />
       <span class="hint">
         Each worktree checks it out as it is, or creates it from <code>origin/{existingBranch.trim() || '<branch>'}</code>
         when only the remote has it. The branch must not be checked out anywhere else.
       </span>
-    </label>
+    </div>
     {:else}
     <label>
       <span class="label-row">
@@ -382,6 +371,15 @@
 
   .member.bare {
     grid-template-columns: minmax(0, 1fr) 28px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+    font-weight: 500;
   }
 
   .hint {

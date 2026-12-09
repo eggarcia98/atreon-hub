@@ -993,3 +993,34 @@ fn a_room_can_start_from_an_existing_branch() {
     );
     assert_eq!(f.ws().rooms().unwrap().len(), before);
 }
+
+#[test]
+fn branches_lists_local_and_origin_branches_and_marks_those_in_use() {
+    let mut f = Fixture::new();
+    let origin = f.origin("frontend");
+    git(&origin, &["branch", "feat/remote-only"]);
+    let id = repo("frontend");
+    f.ws()
+        .clone_repository(id.clone(), origin.to_str().unwrap(), false)
+        .unwrap();
+    let base = f.base_path("frontend");
+    git(&base, &["branch", "feat/local-only", "origin/main"]);
+
+    let branches = f.ws().branches(&id).unwrap();
+    let find = |name: &str| branches.iter().find(|b| b.name == name).cloned();
+    // origin/HEAD is not a branch.
+    assert!(find("HEAD").is_none());
+    let main = find("main").unwrap();
+    assert!(main.local && main.remote && main.in_use, "{main:?}");
+    let remote = find("feat/remote-only").unwrap();
+    assert!(
+        !remote.local && remote.remote && !remote.in_use,
+        "{remote:?}"
+    );
+    let local = find("feat/local-only").unwrap();
+    assert!(local.local && !local.remote && !local.in_use, "{local:?}");
+    let names: Vec<_> = branches.iter().map(|b| b.name.as_str()).collect();
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted);
+}

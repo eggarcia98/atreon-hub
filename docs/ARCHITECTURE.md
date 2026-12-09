@@ -48,7 +48,7 @@ All endpoints are under `/api/v1` and return JSON. Errors have the shape `{"erro
 | Endpoint | Purpose |
 |---|---|
 | `GET /instance` | Instance name, ID and version; the client shows it and confirms the profile |
-| `GET, POST /repositories`, `DELETE /repositories/{id}`, `POST /repositories/{id}/fetch`, `POST /repositories/{id}/retry` | Catalog: list, clone, remove (refused while a room uses it), explicit fetch, retry a failed clone with an optional new URL |
+| `GET, POST /repositories`, `DELETE /repositories/{id}`, `POST /repositories/{id}/fetch`, `GET /repositories/{id}/branches`, `POST /repositories/{id}/retry` | Catalog: list, clone, remove (refused while a room uses it), explicit fetch, the local and `origin/*` branches a room could continue (with whether each is checked out), retry a failed clone with an optional new URL |
 | `GET, POST /rooms`, `GET /rooms/{id}` | List, create (provision) and inspect rooms |
 | `POST /rooms/{id}/close`, `/reopen`, `/retry` | Lifecycle transitions |
 | `GET /rooms/{id}/delete-plan`, `DELETE /rooms/{id}` | What deleting a room removes, keeps and is blocked by; then deletion, confirmed with the room ID; `stop_runs` stops the running agent and console first |

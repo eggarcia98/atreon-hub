@@ -54,6 +54,26 @@ impl RepositoryDto {
     }
 }
 
+/// A branch a room could continue, from `GET /repositories/{id}/branches`.
+#[derive(Serialize)]
+pub(crate) struct RepoBranchDto {
+    pub name: String,
+    pub local: bool,
+    pub remote: bool,
+    pub in_use: bool,
+}
+
+impl From<atreon_workspace::BranchInfo> for RepoBranchDto {
+    fn from(b: atreon_workspace::BranchInfo) -> Self {
+        Self {
+            name: b.name,
+            local: b.local,
+            remote: b.remote,
+            in_use: b.in_use,
+        }
+    }
+}
+
 impl From<RepositoryRecord> for RepositoryDto {
     fn from(r: RepositoryRecord) -> Self {
         Self {
