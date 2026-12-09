@@ -407,13 +407,7 @@
           onclick={() => act(() => api.closeRoom(id))}>Close room</button
         >
         {#if room.active_run || room.active_console}
-          <span class="blocked">
-            Stop {room.active_run && room.active_console
-              ? 'the agent and the console'
-              : room.active_run
-                ? 'the agent'
-                : 'the console'} to close
-          </span>
+          <span class="blocked">Stop its session to close</span>
         {/if}
       {/if}
       {#if room.state === 'closed'}

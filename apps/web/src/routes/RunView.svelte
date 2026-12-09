@@ -141,17 +141,32 @@
     }
   }
 
+  // The room's runs that are still going: this one and its console.
+  const live = $derived(
+    [
+      run && (run.state === 'running' || run.state === 'starting') ? id : null,
+      room?.active_run ?? null,
+      room?.active_console ?? null,
+    ].filter((r, i, all): r is string => !!r && all.indexOf(r) === i),
+  );
+
+  /** Stops the session as a whole: the agent and the console together. */
   async function stop() {
-    const what = run?.console ? 'this console' : 'this run';
-    const ok = await ask(`Stop ${what}? The program and its child processes will be ended.`, {
-      confirmLabel: 'Stop',
-      danger: true,
-    });
+    const ok = await ask(
+      'Stop this session? The agent, the console and their child processes will be ended.',
+      { confirmLabel: 'Stop', danger: true },
+    );
     if (!ok) return;
     stopping = true;
     error = '';
     try {
-      run = await api.stopRun(id);
+      const results = await Promise.allSettled(live.map((r) => api.stopRun(r)));
+      const failed = results.find((r) => r.status === 'rejected');
+      if (failed) error = errorMessage((failed as PromiseRejectedResult).reason);
+      run = await api.run(id);
+      data.runs[id] = run;
+      void refreshRooms();
+      await loadRoom();
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -247,9 +262,9 @@
             {/if}
           </span>
         {/if}
-        {#if run.state === 'running' || run.state === 'starting'}
+        {#if live.length}
           <span class="divider-v" aria-hidden="true"></span>
-          <button class="danger small" disabled={stopping} onclick={stop}>
+          <button class="danger small" disabled={stopping} onclick={stop} title="Stop the agent and the console">
             <Icon name="stop" size={14} />{stopping ? 'Stopping…' : 'Stop'}
           </button>
         {/if}
