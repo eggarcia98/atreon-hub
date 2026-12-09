@@ -1,63 +1,109 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-labelledby="title">
-  <title id="title">You connect over SSH to Atreon Hub on your server. Each room runs an agent on one or more repositories.</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-labelledby="title">
+  <title id="title">You connect over SSH to Atreon Hub on your server. Each repository gets a worktree in a room, where an agent runs in a terminal.</title>
   <style>
-    text { font-family: "IBM Plex Sans", Inter, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2a37; }
+    text { font-family: "IBM Plex Sans", Inter, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #111827; }
     .mono { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-    .label { font-size: 15px; font-weight: 600; }
-    .muted { font-size: 12.5px; fill: #6b7280; }
-    .repo { font-size: 13px; }
-    .wire { fill: none; stroke: #b8b2a6; stroke-width: 1.5; }
-    .wire-teal { fill: none; stroke: #12706f; stroke-width: 1.5; }
+    .h { font-size: 13.5px; font-weight: 600; }
+    .muted { font-size: 12px; fill: #6b7280; }
+    .name { font-size: 12.5px; }
+    .term-label { font-size: 10.5px; fill: #9ca3af; }
+    .wire { fill: none; stroke: #c4c9d0; stroke-width: 1.25; }
   </style>
 
-  <rect width="1200" height="440" rx="16" fill="#fbfaf7"/>
+  <rect x="0.5" y="0.5" width="1199" height="499" rx="12" fill="#ffffff" stroke="#e5e7eb"/>
 
-  <!-- You -->
-  <g fill="none" stroke="#1f2a37" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-    <rect x="130" y="186" width="60" height="40" rx="4"/>
-    <path d="M116 234 H204"/>
+  <!-- ===== Client: a browser window showing the hub ===== -->
+  <g>
+    <rect x="40" y="150" width="250" height="180" rx="8" fill="#ffffff" stroke="#d1d5db"/>
+    <path d="M40 178 H290" stroke="#e5e7eb"/>
+    <path d="M48 150.5 H282 a7.5 7.5 0 0 1 7.5 7.5 V178 H40.5 V158 a7.5 7.5 0 0 1 7.5 -7.5 Z" fill="#f6f7f9"/>
+    <circle cx="56" cy="164" r="3.5" fill="#d1d5db"/>
+    <circle cx="68" cy="164" r="3.5" fill="#d1d5db"/>
+    <circle cx="80" cy="164" r="3.5" fill="#d1d5db"/>
+    <rect x="96" y="156" width="182" height="16" rx="4" fill="#ffffff" stroke="#e5e7eb"/>
+    <text class="mono" x="106" y="168" style="font-size:10px;fill:#6b7280">127.0.0.1:17400</text>
+    <!-- sidebar -->
+    <rect x="41" y="179" width="58" height="150" fill="#f6f7f9"/>
+    <rect x="50" y="192" width="40" height="5" rx="2.5" fill="#d1d5db"/>
+    <rect x="50" y="205" width="32" height="5" rx="2.5" fill="#d1d5db"/>
+    <rect x="50" y="218" width="36" height="5" rx="2.5" fill="#d1d5db"/>
+    <rect x="50" y="236" width="40" height="5" rx="2.5" fill="#0f766e"/>
+    <rect x="50" y="249" width="30" height="5" rx="2.5" fill="#d1d5db"/>
+    <!-- terminal -->
+    <rect x="108" y="187" width="174" height="134" rx="4" fill="#1f2328"/>
+    <rect x="118" y="199" width="34" height="5" rx="2.5" fill="#2dd4bf"/>
+    <rect x="158" y="199" width="70" height="5" rx="2.5" fill="#4b5563"/>
+    <rect x="118" y="213" width="130" height="5" rx="2.5" fill="#4b5563"/>
+    <rect x="118" y="227" width="96" height="5" rx="2.5" fill="#4b5563"/>
+    <rect x="118" y="241" width="140" height="5" rx="2.5" fill="#4b5563"/>
+    <rect x="118" y="255" width="60" height="5" rx="2.5" fill="#4b5563"/>
+    <rect x="118" y="272" width="7" height="10" fill="#2dd4bf"/>
   </g>
-  <text class="label" x="160" y="268" text-anchor="middle">You</text>
-  <text class="muted" x="160" y="288" text-anchor="middle">browser or desktop app</text>
+  <text class="muted" x="165" y="356" text-anchor="middle" style="font-size:12.5px">Browser or desktop app</text>
 
-  <!-- Server -->
-  <rect x="380" y="40" width="760" height="360" rx="12" fill="#f3f1eb" stroke="#e1dccf"/>
-  <text class="muted" x="400" y="68">Your server</text>
+  <!-- ===== Server ===== -->
+  <rect x="420" y="40" width="740" height="420" rx="10" fill="#fafafa" stroke="#e5e7eb"/>
+  <text class="h" x="440" y="68">Your server</text>
+  <text class="muted mono" x="1140" y="68" text-anchor="end">atreon serve · 127.0.0.1</text>
+  <path d="M420 84 H1160" stroke="#e5e7eb"/>
 
-  <!-- SSH -->
-  <path class="wire-teal" d="M228 220 H412"/>
-  <circle cx="228" cy="220" r="3.5" fill="#12706f"/>
-  <text class="muted mono" x="304" y="208" text-anchor="middle">SSH</text>
+  <!-- SSH tunnel -->
+  <path d="M290 240 H420" stroke="#0f766e" stroke-width="1.5"/>
+  <circle cx="290" cy="240" r="3" fill="#0f766e"/>
+  <circle cx="420" cy="240" r="3" fill="#0f766e"/>
+  <text class="muted mono" x="355" y="230" text-anchor="middle">SSH</text>
 
-  <!-- Hub -->
-  <rect x="412" y="186" width="156" height="68" rx="8" fill="#12706f"/>
-  <text class="label" x="490" y="226" text-anchor="middle" style="fill:#ffffff">Atreon Hub</text>
+  <!-- Repositories -->
+  <text class="muted" x="440" y="112" style="font-weight:600;fill:#4b5563">Repositories</text>
+  <g>
+    <rect x="440" y="126" width="170" height="28" rx="5" fill="#ffffff" stroke="#e5e7eb"/>
+    <rect x="440" y="162" width="170" height="28" rx="5" fill="#ffffff" stroke="#e5e7eb"/>
+    <rect x="440" y="198" width="170" height="28" rx="5" fill="#ffffff" stroke="#e5e7eb"/>
+    <g fill="none" stroke="#6b7280" stroke-width="1.3" stroke-linecap="round">
+      <g transform="translate(452 133)"><circle cx="3" cy="2.5" r="1.9"/><circle cx="3" cy="12" r="1.9"/><circle cx="10" cy="5" r="1.9"/><path d="M3 4.4 V10.1 M10 6.9 C10 9.5 5.5 8.8 3.7 10.6"/></g>
+      <g transform="translate(452 169)"><circle cx="3" cy="2.5" r="1.9"/><circle cx="3" cy="12" r="1.9"/><circle cx="10" cy="5" r="1.9"/><path d="M3 4.4 V10.1 M10 6.9 C10 9.5 5.5 8.8 3.7 10.6"/></g>
+      <g transform="translate(452 205)"><circle cx="3" cy="2.5" r="1.9"/><circle cx="3" cy="12" r="1.9"/><circle cx="10" cy="5" r="1.9"/><path d="M3 4.4 V10.1 M10 6.9 C10 9.5 5.5 8.8 3.7 10.6"/></g>
+    </g>
+    <text class="mono name" x="474" y="145">frontend</text>
+    <text class="mono name" x="474" y="181">backend</text>
+    <text class="mono name" x="474" y="217">api</text>
+  </g>
 
-  <!-- Hub to rooms -->
-  <path class="wire" d="M568 220 H604 V135 H640"/>
-  <path class="wire" d="M604 220 V305 H640"/>
+  <!-- Repository to worktree wires -->
+  <path class="wire" d="M610 140 H640 V178 H678"/>
+  <path class="wire" d="M610 176 H630 V252 H678"/>
+  <path class="wire" d="M610 212 H620 V390 H678"/>
 
-  <!-- Room: several repositories -->
-  <rect x="640" y="70" width="470" height="130" rx="8" fill="#ffffff" stroke="#e1dccf"/>
-  <text class="label" x="660" y="98" style="font-size:13.5px">Room</text>
-  <text class="muted mono" x="1090" y="98" text-anchor="end">feat/fix-login</text>
-  <rect x="660" y="114" width="110" height="68" rx="6" fill="#ffffff" stroke="#12706f" stroke-width="1.5"/>
-  <circle cx="680" cy="148" r="4" fill="#12706f"/>
-  <text x="692" y="153" style="font-size:13.5px;font-weight:500">Agent</text>
-  <path class="wire" d="M770 131 H830 M770 165 H830"/>
-  <rect x="830" y="116" width="260" height="30" rx="6" fill="#f3f1eb"/>
-  <text class="mono repo" x="846" y="136">frontend</text>
-  <rect x="830" y="150" width="260" height="30" rx="6" fill="#f3f1eb"/>
-  <text class="mono repo" x="846" y="170">backend</text>
+  <!-- Room 1: two repositories -->
+  <rect x="660" y="104" width="480" height="196" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+  <text class="h" x="678" y="128">Fix login</text>
+  <text class="muted mono" x="1122" y="128" text-anchor="end">feat/fix-login</text>
 
-  <!-- Room: one repository -->
-  <rect x="640" y="240" width="470" height="130" rx="8" fill="#ffffff" stroke="#e1dccf"/>
-  <text class="label" x="660" y="268" style="font-size:13.5px">Room</text>
-  <text class="muted mono" x="1090" y="268" text-anchor="end">fix/session-timeout</text>
-  <rect x="660" y="284" width="110" height="68" rx="6" fill="#ffffff" stroke="#12706f" stroke-width="1.5"/>
-  <circle cx="680" cy="318" r="4" fill="#12706f"/>
-  <text x="692" y="323" style="font-size:13.5px;font-weight:500">Agent</text>
-  <path class="wire" d="M770 318 H830"/>
-  <rect x="830" y="303" width="260" height="30" rx="6" fill="#f3f1eb"/>
-  <text class="mono repo" x="846" y="323">api</text>
+  <rect x="678" y="142" width="444" height="72" rx="6" fill="#fafafa" stroke="#e5e7eb"/>
+  <text class="mono name" x="692" y="182">frontend/</text>
+  <rect x="800" y="150" width="310" height="56" rx="4" fill="#1f2328"/>
+  <circle cx="812" cy="161" r="3" fill="#22c55e"/>
+  <text class="mono term-label" x="821" y="165">agent</text>
+  <rect x="812" y="176" width="28" height="5" rx="2.5" fill="#2dd4bf"/>
+  <rect x="846" y="176" width="150" height="5" rx="2.5" fill="#4b5563"/>
+  <rect x="812" y="189" width="110" height="5" rx="2.5" fill="#4b5563"/>
+  <rect x="928" y="189" width="60" height="5" rx="2.5" fill="#4b5563"/>
+
+  <rect x="678" y="222" width="444" height="60" rx="6" fill="#fafafa" stroke="#e5e7eb"/>
+  <text class="mono name" x="692" y="256">backend/</text>
+  <path d="M955 206 V222" stroke="#0f766e" stroke-width="1.25" stroke-dasharray="3 3"/>
+
+  <!-- Room 2: one repository -->
+  <rect x="660" y="316" width="480" height="124" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+  <text class="h" x="678" y="340">Session timeout</text>
+  <text class="muted mono" x="1122" y="340" text-anchor="end">fix/session-timeout</text>
+
+  <rect x="678" y="354" width="444" height="72" rx="6" fill="#fafafa" stroke="#e5e7eb"/>
+  <text class="mono name" x="692" y="394">api/</text>
+  <rect x="800" y="362" width="310" height="56" rx="4" fill="#1f2328"/>
+  <circle cx="812" cy="373" r="3" fill="#22c55e"/>
+  <text class="mono term-label" x="821" y="377">agent</text>
+  <rect x="812" y="388" width="28" height="5" rx="2.5" fill="#2dd4bf"/>
+  <rect x="846" y="388" width="120" height="5" rx="2.5" fill="#4b5563"/>
+  <rect x="812" y="401" width="170" height="5" rx="2.5" fill="#4b5563"/>
 </svg>
