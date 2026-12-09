@@ -2,7 +2,7 @@
 
 **Your coding agents, on your server, right where you left them.**
 
-Claude Code, Codex and OpenCode, each in its own worktree. Open from anywhere. Walk away anytime.
+Every task gets its own isolated copy of your code, so agents never trip over your work or each other. Open it from anywhere. Walk away anytime.
 
 > **Status:** v0.1.0. A personal, community project. The desktop app (macOS) is in testing.
 
