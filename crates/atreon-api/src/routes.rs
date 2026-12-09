@@ -8,11 +8,12 @@ use atreon_core::{RepoId, RoomId, RoomKind, RunId, SessionId, SessionScope};
 use atreon_runtime::{LaunchRequest, Launched, SignInRequest, TermSize};
 use atreon_workspace::{MemberRequest, RoomRequest};
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router, middleware};
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::dto::{
     BranchDto, CreateRepository, CreateRoom, CreateSkill, CreatedSkillDto, DeletePlanDto,
@@ -142,7 +143,14 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     match web_dir {
         Some(dir) => {
             let index = dir.join("index.html");
+            // Responses without their own policy are revalidated on every
+            // load (a cheap 304 when unchanged), so a browser or the desktop
+            // app never keeps the previous UI after an upgrade.
             app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)))
+                .layer(SetResponseHeaderLayer::if_not_present(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-cache"),
+                ))
         }
         None => app.fallback(ui_not_built),
     }

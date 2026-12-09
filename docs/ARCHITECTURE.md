@@ -6,7 +6,7 @@ The backend is Rust: Axum for HTTP/WebSocket and Tokio for asynchronous I/O and 
 
 The MVP ships one versioned binary, `atreon`, with these subcommands:
 
-- `serve`: the long-running server. It contains the HTTP API, the run supervisor, room and storage services, and the native adapters. It also serves the built web UI.
+- `serve`: the long-running server. It contains the HTTP API, the run supervisor, room and storage services, and the native adapters. It also serves the built web UI, with `Cache-Control: no-cache` so browsers and the desktop app revalidate it and show an upgrade at once.
 - `finding add`: a short-lived command used by operators or agents to record a finding (see [storage design](STORAGE_DESIGN.md#room-local-findings)).
 - `instance init` / `instance check`: create and validate an instance configuration and managed root.
 
