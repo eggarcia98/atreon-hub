@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-labelledby="title">
-  <title id="title">You connect over SSH to Atreon Hub on your server. Each repository gets a worktree in a room, where an agent runs in a terminal.</title>
+  <title id="title">You connect over SSH to Atreon Hub on your server. Each room gets its own worktree of every repository it uses, where an agent runs in a terminal.</title>
   <style>
     text { font-family: "IBM Plex Sans", Inter, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #111827; }
     .mono { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
@@ -58,25 +58,23 @@
   <g>
     <rect x="440" y="126" width="170" height="28" rx="5" fill="#ffffff" stroke="#e5e7eb"/>
     <rect x="440" y="162" width="170" height="28" rx="5" fill="#ffffff" stroke="#e5e7eb"/>
-    <rect x="440" y="198" width="170" height="28" rx="5" fill="#ffffff" stroke="#e5e7eb"/>
     <g fill="none" stroke="#6b7280" stroke-width="1.3" stroke-linecap="round">
       <g transform="translate(452 133)"><circle cx="3" cy="2.5" r="1.9"/><circle cx="3" cy="12" r="1.9"/><circle cx="10" cy="5" r="1.9"/><path d="M3 4.4 V10.1 M10 6.9 C10 9.5 5.5 8.8 3.7 10.6"/></g>
       <g transform="translate(452 169)"><circle cx="3" cy="2.5" r="1.9"/><circle cx="3" cy="12" r="1.9"/><circle cx="10" cy="5" r="1.9"/><path d="M3 4.4 V10.1 M10 6.9 C10 9.5 5.5 8.8 3.7 10.6"/></g>
-      <g transform="translate(452 205)"><circle cx="3" cy="2.5" r="1.9"/><circle cx="3" cy="12" r="1.9"/><circle cx="10" cy="5" r="1.9"/><path d="M3 4.4 V10.1 M10 6.9 C10 9.5 5.5 8.8 3.7 10.6"/></g>
     </g>
     <text class="mono name" x="474" y="145">frontend</text>
     <text class="mono name" x="474" y="181">backend</text>
-    <text class="mono name" x="474" y="217">api</text>
   </g>
 
   <!-- Repository to worktree wires -->
   <path class="wire" d="M610 140 H640 V178 H678"/>
   <path class="wire" d="M610 176 H630 V252 H678"/>
-  <path class="wire" d="M610 212 H620 V390 H678"/>
+  <path class="wire" d="M630 252 V390 H678"/>
+  <circle cx="630" cy="252" r="2.5" fill="#c4c9d0"/>
 
   <!-- Room 1: two repositories -->
   <rect x="660" y="104" width="480" height="196" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
-  <text class="h" x="678" y="128">Fix login</text>
+  <text class="h" x="678" y="128">Room – Fix Login</text>
   <text class="muted mono" x="1122" y="128" text-anchor="end">feat/fix-login</text>
 
   <rect x="678" y="142" width="444" height="72" rx="6" fill="#fafafa" stroke="#e5e7eb"/>
@@ -95,11 +93,11 @@
 
   <!-- Room 2: one repository -->
   <rect x="660" y="316" width="480" height="124" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
-  <text class="h" x="678" y="340">Session timeout</text>
+  <text class="h" x="678" y="340">Room – Session Timeout</text>
   <text class="muted mono" x="1122" y="340" text-anchor="end">fix/session-timeout</text>
 
   <rect x="678" y="354" width="444" height="72" rx="6" fill="#fafafa" stroke="#e5e7eb"/>
-  <text class="mono name" x="692" y="394">api/</text>
+  <text class="mono name" x="692" y="394">backend/</text>
   <rect x="800" y="362" width="310" height="56" rx="4" fill="#1f2328"/>
   <circle cx="812" cy="373" r="3" fill="#22c55e"/>
   <text class="mono term-label" x="821" y="377">agent</text>
