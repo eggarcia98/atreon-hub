@@ -643,7 +643,11 @@ impl Supervisor {
             return Ok(outcome.clone());
         }
         live.stop_requested = true;
+        // A hang-up too, as when a terminal closes: an interactive shell
+        // ignores SIGTERM but exits on SIGHUP, so a console ends at once
+        // instead of after the grace period.
         signal_group(run.pgid, Signal::TERM);
+        signal_group(run.pgid, Signal::HUP);
         let (live, _) = run
             .exited
             .wait_timeout_while(live, cfg.stop_grace, |l| l.outcome.is_none())

@@ -8,7 +8,7 @@
   import ConsolePane from '../lib/ConsolePane.svelte';
   import { data, refreshRooms } from '../lib/data.svelte';
   import Icon from '../lib/Icon.svelte';
-  import { openRoom } from '../lib/router.svelte';
+  import { closeTab, go, openRoom, ui } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
   import {
     canBeLight,
@@ -160,13 +160,23 @@
     stopping = true;
     error = '';
     try {
+      const roomId = run!.room_id;
       const results = await Promise.allSettled(live.map((r) => api.stopRun(r)));
       const failed = results.find((r) => r.status === 'rejected');
-      if (failed) error = errorMessage((failed as PromiseRejectedResult).reason);
-      run = await api.run(id);
-      data.runs[id] = run;
-      void refreshRooms();
-      await loadRoom();
+      if (failed) {
+        error = errorMessage((failed as PromiseRejectedResult).reason);
+        run = await api.run(id);
+        data.runs[id] = run;
+        await loadRoom();
+        return;
+      }
+      // The session is over: close its tabs (and with them every terminal
+      // connection) and show the room window, where the room can be closed.
+      const ended = ui.tabs.filter((t) => t === id || live.includes(t) || data.runs[t]?.room_id === roomId);
+      for (const t of ended) closeTab(t);
+      if (ui.view.kind === 'session') go('/');
+      await refreshRooms();
+      openRoom(roomId);
     } catch (e) {
       error = errorMessage(e);
     } finally {

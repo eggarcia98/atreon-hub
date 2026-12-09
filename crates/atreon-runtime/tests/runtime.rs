@@ -370,7 +370,7 @@ fn stop_ends_the_whole_process_group() {
 fn stop_escalates_to_sigkill() {
     let env = setup();
     let (sup, _) = start(&env);
-    let script = r#"trap '' TERM; printf 'STUBBORN'; while :; do sleep 0.05; done"#;
+    let script = r#"trap '' TERM HUP; printf 'STUBBORN'; while :; do sleep 0.05; done"#;
     let run = launch(&sup, request(&env, "k1", script));
     wait_for_screen(&sup, run, "STUBBORN");
     let started = Instant::now();
@@ -552,4 +552,17 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+#[test]
+fn stop_hangs_up_a_shell_that_ignores_sigterm() {
+    // An interactive shell ignores SIGTERM; the hang-up ends it at once.
+    let env = setup();
+    let (sup, _) = start(&env);
+    let script = r#"trap '' TERM; printf 'SHELL'; while :; do sleep 0.05; done"#;
+    let run = launch(&sup, request(&env, "k1", script));
+    wait_for_screen(&sup, run, "SHELL");
+    let outcome = sup.stop(run).unwrap();
+    assert_eq!(outcome.state, RunState::Stopped);
+    assert_eq!(outcome.exit_signal, Some(1));
 }
