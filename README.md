@@ -20,7 +20,7 @@ Give every task its own room. Agents work across one repository or many, keep a 
 
 ## How it works
 
-![How Atreon Hub works: a browser or the desktop app connects over SSH to Atreon Hub on your server, where each room has one Git worktree per repository with an agent and a console.](docs/assets/how-it-works.png)
+![How Atreon Hub works: a browser or the desktop app connects over SSH to Atreon Hub on your server, where each room has one Git worktree per repository with an agent and a console.](docs/assets/overview.png)
 
 The server listens only on `127.0.0.1` and you reach it through SSH. Atreon never calls a model on its own: every agent starts because you asked.
 
