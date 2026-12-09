@@ -50,9 +50,7 @@ Then forward the port from your computer and open `http://127.0.0.1:17400`. The 
 
 ## Acknowledgements
 
-Atreon Hub is inspired by [Orca](https://orca.dev), the open-source agent development environment by Stably AI, which runs coding agents in parallel, each in its own Git worktree. Orca shaped the core idea here: agents as first-class work, isolated by worktree and followed from one place.
-
-I built my own to fit how I work day to day: one Linux server that runs every agent and that I reach from any computer, rooms that span several repositories on a single branch, a plan that each new session picks up from, Azure DevOps work items, and room docs I can read from anywhere. Atreon Hub is an independent project and is not affiliated with Orca or Stably AI.
+Inspired by [Orca](https://orca.dev) by Stably AI. I built my own to fit my daily workflow: one server for every agent, reachable from any computer. Not affiliated with Orca or Stably AI.
 
 ## Contributing
 
