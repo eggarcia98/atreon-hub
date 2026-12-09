@@ -2,7 +2,7 @@
 
 **Your coding agents, on your server, right where you left them.**
 
-Every task gets its own isolated copy of your code, so agents never trip over your work or each other. Open it from anywhere. Walk away anytime.
+Give every task its own room. Agents work across one repository or many, keep a clear plan of their progress, and pick up right where the last session stopped.
 
 > **Status:** v0.1.0. A personal, community project. The desktop app (macOS) is in testing.
 
