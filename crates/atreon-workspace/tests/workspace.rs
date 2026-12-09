@@ -283,6 +283,7 @@ fn rooms_take_an_optional_id_kind_and_branch() {
                 title: "Login crash on Safari".into(),
                 kind: RoomKind::Bug,
                 branch: None,
+                existing_branch: false,
             },
             &m,
         )
@@ -396,6 +397,7 @@ fn deleting_a_room_releases_it_and_frees_its_id_but_keeps_branches() {
         .create_room_with(
             &RoomRequest {
                 branch: Some("feat/doomed-again".into()),
+                existing_branch: false,
                 ..request
             },
             &m,
@@ -463,7 +465,7 @@ fn failure_on_second_of_three_repos_is_recoverable() {
         matches!(err, WorkspaceError::ProvisionFailed { .. }),
         "{err}"
     );
-    assert!(err.to_string().contains("will not be reused"), "{err}");
+    assert!(err.to_string().contains("already exists"), "{err}");
 
     let id = RoomId::new(1).unwrap();
     let room = f.ws().room(id).unwrap();
@@ -915,4 +917,79 @@ fn reconcile_interrupted_clone() {
     assert!(report.actions[0].contains("nothing was left on disk"));
     let rec = f.ws().store().repository(&repo("ghost")).unwrap().unwrap();
     assert_eq!(rec.state, RepoState::CloneFailed);
+}
+
+#[test]
+fn a_room_can_start_from_an_existing_branch() {
+    let mut f = Fixture::new();
+    // A branch only the remote has, with its own commit.
+    let origin = f.origin("frontend");
+    git(&origin, &["checkout", "-q", "-b", "feat/remote-work"]);
+    fs::write(origin.join("remote.txt"), "remote\n").unwrap();
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "-q", "-m", "remote work"]);
+    git(&origin, &["checkout", "-q", "main"]);
+    let id = repo("frontend");
+    f.ws()
+        .clone_repository(id.clone(), origin.to_str().unwrap(), false)
+        .unwrap();
+    let base = f.base_path("frontend");
+    // A local branch with unpushed work.
+    git(&base, &["branch", "feat/local-work", "origin/main"]);
+    let local_tip = git(&base, &["rev-parse", "feat/local-work"]);
+    let request = |branch: &str| RoomRequest {
+        branch: Some(branch.into()),
+        existing_branch: true,
+        ..RoomRequest::titled("Continue")
+    };
+    // The member base ref is ignored.
+    let m = [member("frontend", "")];
+
+    // The local branch is checked out as it is, never recreated.
+    let room = f
+        .ws()
+        .create_room_with(&request("feat/local-work"), &m)
+        .unwrap();
+    let wt = f.wt(room.id, "frontend");
+    assert_eq!(git(&wt, &["rev-parse", "HEAD"]), local_tip);
+    assert_eq!(git(&wt, &["branch", "--show-current"]), "feat/local-work");
+    assert_eq!(room.members[0].base_ref, "refs/heads/feat/local-work");
+
+    // A branch only the remote has is created from it and tracks it.
+    let room = f
+        .ws()
+        .create_room_with(&request("feat/remote-work"), &m)
+        .unwrap();
+    let wt = f.wt(room.id, "frontend");
+    assert!(wt.join("remote.txt").is_file());
+    assert_eq!(
+        git(&wt, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/feat/remote-work"
+    );
+
+    // A branch already checked out elsewhere is refused before anything
+    // is recorded, as is a branch that does not exist.
+    let before = f.ws().rooms().unwrap().len();
+    let in_use = f.ws().create_room_with(&request("feat/local-work"), &m);
+    assert!(
+        matches!(in_use, Err(WorkspaceError::BranchInUse { .. })),
+        "{in_use:?}"
+    );
+    let missing = f.ws().create_room_with(&request("feat/nowhere"), &m);
+    assert!(
+        matches!(missing, Err(WorkspaceError::BranchNotFound { .. })),
+        "{missing:?}"
+    );
+    let unnamed = f.ws().create_room_with(
+        &RoomRequest {
+            existing_branch: true,
+            ..RoomRequest::titled("No branch")
+        },
+        &m,
+    );
+    assert!(
+        matches!(unnamed, Err(WorkspaceError::InvalidInput(_))),
+        "{unnamed:?}"
+    );
+    assert_eq!(f.ws().rooms().unwrap().len(), before);
 }

@@ -370,6 +370,7 @@ async fn create_room(
                     .map_err(|e: atreon_core::UnknownState| ApiError::invalid(e.to_string()))?,
             },
             branch: body.branch,
+            existing_branch: body.existing_branch,
         };
         let room = inner.workspace().create_room_with(&request, &members)?;
         Ok((StatusCode::CREATED, Json(room_dto(inner, room.id)?)))

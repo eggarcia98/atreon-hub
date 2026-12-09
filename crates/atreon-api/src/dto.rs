@@ -283,6 +283,9 @@ pub(crate) struct RetryClone {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoomMember {
     pub repo_id: String,
+    /// Ignored, and may be left out, when the room starts from an
+    /// existing branch.
+    #[serde(default)]
     pub base_ref: String,
 }
 
@@ -301,6 +304,10 @@ pub(crate) struct CreateRoom {
     /// absent or blank.
     #[serde(default)]
     pub branch: Option<String>,
+    /// Work on `branch` as it already is: each worktree checks out the
+    /// local branch, or creates it from `origin/<branch>`.
+    #[serde(default)]
+    pub existing_branch: bool,
 }
 
 #[derive(Deserialize)]

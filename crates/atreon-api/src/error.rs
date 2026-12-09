@@ -121,6 +121,8 @@ impl From<WorkspaceError> for ApiError {
             | WorkspaceError::RepositoryNotReady { .. }
             | WorkspaceError::PathExists(_)
             | WorkspaceError::BranchExists { .. }
+            | WorkspaceError::BranchNotFound { .. }
+            | WorkspaceError::BranchInUse { .. }
             | WorkspaceError::ActiveRun { .. }
             | WorkspaceError::ProvisionFailed { .. }
             | WorkspaceError::ReleaseFailed { .. }

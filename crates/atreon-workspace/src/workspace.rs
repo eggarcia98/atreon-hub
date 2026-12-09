@@ -34,6 +34,11 @@ pub struct RoomRequest {
     /// The branch every worktree gets; `<kind prefix>/<title slug>` when
     /// `None`.
     pub branch: Option<String>,
+    /// Work on `branch` as it already is instead of creating it: each
+    /// worktree checks out the local branch, or creates it from
+    /// `origin/<branch>` when only the remote has it. Member base refs are
+    /// ignored. Requires `branch`.
+    pub existing_branch: bool,
 }
 
 impl RoomRequest {
@@ -44,6 +49,7 @@ impl RoomRequest {
             title: title.to_owned(),
             kind: RoomKind::Feature,
             branch: None,
+            existing_branch: false,
         }
     }
 }
@@ -415,6 +421,11 @@ impl Workspace {
         // is only assigned when the room is recorded.
         let branch = match request.branch.as_deref().map(str::trim) {
             Some(branch) if !branch.is_empty() => Some(branch.to_owned()),
+            _ if request.existing_branch => {
+                return Err(WorkspaceError::InvalidInput(
+                    "name the existing branch to start the room from".into(),
+                ));
+            }
             _ => request.kind.default_branch(&title, request.id),
         };
         if let Some(branch) = &branch
@@ -437,28 +448,31 @@ impl Workspace {
                     member.repo_id
                 )));
             }
-            validate_ref(&member.base_ref)?;
             self.ready_repository(&member.repo_id)?;
-            if let Some(branch) = &branch
-                && self
-                    .git
-                    .branch_exists(&self.repository_path(&member.repo_id), branch)?
-            {
-                return Err(WorkspaceError::BranchExists {
-                    repo: member.repo_id.clone(),
-                    branch: branch.clone(),
-                });
-            }
+            let repo_path = self.repository_path(&member.repo_id);
+            let base_ref = match &branch {
+                Some(branch) if request.existing_branch => {
+                    self.existing_base(&member.repo_id, branch)?
+                }
+                Some(branch) if self.git.branch_exists(&repo_path, branch)? => {
+                    return Err(WorkspaceError::BranchExists {
+                        repo: member.repo_id.clone(),
+                        branch: branch.clone(),
+                    });
+                }
+                _ => member.base_ref.clone(),
+            };
+            validate_ref(&base_ref)?;
             let commit = self
                 .git
-                .resolve_commit(&self.repository_path(&member.repo_id), &member.base_ref)?
+                .resolve_commit(&repo_path, &base_ref)?
                 .ok_or_else(|| WorkspaceError::BaseRefNotFound {
                     repo: member.repo_id.clone(),
-                    base_ref: member.base_ref.clone(),
+                    base_ref: base_ref.clone(),
                 })?;
             resolved.push(NewMember {
                 repo_id: member.repo_id.clone(),
-                base_ref: member.base_ref.clone(),
+                base_ref,
                 base_commit: commit,
             });
         }
@@ -472,6 +486,47 @@ impl Workspace {
         };
         let (room, op) = self.store.create_room(&new, &resolved)?;
         self.provision(room, op, true)
+    }
+
+    /// The base ref of a room started from the existing `branch` of `repo`:
+    /// the local branch when there is one, otherwise `origin/<branch>`.
+    /// The branch must not be checked out in another worktree.
+    fn existing_base(&self, repo: &RepoId, branch: &str) -> Result<String, WorkspaceError> {
+        let repo_path = self.repository_path(repo);
+        if self.git.branch_exists(&repo_path, branch)? {
+            self.ensure_branch_free(repo, branch)?;
+            return Ok(format!("refs/heads/{branch}"));
+        }
+        let remote = format!("origin/{branch}");
+        if self
+            .git
+            .resolve_commit(&repo_path, &format!("refs/remotes/{remote}"))?
+            .is_some()
+        {
+            return Ok(remote);
+        }
+        Err(WorkspaceError::BranchNotFound {
+            repo: repo.clone(),
+            branch: branch.to_owned(),
+        })
+    }
+
+    /// Fails when `branch` is checked out in any worktree of `repo`, the
+    /// base checkout included: Git allows a branch in one worktree only.
+    fn ensure_branch_free(&self, repo: &RepoId, branch: &str) -> Result<(), WorkspaceError> {
+        let full = format!("refs/heads/{branch}");
+        let worktrees = self.git.worktrees(&self.repository_path(repo))?;
+        match worktrees
+            .into_iter()
+            .find(|w| w.branch.as_deref() == Some(full.as_str()))
+        {
+            Some(w) => Err(WorkspaceError::BranchInUse {
+                repo: repo.clone(),
+                branch: branch.to_owned(),
+                path: w.path,
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Retries a `provision_failed` room, creating only missing worktrees.
@@ -569,21 +624,51 @@ impl Workspace {
             return Err(WorkspaceError::PathExists(path));
         }
         if self.git.branch_exists(&repo_path, &member.branch)? {
-            return Err(WorkspaceError::BranchExists {
-                repo: member.repo_id.clone(),
-                branch: member.branch.clone(),
-            });
+            // An existing branch is checked out as it is only when the room
+            // was started from it and it has not moved since. Anything else
+            // could be someone else's work.
+            let local = format!("refs/heads/{}", member.branch);
+            let tip = self.git.resolve_commit(&repo_path, &local)?;
+            if member.base_ref != local || tip.as_deref() != Some(member.base_commit.as_str()) {
+                return Err(WorkspaceError::BranchExists {
+                    repo: member.repo_id.clone(),
+                    branch: member.branch.clone(),
+                });
+            }
+            self.ensure_branch_free(&member.repo_id, &member.branch)?;
+            let args: [&OsStr; 5] = [
+                "worktree".as_ref(),
+                "add".as_ref(),
+                "--quiet".as_ref(),
+                path.as_os_str(),
+                member.branch.as_ref(),
+            ];
+            self.git.output(Some(&repo_path), &args)?;
+        } else {
+            let args: [&OsStr; 7] = [
+                "worktree".as_ref(),
+                "add".as_ref(),
+                "--quiet".as_ref(),
+                "-b".as_ref(),
+                member.branch.as_ref(),
+                path.as_os_str(),
+                member.base_commit.as_ref(),
+            ];
+            self.git.output(Some(&repo_path), &args)?;
+            // A room started from `origin/<branch>` pushes back to it.
+            if member.base_ref == format!("origin/{}", member.branch) {
+                let upstream = format!("--set-upstream-to=origin/{}", member.branch);
+                self.git.output(
+                    Some(&path),
+                    &[
+                        "branch",
+                        "--quiet",
+                        upstream.as_str(),
+                        member.branch.as_str(),
+                    ],
+                )?;
+            }
         }
-        let args: [&OsStr; 7] = [
-            "worktree".as_ref(),
-            "add".as_ref(),
-            "--quiet".as_ref(),
-            "-b".as_ref(),
-            member.branch.as_ref(),
-            path.as_os_str(),
-            member.base_commit.as_ref(),
-        ];
-        self.git.output(Some(&repo_path), &args)?;
         self.verify_member(room, member, true)?;
         self.store
             .set_worktree_state(room, &member.repo_id, WorktreeState::Created)?;

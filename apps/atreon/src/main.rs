@@ -165,8 +165,13 @@ enum RoomCommand {
         kind: atreon_core::RoomKind,
         /// Branch for every worktree. Defaults to `<prefix>/<title in
         /// kebab case>`, for example `feat/fix-login-timeout`.
-        #[arg(long)]
+        #[arg(long, required_if_eq("existing_branch", "true"))]
         branch: Option<String>,
+        /// Work on `--branch` as it already is: each worktree checks out
+        /// the local branch, or creates it from `origin/<branch>`. Base
+        /// refs are then not used.
+        #[arg(long)]
+        existing_branch: bool,
         /// Repository and base ref as `<repo-id>=<ref>`, for example
         /// `frontend=origin/develop`, or `<repo-id>` alone for the
         /// repository's default branch (repeatable; order is kept).

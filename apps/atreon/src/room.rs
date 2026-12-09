@@ -14,8 +14,9 @@ fn room_id(id: u64) -> Result<RoomId> {
 }
 
 /// `<repo-id>=<ref>`, or `<repo-id>` alone for the repository's default
-/// branch (`origin/HEAD`).
-fn parse_member(ws: &Workspace, spec: &str) -> Result<MemberRequest> {
+/// branch (`origin/HEAD`). A room started from an existing branch needs
+/// no base ref.
+fn parse_member(ws: &Workspace, spec: &str, existing_branch: bool) -> Result<MemberRequest> {
     let (repo, base_ref) = match spec.split_once('=') {
         Some((repo, base_ref)) => (repo, Some(base_ref.to_owned())),
         None => (spec, None),
@@ -23,6 +24,7 @@ fn parse_member(ws: &Workspace, spec: &str) -> Result<MemberRequest> {
     let repo_id = RepoId::new(repo).with_context(|| format!("--repo {spec:?}"))?;
     let base_ref = match base_ref {
         Some(base_ref) => base_ref,
+        None if existing_branch => String::new(),
         None => ws.default_base(&repo_id)?.with_context(|| {
             format!(
                 "repository {repo_id} records no default branch (origin/HEAD); \
@@ -86,17 +88,19 @@ pub fn run(ws: &mut Workspace, cmd: RoomCommand) -> Result<ExitCode> {
             id,
             kind,
             branch,
+            existing_branch,
             repos,
         } => {
             let members = repos
                 .iter()
-                .map(|s| parse_member(ws, s))
+                .map(|s| parse_member(ws, s, existing_branch))
                 .collect::<Result<Vec<_>>>()?;
             let request = RoomRequest {
                 id: id.map(room_id).transpose()?,
                 title,
                 kind,
                 branch,
+                existing_branch,
             };
             let room = ws.create_room_with(&request, &members)?;
             print_room(ws, &room);

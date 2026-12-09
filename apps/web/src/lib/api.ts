@@ -461,6 +461,8 @@ export const api = {
     kind: RoomKind;
     id: number | null;
     branch: string | null;
+    /** Work on `branch` as it already is (local, or created from origin). */
+    existing_branch?: boolean;
     repositories: { repo_id: string; base_ref: string }[];
   }) => request<Room>('POST', '/rooms', options),
   closeRoom: (id: number) => request<Room>('POST', `/rooms/${id}/close`),

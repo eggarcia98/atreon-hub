@@ -1,6 +1,7 @@
 <script lang="ts">
   // New room: a name, a type, the branch every worktree gets, and the
-  // repositories with the ref each worktree starts from.
+  // repositories with the ref each worktree starts from. A room can also
+  // continue an existing branch: each worktree then checks it out as it is.
   import { onMount } from 'svelte';
   import {
     api,
@@ -28,13 +29,16 @@
   const chosenId = $derived(
     typeof roomId === 'number' && Number.isInteger(roomId) && roomId > 0 ? roomId : null,
   );
-  // The branch follows the type and name until the operator edits it.
+  // A new branch follows the type and name until the operator edits it.
+  let existing = $state(false);
   let branch = $state('');
   let branchEdited = $state(false);
+  let existingBranch = $state('');
   const generatedBranch = $derived(defaultBranch(kind, title, chosenId));
   $effect(() => {
     if (!branchEdited) branch = generatedBranch;
   });
+  let step = $state('');
 
   const KIND_LABELS: Record<RoomKind, string> = {
     feature: 'Feature',
@@ -72,12 +76,20 @@
     busy = true;
     error = '';
     try {
+      if (existing) {
+        // The branch may be new on the remote: fetch first. A failed fetch
+        // (offline remote) still lets a local branch be used.
+        step = 'Fetching…';
+        await Promise.allSettled(members.map((m) => api.fetchRepository(m.repo_id)));
+      }
+      step = 'Creating worktrees…';
       const room = await api.createRoom({
         title: title.trim(),
         kind,
         id: chosenId,
-        branch: branchEdited ? branch.trim() || null : null,
-        repositories: members,
+        branch: existing ? existingBranch.trim() : branchEdited ? branch.trim() || null : null,
+        existing_branch: existing,
+        repositories: existing ? members.map((m) => ({ repo_id: m.repo_id, base_ref: '' })) : members,
       });
       await refreshRooms();
       openRoom(room.id);
@@ -151,9 +163,39 @@
       </p>
     {/if}
 
+    <fieldset>
+      <legend>Branch</legend>
+      <div class="segmented" role="radiogroup">
+        <label class:on={!existing}>
+          <input type="radio" name="branch-mode" value={false} bind:group={existing} />
+          New branch
+        </label>
+        <label class:on={existing}>
+          <input type="radio" name="branch-mode" value={true} bind:group={existing} />
+          Existing branch
+        </label>
+      </div>
+    </fieldset>
+
+    {#if existing}
+    <label>
+      Existing branch
+      <input
+        class="mono"
+        bind:value={existingBranch}
+        placeholder="feat/checkout-redesign"
+        maxlength="255"
+        required
+      />
+      <span class="hint">
+        Each worktree checks it out as it is, or creates it from <code>origin/{existingBranch.trim() || '<branch>'}</code>
+        when only the remote has it. The branch must not be checked out anywhere else.
+      </span>
+    </label>
+    {:else}
     <label>
       <span class="label-row">
-        Branch
+        New branch
         {#if branchEdited}
           <button
             type="button"
@@ -173,25 +215,28 @@
         required
       />
     </label>
+    {/if}
 
     <fieldset>
       <legend>Repositories</legend>
       <div class="members">
         {#each members as member, i (i)}
-          <div class="member">
+          <div class="member" class:bare={existing}>
             <select bind:value={member.repo_id} onchange={() => selectRepo(member)} aria-label="Repository">
               {#each readyRepos as repo (repo.id)}
                 <option value={repo.id}>{repo.id}</option>
               {/each}
             </select>
-            <span class="from">from</span>
-            <input
-              class="mono"
-              bind:value={member.base_ref}
-              placeholder="origin/main"
-              aria-label="Base ref"
-              required
-            />
+            {#if !existing}
+              <span class="from">from</span>
+              <input
+                class="mono"
+                bind:value={member.base_ref}
+                placeholder="origin/main"
+                aria-label="Base ref"
+                required
+              />
+            {/if}
             <button
               type="button"
               class="icon"
@@ -216,7 +261,7 @@
     <div class="modal-actions">
       <button type="button" onclick={onclose} disabled={busy}>Cancel</button>
       <button class="primary" disabled={busy || !title.trim() || members.length === 0}>
-        {busy ? 'Creating worktrees…' : 'Create room'}
+        {busy ? step : 'Create room'}
       </button>
     </div>
   {/if}
@@ -333,6 +378,16 @@
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 28px;
     align-items: center;
     gap: 8px;
+  }
+
+  .member.bare {
+    grid-template-columns: minmax(0, 1fr) 28px;
+  }
+
+  .hint {
+    color: var(--ink-3);
+    font-size: var(--fs-sm);
+    font-weight: 400;
   }
 
   .from {

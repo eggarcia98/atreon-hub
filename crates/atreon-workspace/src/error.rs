@@ -31,8 +31,20 @@ pub enum WorkspaceError {
     BaseRefNotFound { repo: RepoId, base_ref: String },
     #[error("unexpected existing path {0}; it will not be overwritten or adopted")]
     PathExists(PathBuf),
-    #[error("branch {branch} already exists in repository {repo}; it will not be reused")]
+    #[error(
+        "branch {branch} already exists in repository {repo}; start the room from the existing branch to work on it"
+    )]
     BranchExists { repo: RepoId, branch: String },
+    #[error(
+        "branch {branch} is not in repository {repo}, locally or as origin/{branch}; fetch the repository if it is new"
+    )]
+    BranchNotFound { repo: RepoId, branch: String },
+    #[error("branch {branch} of repository {repo} is already checked out in {path}")]
+    BranchInUse {
+        repo: RepoId,
+        branch: String,
+        path: PathBuf,
+    },
     #[error("room {0} does not exist")]
     RoomNotFound(RoomId),
     #[error("room {room} is {state}; cannot {action}")]
