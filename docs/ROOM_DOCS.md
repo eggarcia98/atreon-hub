@@ -91,31 +91,29 @@ Any reverse proxy or tunnel that forwards a hostname to `http://127.0.0.1:<docs 
 
 Cloudflare Tunnel connects the server outward to Cloudflare, so no port is opened on your router or firewall. Cloudflare Access asks readers to log in before Cloudflare forwards anything. Both are part of Cloudflare's free Zero Trust plan (up to 50 users at the time of writing; check current terms). You need a domain whose DNS is on Cloudflare.
 
-1. **Turn on the site** on the instance you want to publish (production, normally): add the `[docs]` section to its `config.toml` with `public_url = "https://<hostname>"` and restart the service (`sudo systemctl restart atreon@prod`). Check that `curl -s http://127.0.0.1:7402/` answers on the server.
-2. **Install `cloudflared`** on the server, from Cloudflare's package repository (see Cloudflare's "Downloads" page for Ubuntu).
-3. **Create the tunnel** as the user that will run it:
+Create the login first and publish the hostname last, so the site is never reachable without it. Cloudflare renames dashboard menus often; the names below were checked in December 2026.
+
+1. **Turn on the site** on the instance you want to publish (production, normally): add the `[docs]` section to its `config.toml` and restart the service (`sudo systemctl restart atreon@prod`). Check that `curl -s http://127.0.0.1:7402/` answers on the server.
+2. **Activate Zero Trust** in the Cloudflare dashboard (Free plan) if the account does not have it yet.
+3. **Create the policy.** Access policies are reusable and listed apart from applications: open Zero Trust → Access → Policies → Add a policy. Set action `Allow`, and under Include choose the selector `Emails` with the addresses that may read the site. Do not use `Everyone` or the `Bypass` action: both leave the site public. Do not reuse a policy made for something else (an SSH or IP-based one).
+4. **Create the Access application:** Access → Applications → Add an application → Self-hosted. Set the public hostname (for example `rooms.example.com`), a session duration (for example one month), assign only the policy from step 3, and keep the login method "One-time PIN" (a code sent by email; no other account needed).
+5. **Install `cloudflared`** from Cloudflare's package repository, so `apt upgrade` keeps it current:
 
    ```sh
-   cloudflared tunnel login                      # opens a browser link; pick your domain
-   cloudflared tunnel create atreon-docs         # writes ~/.cloudflared/<tunnel id>.json
-   cloudflared tunnel route dns atreon-docs rooms.example.com
+   sudo mkdir -p --mode=0755 /usr/share/keyrings
+   curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+   echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' | sudo tee /etc/apt/sources.list.d/cloudflared.list
+   sudo apt-get update && sudo apt-get install cloudflared
+   cloudflared --version
    ```
 
-4. **Configure it** in `~/.cloudflared/config.yml`:
+   If `cloudflared` is not found afterwards, check that `/etc/apt/sources.list.d/cloudflared.list` exists: without it apt does not know the package.
+6. **Create the tunnel** from the dashboard: Networks → Tunnels → Create a tunnel → Cloudflared, named for example `atreon-docs`. The dashboard shows a `sudo cloudflared service install <token>` command; run it on the server. The token is a secret: paste it only into the server terminal. It installs `cloudflared` as a service that starts with the machine. Wait until the connector shows as healthy.
+7. **Add the route:** Add route → **Published application**. Use the same subdomain and domain as the Access application in step 4, leave the path empty, and set the service to type `HTTP`, URL `127.0.0.1:7402`. The hostname must match the Access application exactly; otherwise it is published without a login. Cloudflare creates the DNS record.
+8. **Tell the hub its address:** set `public_url = "https://<hostname>"` in the `[docs]` section and restart the service, so the *Room docs* link opens the public address.
+9. **Check it:** `curl -sI https://<hostname>` must answer with a redirect to `…cloudflareaccess.com`, not with the page. In a private window, Cloudflare must ask for the email code before any room appears, and an address that is not in the policy must be refused.
 
-   ```yaml
-   tunnel: <tunnel id>
-   credentials-file: /home/<user>/.cloudflared/<tunnel id>.json
-   ingress:
-     - hostname: rooms.example.com
-       service: http://127.0.0.1:7402
-     - service: http_status:404
-   ```
-
-   Run it once with `cloudflared tunnel run atreon-docs` to test, then as a service: `sudo cloudflared --config /home/<user>/.cloudflared/config.yml service install`.
-5. **Require a login** before the tunnel is reachable: in the Cloudflare dashboard, open Zero Trust → Access → Applications → Add an application → Self-hosted, set the hostname `rooms.example.com`, and add a policy that allows only your email address (login method "One-time PIN" needs no other account). Open the hostname in a private window: Cloudflare must ask for the code before any room appears.
-
-The tunnel credentials file is a secret: keep it owned by its user, mode 0600, and never commit it. The dashboard can also create the tunnel ("remotely managed", one token instead of steps 3–4); the ingress rule is the same.
+A locally managed tunnel also works (`cloudflared tunnel login`, `cloudflared tunnel create`, `cloudflared tunnel route dns` and a `config.yml` whose ingress ends with `service: http_status:404`). It leaves `~/.cloudflared/cert.pem` on the server, which can create and delete tunnels and DNS records for the whole domain: protect it or remove it once the tunnel exists. The tunnel credentials file is a secret in both cases: keep it owned by its user, mode 0600, and never commit it.
 
 Keep development and production apart: publish only the instance you mean to, with its own hostname, and never point a production hostname at the development port.
 
