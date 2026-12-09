@@ -50,7 +50,7 @@ Then forward the port from your computer and open `http://127.0.0.1:17400`. The 
 
 ## Acknowledgements
 
-Inspired by [Orca](https://orca.dev) by Stably AI. I built my own to fit my daily workflow: one server for every agent, reachable from any computer. Not affiliated with Orca or Stably AI.
+Inspired by [Orca](https://orca.dev) by Stably AI. I built my own around my daily workflow: rooms that span several repositories, plans each session picks up from, and Azure DevOps work items. Not affiliated with Orca or Stably AI.
 
 ## Contributing
 
