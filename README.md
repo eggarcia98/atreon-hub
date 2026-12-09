@@ -1,8 +1,8 @@
 # Atreon Hub
 
-**Run, follow and direct your AI coding agents from one place.**
+**Your coding agents, on your server, right where you left them.**
 
-Atreon Hub runs Claude Code, Codex and OpenCode on a Linux server you control, each in its own Git worktree. Connect from any browser or the desktop app, close it whenever you like, and come back to find every agent exactly where you left it.
+Claude Code, Codex and OpenCode, each in its own worktree. Open from anywhere. Walk away anytime.
 
 > **Status:** v0.1.0. A personal, community project. The desktop app (macOS) is in testing.
 
