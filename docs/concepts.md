@@ -43,6 +43,17 @@ Before you confirm, it lists the ignored files that will go with it (such as `no
 
 Neither ever force-removes anything or deletes a branch.
 
+## Pre-room
+
+A pre-room is a short conversation with an agent before you open a room. Use it to talk an idea through: whether it is worth doing, the risks and vulnerabilities in the code involved, and how to split related findings into rooms that do not overload one session.
+
+- Each repository gets a worktree **detached at its base commit**, with no branch. Do not commit or push from it.
+- It keeps **no plan, no findings and no docs page**. The agent writes a **proposal** instead: a verdict, feedback, and the rooms it suggests, with branch names, repositories and findings.
+- When the proposal changes, a pop-up shows it at the top of the web UI. **Create room** opens the new-room window filled from one suggested room. Nothing is created until you confirm.
+- **Discard** deletes the pre-room and every change in its worktrees, committed or not, after listing them. It is still refused while a worktree is locked. Running sessions are stopped first, and branches are kept.
+
+Pre-rooms take their IDs from the same sequence as rooms.
+
 ## Agents, sessions and runs
 
 - An **agent** is a coding tool: Claude Code, Codex or OpenCode.
@@ -74,6 +85,6 @@ A finding records something noticed along the way: a bug, a security concern, a 
 
 - Call a model on its own, or choose agents, retries or cleanups for you.
 - Bypass an agent's approval prompts.
-- Force-remove a worktree, delete a branch, or touch your main checkouts.
+- Force-remove a room's worktree, delete a branch, or touch your main checkouts. Discarding a pre-room is the one forced removal, and only after you confirm the listed losses.
 - Push, open pull requests or merge.
 - Let one instance touch another's data.
