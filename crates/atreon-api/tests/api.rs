@@ -1480,6 +1480,14 @@ async fn pre_rooms_are_detached_hidden_from_docs_and_discarded_with_their_change
     assert_eq!(s, 409);
     let (s, _) = server.get(&format!("/rooms/{room}/discard-plan")).await;
     assert_eq!(s, 409, "a room is not discarded");
+    let (s, b) = server
+        .post(
+            &format!("/rooms/{id}/findings"),
+            json!({"repository": "frontend", "type": "bug", "severity": "high",
+                   "title": "t", "description": "d"}),
+        )
+        .await;
+    assert_eq!(s, 409, "a pre-room records no findings: {b}");
 
     // The docs site lists the room but not the pre-room.
     let http = reqwest::Client::new();

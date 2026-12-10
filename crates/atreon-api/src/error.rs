@@ -54,7 +54,7 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", message)
     }
 
-    fn conflict(message: String) -> Self {
+    pub(crate) fn conflict(message: String) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", message)
     }
 

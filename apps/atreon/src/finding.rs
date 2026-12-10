@@ -9,7 +9,9 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use atreon_core::{RepoId, RoomId};
-use atreon_findings::{FindingEntry, FindingType, NewFinding, Origin, RoomFiles, Severity};
+use atreon_findings::{
+    Finding, FindingEntry, FindingStatus, FindingType, NewFinding, Origin, RoomFiles, Severity,
+};
 use atreon_instance::{Config, ManagedRoot};
 use atreon_store::{RoomRecord, Store};
 use clap::Subcommand;
@@ -43,10 +45,28 @@ pub(crate) enum FindingCommand {
         action: Option<String>,
     },
     /// List the findings of the room whose worktree contains the current
-    /// directory, or of `--room`.
+    /// directory, or of `--room`. With `--all-rooms`, list the open and
+    /// acknowledged findings of every room instead, for the repositories of
+    /// the current room (or pre-room), or of `--repo`.
     List {
-        #[arg(long)]
+        #[arg(long, conflicts_with = "all_rooms")]
         room: Option<u64>,
+        /// Every room, pre-rooms excluded. Lines start with the room.
+        #[arg(long)]
+        all_rooms: bool,
+        /// Only findings about this repository (repeatable). With
+        /// `--all-rooms` it replaces the current room's repositories;
+        /// outside a room, every repository is listed when it is absent.
+        #[arg(long = "repo", value_name = "REPO")]
+        repos: Vec<RepoId>,
+        /// Only findings with this status (repeatable): open, acknowledged,
+        /// resolved or dismissed. `--all-rooms` defaults to open and
+        /// acknowledged; a single room lists every status.
+        #[arg(long = "status", value_parser = parse_enum::<FindingStatus>)]
+        statuses: Vec<FindingStatus>,
+        /// Also print each finding's description, location and action.
+        #[arg(long)]
+        long: bool,
     },
 }
 
@@ -133,6 +153,12 @@ pub(crate) fn run(config: &Path, cmd: FindingCommand) -> Result<ExitCode> {
         } => {
             let (room, cwd_repo) = locate(&store, &root.rooms_dir(), &cwd)?;
             let record = room_record(&store, room)?;
+            if record.pre_room {
+                bail!(
+                    "room {room} is a pre-room: its findings would be deleted when it is \
+                     discarded. Mention the finding in your proposal instead"
+                );
+            }
             let members = members(&record);
             if !members.contains(&cwd_repo) {
                 bail!("{cwd_repo} is not a repository of room {room}");
@@ -153,7 +179,72 @@ pub(crate) fn run(config: &Path, cmd: FindingCommand) -> Result<ExitCode> {
             )?;
             println!("{}", finding.id);
         }
-        FindingCommand::List { room } => {
+        FindingCommand::List {
+            room,
+            all_rooms: true,
+            repos,
+            statuses,
+            long,
+        } => {
+            debug_assert!(room.is_none());
+            // Inside a room worktree, its repositories are the default.
+            let repos = if repos.is_empty() {
+                match locate(&store, &root.rooms_dir(), &cwd) {
+                    Ok((room, _)) => members(&room_record(&store, room)?),
+                    Err(_) => Vec::new(),
+                }
+            } else {
+                repos
+            };
+            let statuses = if statuses.is_empty() {
+                vec![FindingStatus::Open, FindingStatus::Acknowledged]
+            } else {
+                statuses
+            };
+            let mut count = 0;
+            for record in store.rooms()? {
+                if record.pre_room {
+                    continue;
+                }
+                let files = room_files(&root, &store, record.id)?;
+                // A room whose files are gone (or never written) has none.
+                let Ok(entries) = files.findings(&members(&record)) else {
+                    continue;
+                };
+                for entry in entries {
+                    let FindingEntry::Valid(f) = entry else {
+                        continue;
+                    };
+                    if !statuses.contains(&f.status)
+                        || (!repos.is_empty() && !repos.contains(&f.repository))
+                    {
+                        continue;
+                    }
+                    count += 1;
+                    print!("room {} ({})  ", record.id, record.dir);
+                    print_finding(&f, long);
+                }
+            }
+            if count == 0 {
+                let scope = if repos.is_empty() {
+                    "any repository".to_owned()
+                } else {
+                    repos
+                        .iter()
+                        .map(RepoId::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                println!("No matching findings in any room for {scope}.");
+            }
+        }
+        FindingCommand::List {
+            room,
+            all_rooms: false,
+            repos,
+            statuses,
+            long,
+        } => {
             let room = match room {
                 Some(id) => RoomId::new(id).context("invalid room ID")?,
                 None => locate(&store, &root.rooms_dir(), &cwd)?.0,
@@ -167,10 +258,11 @@ pub(crate) fn run(config: &Path, cmd: FindingCommand) -> Result<ExitCode> {
             for entry in entries {
                 match entry {
                     FindingEntry::Valid(f) => {
-                        println!(
-                            "{}  {:<8} {:<11} {:<12} {:<8} {}: {}",
-                            f.id, f.severity, f.kind, f.status, f.origin, f.repository, f.title
-                        );
+                        if (statuses.is_empty() || statuses.contains(&f.status))
+                            && (repos.is_empty() || repos.contains(&f.repository))
+                        {
+                            print_finding(&f, long);
+                        }
                     }
                     FindingEntry::Invalid { file, error } => {
                         println!("INVALID {file}: {error}");
@@ -180,6 +272,28 @@ pub(crate) fn run(config: &Path, cmd: FindingCommand) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// One line per finding; with `long`, its details indented below it.
+fn print_finding(f: &Finding, long: bool) {
+    println!(
+        "{}  {:<8} {:<11} {:<12} {:<8} {}: {}",
+        f.id, f.severity, f.kind, f.status, f.origin, f.repository, f.title
+    );
+    if long {
+        for line in f.description.lines() {
+            println!("    {line}");
+        }
+        if let Some(location) = &f.location {
+            println!("    location: {location}");
+        }
+        if let Some(action) = &f.action {
+            println!(
+                "    action: {}",
+                action.lines().collect::<Vec<_>>().join(" ")
+            );
+        }
+    }
 }
 
 #[cfg(test)]

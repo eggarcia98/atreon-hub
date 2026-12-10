@@ -166,3 +166,137 @@ fn agent_records_a_finding_from_its_worktree() {
         "unknown type",
     );
 }
+
+#[test]
+fn all_rooms_lists_findings_filtered_by_repository() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let config = tmp.path().join("config.toml");
+    let root = tmp.path().join("root");
+    let here = tmp.path();
+    let cli = |cwd: &Path, args: &[&str]| run_in(&config, cwd, args);
+    ok(cli(
+        here,
+        &[
+            "instance",
+            "init",
+            "--name",
+            "dev",
+            "--port",
+            "7401",
+            "--root",
+            root.to_str().unwrap(),
+        ],
+    ));
+    for name in ["backend", "frontend"] {
+        let origin = tmp.path().join("origins").join(name);
+        fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        fs::write(origin.join("README.md"), "x\n").unwrap();
+        git(&origin, &["add", "."]);
+        git(&origin, &["commit", "-q", "-m", "init"]);
+        ok(cli(
+            here,
+            &["repo", "clone", "--url", origin.to_str().unwrap()],
+        ));
+    }
+    let room = |args: &[&str]| {
+        let mut all = vec!["room", "create"];
+        all.extend_from_slice(args);
+        ok(cli(here, &all));
+    };
+    room(&["--title", "Auth", "--repo", "backend", "--repo", "frontend"]);
+    room(&["--title", "Speed", "--repo", "frontend"]);
+    room(&["--title", "Idea", "--pre-room", "--repo", "backend"]);
+
+    let loaded = Config::load(&config).unwrap();
+    let _lock = InstanceLock::acquire(&ManagedRoot::open(&loaded).unwrap()).unwrap();
+
+    let add = |cwd: &Path, title: &str, repo: &str| {
+        cli(
+            cwd,
+            &[
+                "finding",
+                "add",
+                "--type",
+                "bug",
+                "--severity",
+                "high",
+                "--title",
+                title,
+                "--body",
+                "Details of the finding.",
+                "--repo",
+                repo,
+            ],
+        )
+    };
+    let auth = root.join("rooms/auth/backend");
+    let speed = root.join("rooms/speed/frontend");
+    let idea = root.join("rooms/pre-idea/backend");
+    ok(add(&auth, "Token logged", "backend"));
+    ok(add(&auth, "Form not validated", "frontend"));
+    let slow = ok(add(&speed, "Slow list", "frontend"));
+    let resolved = ok(add(&speed, "Old frontend bug", "frontend"));
+    let file = root.join(format!(
+        "rooms/speed/.atreon/findings/{}.md",
+        resolved.trim()
+    ));
+    let doc = fs::read_to_string(&file).unwrap();
+    fs::write(&file, doc.replace("status: open\n", "status: resolved\n")).unwrap();
+
+    // A pre-room records no findings: a discard would delete them.
+    fails(add(&idea, "Lost", "backend"), "pre-room");
+
+    // From the pre-room: its repository (backend) by default.
+    let list = ok(cli(&idea, &["finding", "list", "--all-rooms"]));
+    assert!(list.contains("room 1 (auth)"), "{list}");
+    assert!(list.contains("Token logged"), "{list}");
+    assert!(!list.contains("Form not validated"), "{list}");
+    assert!(!list.contains("Slow list"), "{list}");
+
+    // `--repo` replaces the filter, across rooms; resolved ones are hidden.
+    let list = ok(cli(
+        &idea,
+        &["finding", "list", "--all-rooms", "--repo", "frontend"],
+    ));
+    assert!(list.contains("Form not validated"), "{list}");
+    assert!(
+        list.contains(&format!("room 2 (speed)  {}", slow.trim())),
+        "{list}"
+    );
+    assert!(!list.contains("Token logged"), "{list}");
+    assert!(!list.contains("Old frontend bug"), "{list}");
+
+    let list = ok(cli(
+        &idea,
+        &[
+            "finding",
+            "list",
+            "--all-rooms",
+            "--repo",
+            "frontend",
+            "--status",
+            "resolved",
+        ],
+    ));
+    assert!(list.contains("Old frontend bug"), "{list}");
+    assert!(!list.contains("Slow list"), "{list}");
+
+    // Outside any room: every repository; `--long` adds the details.
+    let list = ok(cli(here, &["finding", "list", "--all-rooms", "--long"]));
+    for title in ["Token logged", "Form not validated", "Slow list"] {
+        assert!(list.contains(title), "{list}");
+    }
+    assert!(list.contains("    Details of the finding."), "{list}");
+
+    let none = ok(cli(
+        &idea,
+        &["finding", "list", "--all-rooms", "--status", "dismissed"],
+    ));
+    assert!(none.contains("No matching findings"), "{none}");
+    fails(
+        cli(here, &["finding", "list", "--all-rooms", "--room", "1"]),
+        "cannot be used with",
+    );
+}

@@ -77,6 +77,11 @@ pub(crate) async fn create_finding(
         };
         let ws = inner.workspace();
         let record = ws.room(room)?;
+        if record.pre_room {
+            return Err(ApiError::conflict(format!(
+                "room {room} is a pre-room: its findings would be deleted when it is discarded"
+            )));
+        }
         let finding = ws.room_files(room).add_finding(new, &members(&record))?;
         Ok((StatusCode::CREATED, Json(finding_dto(finding))))
     })
