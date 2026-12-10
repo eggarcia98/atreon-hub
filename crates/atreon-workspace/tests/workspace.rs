@@ -691,7 +691,13 @@ fn release_blocks_on_lock() {
     let wt = f.wt(id, "frontend");
     let base = f.base_path("frontend");
     git(&base, &["worktree", "lock", wt.to_str().unwrap()]);
-    assert_eq!(blockers(&mut f, id), [Blocker::Locked]);
+    assert_eq!(
+        blockers(&mut f, id),
+        [Blocker::Locked {
+            path: wt.clone(),
+            reason: None
+        }]
+    );
     assert!(f.ws().release_room(id).is_err());
     assert!(wt.is_dir());
 }
@@ -1194,9 +1200,22 @@ fn discard_is_blocked_by_an_active_run_and_a_lock() {
     db.execute_batch("UPDATE runs SET state = 'stopped'")
         .unwrap();
     let base = f.base_path("frontend");
-    git(&base, &["worktree", "lock", wt.to_str().unwrap()]);
-    let err = f.ws().discard_pre_room(id).unwrap_err();
-    assert!(err.to_string().contains("locked"), "{err}");
+    git(
+        &base,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "on a USB disk",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let err = f.ws().discard_pre_room(id).unwrap_err().to_string();
+    assert!(err.contains("reason: on a USB disk"), "{err}");
+    assert!(
+        err.contains(&format!("git worktree unlock {}", wt.display())),
+        "{err}"
+    );
     assert!(wt.join("notes.txt").exists());
 
     git(&base, &["worktree", "unlock", wt.to_str().unwrap()]);
