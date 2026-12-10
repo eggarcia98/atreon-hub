@@ -16,8 +16,10 @@
     type Tool,
   } from './api';
   import AgentIcon from './AgentIcon.svelte';
-  import { ago, ensureRun, refreshRooms } from './data.svelte';
+  import { ago, data, ensureRun, refreshRooms } from './data.svelte';
   import DeleteRoomModal from './DeleteRoomModal.svelte';
+  import DiscardRoomModal from './DiscardRoomModal.svelte';
+  import ProposalView from './ProposalView.svelte';
   import AzureCard from './AzureCard.svelte';
   import FindingsCard from './FindingsCard.svelte';
   import HandoffCard from './HandoffCard.svelte';
@@ -27,7 +29,10 @@
 
   let { id, onclose }: { id: number; onclose: () => void } = $props();
 
-  type Tab = 'overview' | 'findings' | 'azure' | 'handoff';
+  type Tab = 'overview' | 'proposal' | 'findings' | 'azure' | 'handoff';
+  // A pre-room keeps no plan or findings: its agent writes a proposal.
+  const TABS: [Tab, string][] = [['overview', 'Overview'], ['findings', 'Findings'], ['azure', 'Azure'], ['handoff', 'Handoff']];
+  const PRE_ROOM_TABS: [Tab, string][] = [['overview', 'Overview'], ['proposal', 'Proposal']];
   let tab = $state<Tab>('overview');
 
   let room = $state<Room | null>(null);
@@ -40,6 +45,10 @@
   let busy = $state(false);
   let plan = $state<ReleasePlan | null>(null);
   let deleting = $state(false);
+  // The room list is refreshed every few seconds: a pre-room's proposal
+  // follows it, so the agent's changes show while this window is open.
+  const proposalRoom = $derived(data.rooms.find((t) => t.id === id) ?? room);
+  let discarding = $state(false);
   let anchor = $state('');
   let findings = $state<Findings>({ findings: [], invalid: [] });
   let filesError = $state('');
@@ -125,7 +134,9 @@
     ),
   );
   const titleOf = (s: Session) => titles[s.id] ?? `${label(s.tool)} conversation`;
-  const branches = $derived([...new Set(room?.members.map((m) => m.branch) ?? [])]);
+  const branches = $derived([
+    ...new Set(room?.members.flatMap((m) => (m.branch ? [m.branch] : [])) ?? []),
+  ]);
 
   // Findings are files; a problem reading them must not hide the rest of
   // the room.
@@ -197,7 +208,7 @@
   }
 
   function onkey(event: KeyboardEvent) {
-    if (event.key === 'Escape' && !deleting) onclose();
+    if (event.key === 'Escape' && !deleting && !discarding) onclose();
   }
 
   const label = (name: string) => AGENT_LABELS[name] ?? name;
@@ -217,7 +228,7 @@
     </div>
     {#if room}
       <div class="facts">
-        <span>{room.kind.charAt(0).toUpperCase() + room.kind.slice(1)}</span>
+        <span>{room.pre_room ? 'Pre-room, detached at each base' : room.kind.charAt(0).toUpperCase() + room.kind.slice(1)}</span>
         {#each branches as b (b)}
           <span class="fact mono" title="Branch"><Icon name="branch" size={13} />{b}</span>
         {/each}
@@ -228,8 +239,8 @@
   </header>
 
   <div class="tabs" role="tablist">
-    {#each [['overview', 'Overview'], ['findings', 'Findings'], ['azure', 'Azure'], ['handoff', 'Handoff']] as [key, name] (key)}
-      <button role="tab" class:on={tab === key} aria-selected={tab === key} onclick={() => (tab = key as Tab)}>
+    {#each room?.pre_room ? PRE_ROOM_TABS : TABS as [key, name] (key)}
+      <button role="tab" class:on={tab === key} aria-selected={tab === key} onclick={() => (tab = key)}>
         {name}
         {#if key === 'findings' && openFindings > 0}<span class="count">{openFindings}</span>{/if}
       </button>
@@ -287,7 +298,12 @@
                 {/if}
               {/if}
               {#if tool?.supports_system_prompt}
-                <label class="check" title="Tells the agent, in its system prompt, to read and keep the room plan, how to record findings and, when connected, how to read Azure DevOps work items">
+                <label
+                  class="check"
+                  title={room.pre_room
+                    ? 'Tells the agent, in its system prompt, its pre-room job: feedback on the idea, risks, related findings and the rooms to propose'
+                    : 'Tells the agent, in its system prompt, to read and keep the room plan, how to record findings and, when connected, how to read Azure DevOps work items'}
+                >
                   <input type="checkbox" bind:checked={agentInstructions} />
                   Atreon instructions
                 </label>
@@ -316,7 +332,7 @@
             <li title={m.path}>
               <Icon name="folder" size={15} />
               <strong>{m.repo_id}</strong>
-              <span class="mono branch">{m.branch}</span>
+              <span class="mono branch">{m.branch ?? 'detached'}</span>
               <span class="muted small mono grow-text">from {m.base_ref} · {m.base_commit.slice(0, 7)}</span>
               {#if m.state !== 'created'}<StateBadge state={m.state} />{/if}
               {#if m.state === 'created'}
@@ -380,6 +396,18 @@
           {/if}
         </section>
       {/if}
+    {:else if tab === 'proposal'}
+      {@const p = proposalRoom?.proposal}
+      {#if proposalRoom?.proposal_error}<p class="error">The proposal could not be read: {proposalRoom.proposal_error}</p>{/if}
+      {#if p}
+        <ProposalView proposal={p} />
+        <p class="muted small">Updated {ago(p.updated_at)}{p.updated_by ? ` by ${p.updated_by}` : ''}.</p>
+      {:else if !proposalRoom?.proposal_error}
+        <p class="muted">
+          No proposal yet. Ask the agent for its verdict and the rooms to open: it records them with
+          <code>atreon proposal</code>, and they show here and in a pop-up.
+        </p>
+      {/if}
     {:else if tab === 'findings'}
       {#if filesError}<p class="error">Could not read findings: {filesError}</p>{/if}
       <FindingsCard {room} {findings} onchange={loadFiles} />
@@ -399,6 +427,13 @@
 
   {#if room}
     <footer>
+      {#if room.pre_room}
+        {#if room.state !== 'provisioning'}
+          <button class="ghost small danger-text push" disabled={busy} onclick={() => (discarding = true)}>
+            <Icon name="trash" size={14} />Discard pre-room
+          </button>
+        {/if}
+      {:else}
       {#if room.state === 'ready'}
         <button
           class="small"
@@ -423,6 +458,7 @@
         <button class="ghost small danger-text push" disabled={busy} onclick={() => (deleting = true)}>
           <Icon name="trash" size={14} />Delete room
         </button>
+      {/if}
       {/if}
     </footer>
   {/if}
@@ -458,6 +494,17 @@
     {/each}
   </ul>
 {/snippet}
+
+{#if discarding && room}
+  <DiscardRoomModal
+    roomId={room.id}
+    ondiscarded={() => {
+      void refreshRooms();
+      onclose();
+    }}
+    oncancel={() => (discarding = false)}
+  />
+{/if}
 
 {#if deleting && room}
   <DeleteRoomModal

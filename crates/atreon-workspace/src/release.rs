@@ -31,8 +31,13 @@ pub enum Blocker {
     NotRegistered,
     /// Git lists the worktree but its directory is missing.
     Prunable,
-    /// The worktree is locked with `git worktree lock`.
-    Locked,
+    /// The worktree is locked with `git worktree lock`, with the reason
+    /// given there, if any. Nothing removes a locked worktree; the
+    /// operator unlocks it first.
+    Locked {
+        path: PathBuf,
+        reason: Option<String>,
+    },
     /// Tracked changes or untracked files (first entries of `git status`).
     Changes(Vec<String>),
     /// A merge, rebase, cherry-pick, revert or bisect is in progress.
@@ -47,7 +52,24 @@ impl fmt::Display for Blocker {
             Self::UnexpectedPath => f.write_str("path exists but is not a worktree of this room"),
             Self::NotRegistered => f.write_str("Git does not list this worktree"),
             Self::Prunable => f.write_str("worktree directory is missing (Git marks it prunable)"),
-            Self::Locked => f.write_str("worktree is locked (git worktree lock)"),
+            Self::Locked { path, reason } => {
+                f.write_str("worktree is locked with git worktree lock")?;
+                if let Some(reason) = reason {
+                    // Text from the lock file: keep it on one short line.
+                    let reason: String = reason
+                        .chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .take(200)
+                        .collect();
+                    write!(f, " (reason: {})", reason.trim())?;
+                }
+                write!(
+                    f,
+                    ", so it is never removed; if it is no longer needed, run \
+                     `git worktree unlock {}` and try again",
+                    path.display()
+                )
+            }
             Self::Changes(entries) => {
                 write!(
                     f,
@@ -125,6 +147,86 @@ impl DeletePlan {
     }
 }
 
+/// What discarding a pre-room would delete, and what still blocks it.
+///
+/// Unlike a release, changes and commits do not block: a pre-room is
+/// short-lived and its worktrees are removed with `--force` (owner
+/// decision). They are listed in [`WorktreeCheck::blockers`] as what will
+/// be lost; [`Blocker::blocks_discard`] tells the two apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscardPlan {
+    pub room: RoomId,
+    pub worktrees: Vec<WorktreeCheck>,
+    /// The pre-room's unfinished agent run or console.
+    pub active_run: Option<atreon_core::RunId>,
+    /// Entries in the pre-room directory the hub did not create.
+    pub unexpected: Vec<PathBuf>,
+    /// The pre-room is still being created.
+    pub provisioning: bool,
+}
+
+impl DiscardPlan {
+    pub fn is_blocked(&self) -> bool {
+        self.active_run.is_some()
+            || !self.unexpected.is_empty()
+            || self.provisioning
+            || self
+                .worktrees
+                .iter()
+                .any(|w| w.blockers.iter().any(Blocker::blocks_discard))
+    }
+
+    /// One line per reason the discard is blocked.
+    pub fn describe_blockers(&self) -> String {
+        let mut lines = Vec::new();
+        if self.provisioning {
+            lines.push("- the pre-room is still being created".to_owned());
+        }
+        if let Some(run) = self.active_run {
+            lines.push(format!("- run {run} is still active; stop it first"));
+        }
+        for path in &self.unexpected {
+            lines.push(format!(
+                "- {} was not created by the hub; move it out of the pre-room directory",
+                path.display()
+            ));
+        }
+        for w in &self.worktrees {
+            for b in w.blockers.iter().filter(|b| b.blocks_discard()) {
+                lines.push(format!("  {}: {b}", w.repo_id));
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// One line per change that discarding deletes.
+    pub fn describe_losses(&self) -> String {
+        self.worktrees
+            .iter()
+            .flat_map(|w| {
+                w.blockers
+                    .iter()
+                    .filter(|b| !b.blocks_discard())
+                    .map(move |b| format!("  {}: {b}", w.repo_id))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+impl Blocker {
+    /// Whether this also stops a pre-room discard. Changes, unfinished Git
+    /// operations and unreachable commits do not: the discard deletes them.
+    /// Anything that means the path is not, or no longer, the worktree the
+    /// hub created does.
+    pub fn blocks_discard(&self) -> bool {
+        !matches!(
+            self,
+            Self::Changes(_) | Self::OperationInProgress(_) | Self::DetachedUnreachable(_)
+        )
+    }
+}
+
 impl ReleasePlan {
     /// Whether any worktree has a blocker.
     pub fn is_blocked(&self) -> bool {
@@ -176,7 +278,10 @@ pub(crate) fn check_worktree(
         return Ok(check);
     }
     if entry.locked {
-        check.blockers.push(Blocker::Locked);
+        check.blockers.push(Blocker::Locked {
+            path: path.to_owned(),
+            reason: entry.lock_reason.clone(),
+        });
     }
 
     let changes = git.nul_list(

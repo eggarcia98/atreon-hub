@@ -3,6 +3,11 @@
 // #/integrations. Rooms have no address of their own: they open in the room
 // window over the current view.
 
+import type { ProposedRoom } from './api';
+
+/** A proposed room, and the pre-room that proposed it. */
+export type RoomPrefill = ProposedRoom & { from: number };
+
 export type View =
   | { kind: 'home' }
   | { kind: 'repositories' }
@@ -38,6 +43,10 @@ export const ui = $state({
   inspect: null as number | null,
   /** Whether the new-room window is open. */
   newRoom: false,
+  /** Whether it creates a pre-room instead. */
+  newPreRoom: false,
+  /** Values a pre-room's proposal fills the new-room window with. */
+  roomPrefill: null as RoomPrefill | null,
   /** A file-explorer root to reveal when the Files view opens. */
   /** A folder the file explorer opens at next. */
   revealPath: null as string | null,
@@ -86,8 +95,22 @@ export function openFiles(path: string): void {
   go('/files');
 }
 
-export function openRoom(id: number): void {
+/** Opens the new-room window, empty, as a pre-room, or filled from a proposal. */
+export function newRoom(options: { pre?: boolean; prefill?: RoomPrefill } = {}): void {
+  ui.newPreRoom = options.pre ?? false;
+  ui.roomPrefill = options.prefill ?? null;
+  ui.inspect = null;
+  ui.newRoom = true;
+}
+
+export function closeNewRoom(): void {
   ui.newRoom = false;
+  ui.newPreRoom = false;
+  ui.roomPrefill = null;
+}
+
+export function openRoom(id: number): void {
+  closeNewRoom();
   ui.inspect = id;
 }
 

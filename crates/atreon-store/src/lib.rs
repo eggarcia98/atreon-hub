@@ -26,6 +26,7 @@ pub use runs::{BeginRun, NewRun, RunEnd, RunRecord, SessionRecord};
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_schema.sql"),
     include_str!("../migrations/0002_room_dir.sql"),
+    include_str!("../migrations/0003_pre_rooms.sql"),
 ];
 
 /// Errors raised by the store.
@@ -311,6 +312,34 @@ mod tests {
         let room = atreon_core::RoomId::new(7).unwrap();
         assert_eq!(store.room(room).unwrap().unwrap().dir, "room-7");
         assert_eq!(store.room_by_dir("room-7").unwrap(), Some(room));
+    }
+
+    #[test]
+    fn existing_rooms_keep_their_members_and_branch_as_rooms() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.execute_batch(MIGRATIONS[1]).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.execute_batch(
+            "INSERT INTO repositories (id, remote_url, state, created_at, updated_at) \
+               VALUES ('frontend', 'u', 'ready', 'now', 'now'); \
+             INSERT INTO rooms (id, title, state, created_at, updated_at, dir) \
+               VALUES (3, 'Fix login', 'ready', 'now', 'now', 'fix-login'); \
+             INSERT INTO room_repositories \
+               (room_id, repo_id, position, base_ref, base_commit, branch, worktree_state) \
+               VALUES (3, 'frontend', 0, 'origin/main', 'abc', 'feat/fix-login', 'created');",
+        )
+        .unwrap();
+        let store = Store::configure(conn).unwrap();
+        let room = store
+            .room(atreon_core::RoomId::new(3).unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(!room.pre_room);
+        assert_eq!(room.members.len(), 1);
+        assert_eq!(room.members[0].branch.as_deref(), Some("feat/fix-login"));
+        assert_eq!(room.members[0].base_commit, "abc");
     }
 
     #[test]

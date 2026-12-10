@@ -195,7 +195,7 @@ fn single_repo_room_layout() {
         .create_room("Fix login", &[member("frontend", "origin/main")])
         .unwrap();
     assert_eq!(room.state, RoomState::Ready);
-    assert_eq!(room.members[0].branch, "feat/fix-login");
+    assert_eq!(room.members[0].branch.as_deref(), Some("feat/fix-login"));
     assert_eq!(room.members[0].state, WorktreeState::Created);
 
     let wt = f.wt(room.id, "frontend");
@@ -284,13 +284,17 @@ fn rooms_take_an_optional_id_kind_and_branch() {
                 kind: RoomKind::Bug,
                 branch: None,
                 existing_branch: false,
+                pre_room: false,
             },
             &m,
         )
         .unwrap();
     assert_eq!(room.id.get(), 500);
     assert_eq!(room.kind, RoomKind::Bug);
-    assert_eq!(room.members[0].branch, "fix/500-login-crash-on-safari");
+    assert_eq!(
+        room.members[0].branch.as_deref(),
+        Some("fix/500-login-crash-on-safari")
+    );
     assert!(f.wt(room.id, "frontend").join(".git").is_file());
 
     // Without an ID the sequence continues after it.
@@ -308,7 +312,10 @@ fn rooms_take_an_optional_id_kind_and_branch() {
             &m,
         )
         .unwrap();
-    assert_eq!(custom.members[0].branch, "release/2.0-prep");
+    assert_eq!(
+        custom.members[0].branch.as_deref(),
+        Some("release/2.0-prep")
+    );
 
     // Conflicts are refused before anything is recorded.
     let before = f.ws().rooms().unwrap().len();
@@ -357,7 +364,7 @@ fn deleting_a_room_releases_it_and_frees_its_id_but_keeps_branches() {
     let room = f.ws().create_room_with(&request, &m).unwrap();
     let id = room.id;
     let wt = f.wt(id, "frontend");
-    let branch = room.members[0].branch.clone();
+    let branch = room.members[0].branch.clone().unwrap();
     let private = f.ws().private_dir(id);
     assert!(private.join("findings").is_dir());
 
@@ -684,7 +691,13 @@ fn release_blocks_on_lock() {
     let wt = f.wt(id, "frontend");
     let base = f.base_path("frontend");
     git(&base, &["worktree", "lock", wt.to_str().unwrap()]);
-    assert_eq!(blockers(&mut f, id), [Blocker::Locked]);
+    assert_eq!(
+        blockers(&mut f, id),
+        [Blocker::Locked {
+            path: wt.clone(),
+            reason: None
+        }]
+    );
     assert!(f.ws().release_room(id).is_err());
     assert!(wt.is_dir());
 }
@@ -1023,4 +1036,199 @@ fn branches_lists_local_and_origin_branches_and_marks_those_in_use() {
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted);
+}
+
+// ----- pre-rooms -------------------------------------------------------------
+
+fn pre_room(f: &mut Fixture, repos: &[&str]) -> RoomId {
+    let members: Vec<_> = repos
+        .iter()
+        .map(|r| {
+            f.add_repo(r);
+            member(r, "origin/main")
+        })
+        .collect();
+    f.ws()
+        .create_room_with(&RoomRequest::pre_room("Try an idea"), &members)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn pre_room_worktrees_are_detached_at_the_base_commit_without_a_branch() {
+    let mut f = Fixture::new();
+    let id = pre_room(&mut f, &["frontend", "backend"]);
+    let room = f.ws().room(id).unwrap();
+    assert!(room.pre_room);
+    assert_eq!(room.state, RoomState::Ready);
+    assert_eq!(room.dir, "pre-try-an-idea");
+    for name in ["frontend", "backend"] {
+        let wt = f.wt(id, name);
+        let base = f.base_path(name);
+        assert_eq!(git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
+        assert_eq!(
+            git(&wt, &["rev-parse", "HEAD"]),
+            git(&base, &["rev-parse", "origin/main"])
+        );
+        // Only the base checkout's own branch exists: none was created.
+        assert_eq!(git(&base, &["branch", "--format=%(refname:short)"]), "main");
+    }
+    assert!(room.members.iter().all(|m| m.branch.is_none()));
+    assert_eq!(
+        f.ws().launch_dir(id, &repo("frontend")).unwrap(),
+        f.wt(id, "frontend")
+    );
+}
+
+#[test]
+fn pre_room_refuses_a_branch_and_room_actions() {
+    let mut f = Fixture::new();
+    f.add_repo("frontend");
+    let request = RoomRequest {
+        branch: Some("feat/x".into()),
+        ..RoomRequest::pre_room("idea")
+    };
+    let err = f
+        .ws()
+        .create_room_with(&request, &[member("frontend", "main")])
+        .unwrap_err();
+    assert!(matches!(err, WorkspaceError::InvalidInput(_)), "{err}");
+
+    let id = f
+        .ws()
+        .create_room_with(
+            &RoomRequest::pre_room("idea"),
+            &[member("frontend", "main")],
+        )
+        .unwrap()
+        .id;
+    for err in [
+        f.ws().close_room(id).unwrap_err(),
+        f.ws().plan_release(id).unwrap_err(),
+        f.ws().delete_room(id).unwrap_err(),
+    ] {
+        assert!(matches!(err, WorkspaceError::PreRoom { .. }), "{err}");
+    }
+
+    // And a room cannot be discarded.
+    let room = f
+        .ws()
+        .create_room("t", &[member("frontend", "main")])
+        .unwrap()
+        .id;
+    let err = f.ws().discard_pre_room(room).unwrap_err();
+    assert!(matches!(err, WorkspaceError::NotPreRoom(_)), "{err}");
+}
+
+#[test]
+fn clean_pre_room_is_discarded_with_nothing_to_lose() {
+    let mut f = Fixture::new();
+    let id = pre_room(&mut f, &["frontend"]);
+    let plan = f.ws().plan_discard(id).unwrap();
+    assert!(!plan.is_blocked(), "{}", plan.describe_blockers());
+    assert_eq!(plan.describe_losses(), "");
+
+    let dir = f.ws().room_dir(id);
+    f.ws().discard_pre_room(id).unwrap();
+    assert!(!dir.exists());
+    assert!(f.ws().store().room(id).unwrap().is_none());
+    let base = f.base_path("frontend");
+    assert_eq!(
+        git(&base, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    assert!(f.ws().store().running_operations().unwrap().is_empty());
+}
+
+#[test]
+fn discard_deletes_changes_and_commits_but_keeps_branches() {
+    let mut f = Fixture::new();
+    let id = pre_room(&mut f, &["frontend"]);
+    let wt = f.wt(id, "frontend");
+    let base = f.base_path("frontend");
+
+    // A commit on the detached HEAD, a branch, and uncommitted work.
+    fs::write(wt.join("README.md"), "detached work\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "detached"]);
+    git(&wt, &["branch", "idea-spike"]);
+    git(&wt, &["switch", "-q", "--detach", "HEAD"]);
+    fs::write(wt.join("README.md"), "more\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "unreachable"]);
+    fs::write(wt.join("notes.txt"), "untracked").unwrap();
+
+    let plan = f.ws().plan_discard(id).unwrap();
+    assert!(!plan.is_blocked(), "{}", plan.describe_blockers());
+    let losses = plan.describe_losses();
+    assert!(losses.contains("untracked"), "{losses}");
+    assert!(losses.contains("no local branch contains"), "{losses}");
+
+    f.ws().discard_pre_room(id).unwrap();
+    assert!(!wt.exists());
+    assert!(f.ws().store().room(id).unwrap().is_none());
+    assert!(git_ok(
+        &base,
+        &["rev-parse", "--verify", "refs/heads/idea-spike"]
+    ));
+}
+
+#[test]
+fn discard_is_blocked_by_an_active_run_and_a_lock() {
+    let mut f = Fixture::new();
+    let id = pre_room(&mut f, &["frontend"]);
+    let wt = f.wt(id, "frontend");
+    fs::write(wt.join("notes.txt"), "work").unwrap();
+
+    let db = f.raw_db();
+    db.execute_batch(
+        "INSERT INTO sessions (id, room_id, tool, anchor_repo, created_at)
+           VALUES ('00000000-0000-4000-8000-000000000001', 1, 'fake', 'frontend', 'x');
+         INSERT INTO runs (id, session_id, room_id, idempotency_key, state, program, cwd, started_at, console)
+           VALUES ('00000000-0000-4000-8000-000000000002',
+                   '00000000-0000-4000-8000-000000000001', 1, 'k', 'running', '/bin/sh', '/', 'x', 1);",
+    )
+    .unwrap();
+    let err = f.ws().discard_pre_room(id).unwrap_err();
+    assert!(
+        matches!(err, WorkspaceError::DiscardBlocked { .. }),
+        "{err}"
+    );
+    assert!(wt.join("notes.txt").exists(), "nothing may be removed");
+    assert_eq!(f.ws().room(id).unwrap().state, RoomState::Ready);
+
+    db.execute_batch("UPDATE runs SET state = 'stopped'")
+        .unwrap();
+    let base = f.base_path("frontend");
+    git(
+        &base,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "on a USB disk",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let err = f.ws().discard_pre_room(id).unwrap_err().to_string();
+    assert!(err.contains("reason: on a USB disk"), "{err}");
+    assert!(
+        err.contains(&format!("git worktree unlock {}", wt.display())),
+        "{err}"
+    );
+    assert!(wt.join("notes.txt").exists());
+
+    git(&base, &["worktree", "unlock", wt.to_str().unwrap()]);
+    f.ws().discard_pre_room(id).unwrap();
+    assert!(!wt.exists());
+}
+
+#[test]
+fn rooms_still_refuse_to_release_changes() {
+    let mut f = Fixture::new();
+    let id = closed_room(&mut f, &["frontend"]);
+    let wt = f.wt(id, "frontend");
+    fs::write(wt.join("notes.txt"), "untracked").unwrap();
+    assert!(f.ws().release_room(id).is_err());
+    assert!(wt.join("notes.txt").exists());
 }

@@ -7,6 +7,8 @@ The **left panel** has the main pages (Overview, Repositories, Files, Agents, In
 - its branch and its newest pull request;
 - its running agent, marked **Working** while the agent writes, or **Review** (amber) when it finished something you have not looked at yet.
 
+Below the rooms, **Pre-rooms** lists your pre-rooms; its **+** button starts one from a name and the repositories (see [Pre-room](concepts.md#pre-room)). A pre-room with suggested rooms shows how many.
+
 Clicking a room opens its running session. If nothing is running, it opens the room window, where you start or resume a conversation. The gear button always opens the room window.
 
 The **room window** has four tabs:
@@ -17,6 +19,10 @@ The **room window** has four tabs:
 - **Handoff.**
 
 Close, release and delete are in its footer.
+
+A pre-room's window has only **Overview** and **Proposal**. The Proposal tab shows the agent's verdict, feedback and suggested rooms, each with **Create room**. Its footer has **Discard pre-room**, which lists what will be deleted first.
+
+When a pre-room's agent records or changes its proposal, a pop-up shows it at the top. Dismissing hides that version in this browser; the next change shows again.
 
 ## Sessions
 

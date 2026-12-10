@@ -63,12 +63,20 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
             Ok(_) => {}
             Err(why) => eprintln!("warning: old handoff skill not removed: {why}"),
         }
-        let skills = [(
-            "Plan",
-            atreon_findings::PLAN_SKILL_NAME,
-            atreon_findings::PLAN_SKILL_DESCRIPTION,
-            atreon_findings::plan_skill_body(&cli.program),
-        )];
+        let skills = [
+            (
+                "Plan",
+                atreon_findings::PLAN_SKILL_NAME,
+                atreon_findings::PLAN_SKILL_DESCRIPTION,
+                atreon_findings::plan_skill_body(&cli.program),
+            ),
+            (
+                "Pre-room",
+                atreon_findings::PRE_ROOM_SKILL_NAME,
+                atreon_findings::PRE_ROOM_SKILL_DESCRIPTION,
+                atreon_findings::pre_room_skill_body(&cli.program),
+            ),
+        ];
         for (label, name, description, body) in &skills {
             match atreon_adapters::install_managed_skill(
                 &tools.home,

@@ -48,6 +48,8 @@ pub struct WorktreeEntry {
     pub branch: Option<String>,
     pub detached: bool,
     pub locked: bool,
+    /// The reason given to `git worktree lock --reason`, if any.
+    pub lock_reason: Option<String>,
     pub prunable: bool,
     pub bare: bool,
 }
@@ -324,7 +326,10 @@ pub(crate) fn parse_worktree_list(bytes: &[u8]) -> Vec<WorktreeEntry> {
             b"HEAD" => entry.head = text(),
             b"branch" => entry.branch = text(),
             b"detached" => entry.detached = true,
-            b"locked" => entry.locked = true,
+            b"locked" => {
+                entry.locked = true;
+                entry.lock_reason = text().filter(|r| !r.trim().is_empty());
+            }
             b"prunable" => entry.prunable = true,
             b"bare" => entry.bare = true,
             _ => {}
@@ -352,6 +357,7 @@ worktree /r/other\0HEAD ccc\0detached\0prunable gitdir file points to non-existe
         assert!(!entries[0].locked);
         assert_eq!(entries[1].branch.as_deref(), Some("refs/heads/ai/room-1"));
         assert!(entries[1].locked);
+        assert_eq!(entries[1].lock_reason.as_deref(), Some("reason here"));
         assert!(entries[2].detached && entries[2].prunable);
         assert_eq!(entries[2].head.as_deref(), Some("ccc"));
         assert!(parse_worktree_list(b"").is_empty());

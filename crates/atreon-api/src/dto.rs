@@ -93,7 +93,8 @@ pub(crate) struct MemberDto {
     pub repo_id: String,
     pub base_ref: String,
     pub base_commit: String,
-    pub branch: String,
+    /// `null` in a pre-room: its worktree is detached at `base_commit`.
+    pub branch: Option<String>,
     pub state: String,
     pub path: String,
 }
@@ -105,6 +106,8 @@ pub(crate) struct RoomDto {
     /// The room's folder name; its docs page is `<docs_url>/rooms/<dir>`.
     pub dir: String,
     pub kind: String,
+    /// A pre-room: short-lived, no branch, no plan, not on the docs site.
+    pub pre_room: bool,
     pub state: String,
     pub last_error: Option<String>,
     pub created_at: String,
@@ -114,12 +117,29 @@ pub(crate) struct RoomDto {
     pub active_run: Option<String>,
     /// The unfinished console (manual shell beside the agent), if any.
     pub active_console: Option<String>,
+    /// A pre-room's proposal (verdict, feedback, rooms to open), once its
+    /// agent has written one. The web UI polls the room list, so a new
+    /// proposal reaches open tabs within one refresh. Text in it is the
+    /// agent's: show it as text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<atreon_findings::Proposal>,
+    /// Why `proposal.json` could not be read, if it is invalid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal_error: Option<String>,
 }
 
 impl RoomDto {
     pub fn new(ws: &Workspace, t: RoomRecord) -> Result<Self, atreon_store::StoreError> {
         let active_run = ws.store().active_run(t.id)?.map(|r| r.to_string());
         let active_console = ws.store().active_console(t.id)?.map(|r| r.to_string());
+        let (proposal, proposal_error) = if t.pre_room {
+            match ws.room_files(t.id).proposal() {
+                Ok(p) => (p.filter(|p| !p.is_blank()), None),
+                Err(e) => (None, Some(e.to_string())),
+            }
+        } else {
+            (None, None)
+        };
         let members = t
             .members
             .into_iter()
@@ -137,6 +157,7 @@ impl RoomDto {
             title: t.title,
             dir: t.dir,
             kind: t.kind.to_string(),
+            pre_room: t.pre_room,
             state: t.state.to_string(),
             last_error: t.last_error,
             created_at: t.created_at,
@@ -144,6 +165,8 @@ impl RoomDto {
             members,
             active_run,
             active_console,
+            proposal,
+            proposal_error,
         })
     }
 }
@@ -270,6 +293,39 @@ pub(crate) struct BranchDto {
     pub branch: String,
 }
 
+/// What discarding a pre-room deletes, and what blocks it.
+#[derive(Serialize)]
+pub(crate) struct DiscardPlanDto {
+    pub room_id: u64,
+    pub title: String,
+    /// Blocked for a reason other than running sessions.
+    pub blocked: bool,
+    /// One line per reason, when blocked.
+    pub blockers: Vec<String>,
+    /// The agent run or console is running; discarding stops it first
+    /// (`stop_runs`).
+    pub active_runs: bool,
+    pub worktrees: Vec<DiscardWorktreeDto>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct DiscardWorktreeDto {
+    pub repo_id: String,
+    pub path: String,
+    /// Changes and commits the discard deletes, one line each.
+    pub losses: Vec<String>,
+    /// Ignored files deleted with the worktree.
+    pub ignored: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DiscardRoom {
+    /// Stop the pre-room's agent run and console first, if they are running.
+    #[serde(default)]
+    pub stop_runs: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeleteRoom {
@@ -328,6 +384,10 @@ pub(crate) struct CreateRoom {
     /// local branch, or creates it from `origin/<branch>`.
     #[serde(default)]
     pub existing_branch: bool,
+    /// Create a pre-room: worktrees detached at each base commit, no
+    /// branch. `branch` and `existing_branch` must be unset.
+    #[serde(default)]
+    pub pre_room: bool,
 }
 
 #[derive(Deserialize)]

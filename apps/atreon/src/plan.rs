@@ -19,7 +19,7 @@ use crate::finding::{locate, open, room_files, room_record};
 
 /// Who an agent's save is recorded as: `agent:<tool>`, from the
 /// `ATREON_TOOL` the hub sets when it launches the agent.
-fn saved_by() -> String {
+pub(crate) fn saved_by() -> String {
     let tool = std::env::var("ATREON_TOOL").unwrap_or_default();
     let ok = !tool.is_empty()
         && tool.len() <= 32
@@ -255,6 +255,12 @@ pub(crate) fn run(config: &Path, args: PlanArgs) -> Result<ExitCode> {
         }
     };
     let record = room_record(&store, room)?;
+    if record.pre_room && !matches!(args.command, PlanCommand::Show { .. }) {
+        bail!(
+            "room {room} is a pre-room: it keeps no plan. Record your verdict, feedback and \
+             the rooms to open with atreon proposal"
+        );
+    }
     let files = room_files(&root, &store, room)?;
     let mut input = Input { used: false };
 

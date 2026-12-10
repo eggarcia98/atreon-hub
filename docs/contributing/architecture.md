@@ -66,6 +66,8 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 
   Ignored files are listed before the user confirms. A partial release can be resumed.
 - **Delete** runs release first, then removes the room folder and its records. Branches, base checkouts and the agents' own history are always kept.
+- **Pre-rooms** (`rooms.pre_room`) provision with `git worktree add --detach <path> <commit>` and record no branch. They refuse close, reopen, release, delete, plan writes and findings. The agent writes `.atreon/proposal.json` through `atreon proposal`, under a lock with an atomic write; an invalid file is reported, never replaced. The docs site skips pre-rooms.
+- **Discard** is the one owner-approved forced removal, for pre-rooms only. It journals a release, runs `git worktree remove --force`, then removes the folder and records. Changes, commits outside a branch and operations in progress do not block it; they are listed before the user confirms. A lock, an unregistered path, an unexpected entry or a running session (unless asked to stop it) still blocks it. Branches and base checkouts are kept.
 
 ## Runs
 

@@ -106,6 +106,8 @@ fn summaries(inner: &crate::state::StateInner) -> Result<Vec<RoomSummary>, crate
     let mut rooms: Vec<RoomSummary> = ws
         .rooms()?
         .into_iter()
+        // Pre-rooms are short-lived conversations, not documented work.
+        .filter(|record| !record.pre_room)
         .map(|record| {
             let plan = ws.room_files(record.id).plan().map_err(|e| match e {
                 atreon_findings::FilesError::InvalidPlan(why) => why,

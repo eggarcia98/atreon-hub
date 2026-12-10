@@ -54,7 +54,7 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", message)
     }
 
-    fn conflict(message: String) -> Self {
+    pub(crate) fn conflict(message: String) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", message)
     }
 
@@ -114,6 +114,12 @@ impl From<WorkspaceError> for ApiError {
             WorkspaceError::DeleteBlocked { .. } => {
                 Self::new(StatusCode::CONFLICT, "delete_blocked", message)
             }
+            WorkspaceError::DiscardBlocked { .. } => {
+                Self::new(StatusCode::CONFLICT, "discard_blocked", message)
+            }
+            WorkspaceError::PreRoom { .. } | WorkspaceError::NotPreRoom(_) => {
+                Self::conflict(message)
+            }
             WorkspaceError::Git(_) => {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "git_error", message)
             }
@@ -142,6 +148,9 @@ impl From<FilesError> for ApiError {
                 Self::new(StatusCode::CONFLICT, "invalid_finding", message)
             }
             FilesError::InvalidPlan(_) => Self::new(StatusCode::CONFLICT, "invalid_plan", message),
+            FilesError::InvalidProposal(_) => {
+                Self::new(StatusCode::CONFLICT, "invalid_proposal", message)
+            }
             FilesError::Exists(_) => Self::conflict(message),
             FilesError::Io { .. } => Self::internal(message),
         }

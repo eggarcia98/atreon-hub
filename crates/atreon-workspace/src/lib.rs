@@ -14,5 +14,5 @@ mod workspace;
 
 pub use error::WorkspaceError;
 pub use git::{Git, GitError, WorktreeEntry};
-pub use release::{Blocker, DeletePlan, ReleasePlan, WorktreeCheck};
+pub use release::{Blocker, DeletePlan, DiscardPlan, ReleasePlan, WorktreeCheck};
 pub use workspace::{BranchInfo, MemberRequest, ReconcileReport, RoomRequest, Workspace};

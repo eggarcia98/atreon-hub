@@ -1449,6 +1449,181 @@ async fn rooms_can_be_deleted_after_checks_and_confirmation() {
 }
 
 #[tokio::test]
+async fn pre_rooms_are_detached_hidden_from_docs_and_discarded_with_their_changes() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let (s, pre) = server
+        .post(
+            "/rooms",
+            json!({"title": "Try an idea", "pre_room": true,
+                   "repositories": [{"repo_id": "frontend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    assert_eq!(s, 201, "{pre}");
+    assert_eq!(pre["pre_room"], true);
+    assert_eq!(pre["state"], "ready");
+    assert_eq!(pre["dir"], "pre-try-an-idea");
+    assert!(pre["members"][0]["branch"].is_null(), "{pre}");
+    let id = pre["id"].as_u64().unwrap();
+    let worktree = PathBuf::from(pre["members"][0]["path"].as_str().unwrap());
+
+    // A pre-room takes no branch, and room actions are refused.
+    let (s, b) = server
+        .post(
+            "/rooms",
+            json!({"title": "x", "pre_room": true, "branch": "feat/x",
+                   "repositories": [{"repo_id": "frontend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    assert_eq!(s, 422, "{b}");
+    let (s, _) = server.post(&format!("/rooms/{id}/close"), json!({})).await;
+    assert_eq!(s, 409);
+    let (s, _) = server.get(&format!("/rooms/{room}/discard-plan")).await;
+    assert_eq!(s, 409, "a room is not discarded");
+    let (s, b) = server
+        .post(
+            &format!("/rooms/{id}/findings"),
+            json!({"repository": "frontend", "type": "bug", "severity": "high",
+                   "title": "t", "description": "d"}),
+        )
+        .await;
+    assert_eq!(s, 409, "a pre-room records no findings: {b}");
+
+    // No proposal until the agent writes one; then the room list carries
+    // it, which is how open tabs learn about it.
+    assert!(pre.get("proposal").is_none(), "{pre}");
+    let files = atreon_findings::RoomFiles::new(
+        atreon_core::RoomId::new(id).unwrap(),
+        server.tmp.path().join("root/rooms/pre-try-an-idea/.atreon"),
+    );
+    files
+        .apply_proposal(
+            vec![
+                atreon_findings::ProposalOp::Feedback {
+                    verdict: Some(atreon_findings::Verdict::Worth),
+                    summary: Some("<b>Worth it</b>".into()),
+                },
+                atreon_findings::ProposalOp::PutRoom(atreon_findings::ProposedRoom {
+                    title: "Login hardening".into(),
+                    kind: atreon_core::RoomKind::Bug,
+                    branch: None,
+                    repositories: vec![atreon_findings::ProposedRepo {
+                        repo_id: atreon_core::RepoId::new("frontend").unwrap(),
+                        base_ref: None,
+                    }],
+                    findings: vec![],
+                    notes: String::new(),
+                }),
+            ],
+            "agent:claude-code",
+        )
+        .unwrap();
+    let (_, rooms) = server.get("/rooms").await;
+    let listed = rooms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap();
+    assert_eq!(listed["proposal"]["verdict"], "worth", "{listed}");
+    assert_eq!(listed["proposal"]["summary"], "<b>Worth it</b>");
+    assert_eq!(listed["proposal"]["rooms"][0]["kind"], "bug");
+    let plain = rooms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == room)
+        .unwrap();
+    assert!(plain.get("proposal").is_none(), "{plain}");
+    std::fs::write(files.proposal_path(), "{oops").unwrap();
+    let (_, dto) = server.get(&format!("/rooms/{id}")).await;
+    assert!(
+        dto["proposal_error"]
+            .as_str()
+            .unwrap()
+            .contains("proposal.json is invalid"),
+        "{dto}"
+    );
+    std::fs::remove_file(files.proposal_path()).unwrap();
+
+    // The docs site lists the room but not the pre-room.
+    let http = reqwest::Client::new();
+    let index = http
+        .get(format!("http://{}/", server.docs))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(index.contains("/rooms/fix-login"), "{index}");
+    assert!(!index.contains("pre-try-an-idea"), "{index}");
+    let page = http
+        .get(format!("http://{}/rooms/pre-try-an-idea", server.docs))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(page.status(), 404);
+
+    // The agent gets the pre-room's job, not the room plan rules.
+    let run = launch_body(
+        &server,
+        id,
+        json!({"tool": "claude-code", "anchor": "frontend", "idempotency_key": "p0",
+               "rows": 100, "cols": 250, "agent_instructions": true}),
+    )
+    .await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &run_id, "AIMCONFIG:/etc/aim/dev.toml|").await;
+    assert!(
+        screen.contains("--append-system-prompt This session runs inside an Atreon Hub pre-room, pre-try-an-idea"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("/opt/aim/bin/atreon proposal feedback"),
+        "{screen}"
+    );
+    assert!(screen.contains("finding list --all-rooms"), "{screen}");
+    assert!(!screen.contains("plan show"), "{screen}");
+
+    // Untracked work, a running agent and a console do not block: they
+    // are listed and stopped first.
+    std::fs::write(worktree.join("notes.txt"), "idea").unwrap();
+    let (s, shell) = server
+        .post(
+            &format!("/rooms/{id}/console"),
+            json!({"anchor": "frontend", "idempotency_key": "p1", "rows": 24, "cols": 80}),
+        )
+        .await;
+    assert_eq!(s, 201, "{shell}");
+    let (s, plan) = server.get(&format!("/rooms/{id}/discard-plan")).await;
+    assert_eq!(s, 200, "{plan}");
+    assert_eq!(plan["blocked"], false, "{plan}");
+    assert_eq!(plan["active_runs"], true, "{plan}");
+    let losses = plan["worktrees"][0]["losses"].to_string();
+    assert!(losses.contains("notes.txt"), "{plan}");
+
+    let (s, b) = server
+        .post(&format!("/rooms/{id}/discard"), json!({}))
+        .await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (409, Some("discard_blocked")),
+        "{b}"
+    );
+    assert!(worktree.join("notes.txt").exists());
+
+    let (s, b) = server
+        .post(&format!("/rooms/{id}/discard"), json!({"stop_runs": true}))
+        .await;
+    assert_eq!(s, 204, "{b}");
+    assert_eq!(server.get(&format!("/rooms/{id}")).await.0, 404);
+    assert!(!worktree.parent().unwrap().exists());
+    let (_, rooms) = server.get("/rooms").await;
+    assert_eq!(rooms.as_array().unwrap().len(), 1, "the room stays");
+}
+
+#[tokio::test]
 async fn pasted_images_are_saved_in_the_room() {
     let server = start().await;
     let room = server.ready_room().await;
