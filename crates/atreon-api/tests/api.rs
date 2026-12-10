@@ -1565,8 +1565,29 @@ async fn pre_rooms_are_detached_hidden_from_docs_and_discarded_with_their_change
         .unwrap();
     assert_eq!(page.status(), 404);
 
-    // Untracked work and a running console do not block: they are listed
-    // and the console is stopped first.
+    // The agent gets the pre-room's job, not the room plan rules.
+    let run = launch_body(
+        &server,
+        id,
+        json!({"tool": "claude-code", "anchor": "frontend", "idempotency_key": "p0",
+               "rows": 100, "cols": 250, "agent_instructions": true}),
+    )
+    .await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let screen = output_until(&server, &run_id, "AIMCONFIG:/etc/aim/dev.toml|").await;
+    assert!(
+        screen.contains("--append-system-prompt This session runs inside an Atreon Hub pre-room, pre-try-an-idea"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("/opt/aim/bin/atreon proposal feedback"),
+        "{screen}"
+    );
+    assert!(screen.contains("finding list --all-rooms"), "{screen}");
+    assert!(!screen.contains("plan show"), "{screen}");
+
+    // Untracked work, a running agent and a console do not block: they
+    // are listed and stopped first.
     std::fs::write(worktree.join("notes.txt"), "idea").unwrap();
     let (s, shell) = server
         .post(

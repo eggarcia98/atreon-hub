@@ -784,6 +784,9 @@ fn launch_blocking(
     };
     let members: Vec<RepoId> = record.members.iter().map(|m| m.repo_id.clone()).collect();
     let append_system = match &inner.tools.agent_cli {
+        Some(cli) if body.agent_instructions && record.pre_room => Some(
+            atreon_findings::pre_room_instructions(&cli.program, &record.dir, &members),
+        ),
         Some(cli) if body.agent_instructions => {
             // Azure DevOps is taught by the global `atreon-azure` skill.
             Some(atreon_findings::agent_instructions(
