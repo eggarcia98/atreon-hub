@@ -2,7 +2,9 @@
   // New room: a name, a type, the branch every worktree gets, and the
   // repositories with the ref each worktree starts from. A room can also
   // continue an existing branch: each worktree then checks it out as it is.
-  import { onMount } from 'svelte';
+  // A pre-room needs only a name and repositories: its worktrees are
+  // detached at each base. A pre-room's proposal can fill the form.
+  import { onMount, untrack } from 'svelte';
   import {
     api,
     defaultBranch,
@@ -14,17 +16,23 @@
   import { refreshRooms } from './data.svelte';
   import BranchPicker from './BranchPicker.svelte';
   import Icon from './Icon.svelte';
-  import { go, openRoom } from './router.svelte';
+  import { go, openRoom, type RoomPrefill } from './router.svelte';
 
-  let { onclose }: { onclose: () => void } = $props();
+  let {
+    onclose,
+    pre = false,
+    prefill = null,
+  }: { onclose: () => void; pre?: boolean; prefill?: RoomPrefill | null } = $props();
+  // Read once: the form is filled when it opens, then belongs to the operator.
+  const start = untrack(() => prefill);
 
   let repos = $state<Repository[]>([]);
   let loaded = $state(false);
   let error = $state('');
   let busy = $state(false);
 
-  let title = $state('');
-  let kind = $state<RoomKind>('feature');
+  let title = $state(start?.title ?? '');
+  let kind = $state<RoomKind>(start?.kind ?? 'feature');
   // A number input binds a number, or null when empty ("next in the sequence").
   let roomId = $state<number | null>(null);
   const chosenId = $derived(
@@ -32,8 +40,8 @@
   );
   // A new branch follows the type and name until the operator edits it.
   let existing = $state(false);
-  let branch = $state('');
-  let branchEdited = $state(false);
+  let branch = $state(start?.branch ?? '');
+  let branchEdited = $state(!!start?.branch);
   let existingBranch = $state('');
   const generatedBranch = $derived(defaultBranch(kind, title, chosenId));
   $effect(() => {
@@ -49,10 +57,20 @@
   };
   let members = $state<{ repo_id: string; base_ref: string }[]>([]);
   const readyRepos = $derived(repos.filter((r) => r.state === 'ready'));
+  // Proposed repositories that are not cloned and ready here.
+  let missing = $state<string[]>([]);
 
   async function load() {
     try {
       repos = await api.repositories();
+      if (members.length === 0 && start) {
+        for (const p of start.repositories) {
+          const repo = readyRepos.find((r) => r.id === p.repo_id);
+          if (!repo) missing.push(p.repo_id);
+          else if (!members.some((m) => m.repo_id === repo.id))
+            members.push({ repo_id: repo.id, base_ref: p.base_ref || (repo.default_base ?? '') });
+        }
+      }
       if (members.length === 0 && readyRepos.length > 0) addMember();
     } catch (e) {
       error = errorMessage(e);
@@ -78,14 +96,16 @@
     error = '';
     try {
       step = 'Creating worktrees…';
-      const room = await api.createRoom({
-        title: title.trim(),
-        kind,
-        id: chosenId,
-        branch: existing ? existingBranch.trim() : branchEdited ? branch.trim() || null : null,
-        existing_branch: existing,
-        repositories: existing ? members.map((m) => ({ repo_id: m.repo_id, base_ref: '' })) : members,
-      });
+      const room = pre
+        ? await api.createRoom({ title: title.trim(), kind: 'task', id: null, branch: null, pre_room: true, repositories: members })
+        : await api.createRoom({
+            title: title.trim(),
+            kind,
+            id: chosenId,
+            branch: existing ? existingBranch.trim() : branchEdited ? branch.trim() || null : null,
+            existing_branch: existing,
+            repositories: existing ? members.map((m) => ({ repo_id: m.repo_id, base_ref: '' })) : members,
+          });
       await refreshRooms();
       openRoom(room.id);
     } catch (e) {
@@ -108,7 +128,7 @@
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="new-room-title">
 <form onsubmit={create}>
   <div class="head">
-    <h2 id="new-room-title">New room</h2>
+    <h2 id="new-room-title">{pre ? 'New pre-room' : start ? `New room from pre-room #${start.from}` : 'New room'}</h2>
     <button type="button" class="icon" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
   </div>
 
@@ -126,12 +146,33 @@
       >
     </div>
   {:else}
+    {#if pre}
+      <p class="muted">
+        Talk an idea through with an agent before opening a room. Each worktree is detached at its
+        base, with no branch; discarding the pre-room deletes everything in it.
+      </p>
+    {/if}
+    {#if start && (start.notes || start.findings.length || missing.length)}
+      <div class="proposed">
+        {#if start.notes}<p class="notes">{start.notes}</p>{/if}
+        {#if start.findings.length}
+          <p class="muted small">
+            Findings to take on (tell the room's agent):
+            <span class="mono">{start.findings.join(', ')}</span>
+          </p>
+        {/if}
+        {#if missing.length}
+          <p class="warn small">Not ready here, left out: {missing.join(', ')}</p>
+        {/if}
+      </div>
+    {/if}
     <label>
       Name
       <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={title} placeholder="Fix login redirect" maxlength="200" required autofocus />
+      <input bind:value={title} placeholder={pre ? 'Try an idea' : 'Fix login redirect'} maxlength="200" required autofocus />
     </label>
 
+    {#if !pre}
     <div class="pair">
       <fieldset>
         <legend>Type</legend>
@@ -205,18 +246,19 @@
       />
     </label>
     {/if}
+    {/if}
 
     <fieldset>
       <legend>Repositories</legend>
       <div class="members">
         {#each members as member, i (i)}
-          <div class="member" class:bare={existing}>
+          <div class="member" class:bare={existing && !pre}>
             <select bind:value={member.repo_id} onchange={() => selectRepo(member)} aria-label="Repository">
               {#each readyRepos as repo (repo.id)}
                 <option value={repo.id}>{repo.id}</option>
               {/each}
             </select>
-            {#if !existing}
+            {#if !existing || pre}
               <span class="from">from</span>
               <input
                 class="mono"
@@ -250,7 +292,7 @@
     <div class="modal-actions">
       <button type="button" onclick={onclose} disabled={busy}>Cancel</button>
       <button class="primary" disabled={busy || !title.trim() || members.length === 0}>
-        {busy ? step : 'Create room'}
+        {busy ? step : pre ? 'Create pre-room' : 'Create room'}
       </button>
     </div>
   {/if}
@@ -391,6 +433,25 @@
   .from {
     color: var(--ink-3);
     font-size: var(--fs-sm);
+  }
+
+  .proposed {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    background: var(--chrome);
+  }
+
+  .proposed .notes {
+    white-space: pre-wrap;
+    max-height: 9em;
+    overflow: auto;
+  }
+
+  .proposed .warn {
+    color: var(--warn);
   }
 
   .add {

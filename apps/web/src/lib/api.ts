@@ -70,6 +70,48 @@ export type Room = {
   active_run: string | null;
   /** The unfinished console (manual shell beside the agent), if any. */
   active_console: string | null;
+  /** A pre-room's proposal, once its agent wrote one. Agent text: show as text. */
+  proposal?: Proposal | null;
+  /** Why a pre-room's proposal file could not be read. */
+  proposal_error?: string | null;
+};
+
+export type Verdict = 'worth' | 'not_worth' | 'unsure';
+
+/** A room a pre-room's agent suggests opening. */
+export type ProposedRoom = {
+  title: string;
+  kind: RoomKind;
+  /** The kind's default branch when absent. */
+  branch?: string | null;
+  /** The repository's default base when `base_ref` is absent. */
+  repositories: { repo_id: string; base_ref?: string | null }[];
+  /** Finding IDs, of any room, the room should take on. */
+  findings: string[];
+  notes: string;
+};
+
+/** A pre-room agent's verdict on the idea and the rooms it suggests. */
+export type Proposal = {
+  version: number;
+  room: number;
+  updated_at: string;
+  updated_by: string | null;
+  verdict: Verdict | null;
+  summary: string;
+  rooms: ProposedRoom[];
+};
+
+/** What discarding a pre-room deletes, or why it cannot yet. */
+export type DiscardPlan = {
+  room_id: number;
+  title: string;
+  /** Blocked for a reason other than running sessions. */
+  blocked: boolean;
+  blockers: string[];
+  /** The agent run or console is running; discarding stops it first. */
+  active_runs: boolean;
+  worktrees: { repo_id: string; path: string; losses: string[]; ignored: string[] }[];
 };
 
 export type RunState = 'starting' | 'running' | 'succeeded' | 'failed' | 'stopped' | 'interrupted';
@@ -477,8 +519,14 @@ export const api = {
     branch: string | null;
     /** Work on `branch` as it already is (local, or created from origin). */
     existing_branch?: boolean;
+    /** A pre-room: detached worktrees at each base, no branch. */
+    pre_room?: boolean;
     repositories: { repo_id: string; base_ref: string }[];
   }) => request<Room>('POST', '/rooms', options),
+  discardPlan: (id: number) => request<DiscardPlan>('GET', `/rooms/${id}/discard-plan`),
+  /** Deletes a pre-room and every change in its worktrees. */
+  discardRoom: (id: number, stopRuns = false) =>
+    request<void>('POST', `/rooms/${id}/discard`, { stop_runs: stopRuns }),
   closeRoom: (id: number) => request<Room>('POST', `/rooms/${id}/close`),
   reopenRoom: (id: number) => request<Room>('POST', `/rooms/${id}/reopen`),
   retryRoom: (id: number) => request<Room>('POST', `/rooms/${id}/retry`),

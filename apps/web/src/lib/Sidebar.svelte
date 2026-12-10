@@ -13,7 +13,7 @@
   import AgentIcon from './AgentIcon.svelte';
   import { data, ensureRun, isOpen } from './data.svelte';
   import Icon, { type IconName } from './Icon.svelte';
-  import { go, openSession, openRoom, ui } from './router.svelte';
+  import { go, newRoom, openSession, openRoom, ui } from './router.svelte';
   import PortsPanel from './PortsPanel.svelte';
   import StateBadge from './StateBadge.svelte';
 
@@ -98,8 +98,10 @@
     const all = [...data.rooms].sort((a, b) => b.id - a.id);
     return q ? all.filter((t) => t.title.toLowerCase().includes(q) || String(t.id) === q) : all;
   });
-  const open = $derived(matches.filter(isOpen));
-  const closed = $derived(matches.filter((t) => !isOpen(t)));
+  // Pre-rooms are listed apart: they are never closed, only discarded.
+  const preRooms = $derived(matches.filter((t) => t.pre_room));
+  const open = $derived(matches.filter((t) => !t.pre_room && isOpen(t)));
+  const closed = $derived(matches.filter((t) => !t.pre_room && !isOpen(t)));
 
   // The room in view: the one inspected, else the one whose session is shown.
   const current = $derived.by(() => {
@@ -149,7 +151,12 @@
         {/if}
         <span class="id">#{t.id}</span>
       </span>
-      {#if branches.length && isOpen(t)}
+      {#if t.pre_room && t.proposal?.rooms.length}
+        <span class="line2 proposed">
+          <Icon name="file-text" size={12} />
+          {t.proposal.rooms.length} {t.proposal.rooms.length === 1 ? 'room' : 'rooms'} proposed
+        </span>
+      {:else if branches.length && isOpen(t)}
         <span class="line2">
           <Icon name="branch" size={12} />
           <span class="branch" title={branches.join(', ')}>{branches[0]}{branches.length > 1 ? ` +${branches.length - 1}` : ''}</span>
@@ -243,7 +250,7 @@
       >
         <Icon name="list" />
       </button>
-      <button class="icon" title="New room" aria-label="New room" onclick={() => (ui.newRoom = true)}>
+      <button class="icon" title="New room" aria-label="New room" onclick={() => newRoom()}>
         <Icon name="plus" />
       </button>
     </span>
@@ -270,7 +277,26 @@
         {#if data.loaded && closed.length === 0}
           <li class="note">
             {#if data.rooms.length}No room matches.{:else}No rooms yet.
-              <button class="link" onclick={() => (ui.newRoom = true)}>Create one</button>{/if}
+              <button class="link" onclick={() => newRoom()}>Create one</button>{/if}
+          </li>
+        {/if}
+      {/each}
+    </ul>
+    <div class="section sub">
+      <span title="Short conversations to judge an idea before opening a room">Pre-rooms</span>
+      <span class="tools">
+        <button class="icon" title="New pre-room: talk an idea through before opening a room" aria-label="New pre-room" onclick={() => newRoom({ pre: true })}>
+          <Icon name="plus" />
+        </button>
+      </span>
+    </div>
+    <ul>
+      {#each preRooms as t (t.id)}
+        {@render roomRow(t)}
+      {:else}
+        {#if data.loaded && !filter.trim()}
+          <li class="note">
+            <button class="link" onclick={() => newRoom({ pre: true })}>Try an idea</button> before opening a room.
           </li>
         {/if}
       {/each}
@@ -415,6 +441,16 @@
     font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--ink-2);
+  }
+
+  /* The pre-room heading inside the room list. */
+  .section.sub {
+    margin-top: 8px;
+    padding-left: 8px;
+  }
+
+  .line2.proposed {
+    color: var(--accent);
   }
 
   .search {

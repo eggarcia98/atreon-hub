@@ -4,7 +4,8 @@
   import { data, startPolling } from './lib/data.svelte';
   import ConfirmDialog from './lib/ConfirmDialog.svelte';
   import NewRoomModal from './lib/NewRoomModal.svelte';
-  import { ui } from './lib/router.svelte';
+  import ProposalPopup from './lib/ProposalPopup.svelte';
+  import { closeNewRoom, ui } from './lib/router.svelte';
   import Sidebar from './lib/Sidebar.svelte';
   import RoomInspector from './lib/RoomInspector.svelte';
   import Agents from './routes/Agents.svelte';
@@ -99,8 +100,9 @@
     </section>
   </div>
 
+  <ProposalPopup />
   {#if ui.newRoom}
-    <NewRoomModal onclose={() => (ui.newRoom = false)} />
+    <NewRoomModal onclose={closeNewRoom} pre={ui.newPreRoom} prefill={ui.roomPrefill} />
   {/if}
   {#if ui.inspect !== null}
     {#key ui.inspect}
