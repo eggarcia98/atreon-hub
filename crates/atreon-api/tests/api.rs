@@ -1449,6 +1449,95 @@ async fn rooms_can_be_deleted_after_checks_and_confirmation() {
 }
 
 #[tokio::test]
+async fn pre_rooms_are_detached_hidden_from_docs_and_discarded_with_their_changes() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let (s, pre) = server
+        .post(
+            "/rooms",
+            json!({"title": "Try an idea", "pre_room": true,
+                   "repositories": [{"repo_id": "frontend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    assert_eq!(s, 201, "{pre}");
+    assert_eq!(pre["pre_room"], true);
+    assert_eq!(pre["state"], "ready");
+    assert_eq!(pre["dir"], "pre-try-an-idea");
+    assert!(pre["members"][0]["branch"].is_null(), "{pre}");
+    let id = pre["id"].as_u64().unwrap();
+    let worktree = PathBuf::from(pre["members"][0]["path"].as_str().unwrap());
+
+    // A pre-room takes no branch, and room actions are refused.
+    let (s, b) = server
+        .post(
+            "/rooms",
+            json!({"title": "x", "pre_room": true, "branch": "feat/x",
+                   "repositories": [{"repo_id": "frontend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    assert_eq!(s, 422, "{b}");
+    let (s, _) = server.post(&format!("/rooms/{id}/close"), json!({})).await;
+    assert_eq!(s, 409);
+    let (s, _) = server.get(&format!("/rooms/{room}/discard-plan")).await;
+    assert_eq!(s, 409, "a room is not discarded");
+
+    // The docs site lists the room but not the pre-room.
+    let http = reqwest::Client::new();
+    let index = http
+        .get(format!("http://{}/", server.docs))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(index.contains("/rooms/fix-login"), "{index}");
+    assert!(!index.contains("pre-try-an-idea"), "{index}");
+    let page = http
+        .get(format!("http://{}/rooms/pre-try-an-idea", server.docs))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(page.status(), 404);
+
+    // Untracked work and a running console do not block: they are listed
+    // and the console is stopped first.
+    std::fs::write(worktree.join("notes.txt"), "idea").unwrap();
+    let (s, shell) = server
+        .post(
+            &format!("/rooms/{id}/console"),
+            json!({"anchor": "frontend", "idempotency_key": "p1", "rows": 24, "cols": 80}),
+        )
+        .await;
+    assert_eq!(s, 201, "{shell}");
+    let (s, plan) = server.get(&format!("/rooms/{id}/discard-plan")).await;
+    assert_eq!(s, 200, "{plan}");
+    assert_eq!(plan["blocked"], false, "{plan}");
+    assert_eq!(plan["active_runs"], true, "{plan}");
+    let losses = plan["worktrees"][0]["losses"].to_string();
+    assert!(losses.contains("notes.txt"), "{plan}");
+
+    let (s, b) = server
+        .post(&format!("/rooms/{id}/discard"), json!({}))
+        .await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (409, Some("discard_blocked")),
+        "{b}"
+    );
+    assert!(worktree.join("notes.txt").exists());
+
+    let (s, b) = server
+        .post(&format!("/rooms/{id}/discard"), json!({"stop_runs": true}))
+        .await;
+    assert_eq!(s, 204, "{b}");
+    assert_eq!(server.get(&format!("/rooms/{id}")).await.0, 404);
+    assert!(!worktree.parent().unwrap().exists());
+    let (_, rooms) = server.get("/rooms").await;
+    assert_eq!(rooms.as_array().unwrap().len(), 1, "the room stays");
+}
+
+#[tokio::test]
 async fn pasted_images_are_saved_in_the_room() {
     let server = start().await;
     let room = server.ready_room().await;

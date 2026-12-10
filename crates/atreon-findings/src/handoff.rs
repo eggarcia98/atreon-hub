@@ -203,7 +203,8 @@ pub struct PromptRepo {
     pub id: RepoId,
     /// Absolute path of its room worktree.
     pub path: String,
-    pub branch: String,
+    /// `None` for a pre-room's worktree, detached at its base commit.
+    pub branch: Option<String>,
     pub access: RepoAccess,
 }
 
@@ -272,10 +273,13 @@ pub fn render_prompt(plan: &Plan, ctx: &PromptContext<'_>) -> String {
         for r in ctx.repositories {
             let _ = write!(
                 out,
-                "\n- {}: {} (branch {}; {})",
+                "\n- {}: {} ({}; {})",
                 r.id,
                 r.path,
-                r.branch,
+                r.branch.as_deref().map_or_else(
+                    || "detached at the base commit".to_owned(),
+                    |b| format!("branch {b}")
+                ),
                 r.access.label()
             );
         }
@@ -546,13 +550,13 @@ mod tests {
             PromptRepo {
                 id: repo("frontend"),
                 path: "/r/rooms/login/frontend".into(),
-                branch: "feat/login".into(),
+                branch: Some("feat/login".into()),
                 access: RepoAccess::Current,
             },
             PromptRepo {
                 id: repo("backend"),
                 path: "/r/rooms/login/backend".into(),
-                branch: "feat/login".into(),
+                branch: Some("feat/login".into()),
                 access: RepoAccess::Added,
             },
         ];

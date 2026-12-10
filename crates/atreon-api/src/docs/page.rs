@@ -766,7 +766,7 @@ pub(crate) fn room(
             m,
             "<tr><td class=\"mono\">{}</td><td class=\"mono\" data-label=\"Branch\">{}</td><td class=\"mono\" data-label=\"Base\"><span>{} <span class=\"muted\">{}</span></span></td><td data-label=\"Worktree\">{}</td></tr>",
             esc(member.repo_id.as_str()),
-            esc(&member.branch),
+            esc(member.branch.as_deref().unwrap_or("")),
             esc(&member.base_ref),
             esc(member.base_commit.get(..8).unwrap_or(&member.base_commit)),
             esc(member.state.as_str())

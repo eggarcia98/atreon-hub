@@ -93,7 +93,8 @@ pub(crate) struct MemberDto {
     pub repo_id: String,
     pub base_ref: String,
     pub base_commit: String,
-    pub branch: String,
+    /// `null` in a pre-room: its worktree is detached at `base_commit`.
+    pub branch: Option<String>,
     pub state: String,
     pub path: String,
 }
@@ -105,6 +106,8 @@ pub(crate) struct RoomDto {
     /// The room's folder name; its docs page is `<docs_url>/rooms/<dir>`.
     pub dir: String,
     pub kind: String,
+    /// A pre-room: short-lived, no branch, no plan, not on the docs site.
+    pub pre_room: bool,
     pub state: String,
     pub last_error: Option<String>,
     pub created_at: String,
@@ -137,6 +140,7 @@ impl RoomDto {
             title: t.title,
             dir: t.dir,
             kind: t.kind.to_string(),
+            pre_room: t.pre_room,
             state: t.state.to_string(),
             last_error: t.last_error,
             created_at: t.created_at,
@@ -270,6 +274,39 @@ pub(crate) struct BranchDto {
     pub branch: String,
 }
 
+/// What discarding a pre-room deletes, and what blocks it.
+#[derive(Serialize)]
+pub(crate) struct DiscardPlanDto {
+    pub room_id: u64,
+    pub title: String,
+    /// Blocked for a reason other than running sessions.
+    pub blocked: bool,
+    /// One line per reason, when blocked.
+    pub blockers: Vec<String>,
+    /// The agent run or console is running; discarding stops it first
+    /// (`stop_runs`).
+    pub active_runs: bool,
+    pub worktrees: Vec<DiscardWorktreeDto>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct DiscardWorktreeDto {
+    pub repo_id: String,
+    pub path: String,
+    /// Changes and commits the discard deletes, one line each.
+    pub losses: Vec<String>,
+    /// Ignored files deleted with the worktree.
+    pub ignored: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DiscardRoom {
+    /// Stop the pre-room's agent run and console first, if they are running.
+    #[serde(default)]
+    pub stop_runs: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeleteRoom {
@@ -328,6 +365,10 @@ pub(crate) struct CreateRoom {
     /// local branch, or creates it from `origin/<branch>`.
     #[serde(default)]
     pub existing_branch: bool,
+    /// Create a pre-room: worktrees detached at each base commit, no
+    /// branch. `branch` and `existing_branch` must be unset.
+    #[serde(default)]
+    pub pre_room: bool,
 }
 
 #[derive(Deserialize)]

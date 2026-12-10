@@ -65,6 +65,12 @@ pub enum WorkspaceError {
     DeleteBlocked { room: RoomId, reasons: String },
     #[error("releasing room {room} failed: {message}")]
     ReleaseFailed { room: RoomId, message: String },
+    #[error("room {room} is a pre-room; discard it instead ({action} is for rooms)")]
+    PreRoom { room: RoomId, action: &'static str },
+    #[error("room {0} is not a pre-room; only pre-rooms can be discarded")]
+    NotPreRoom(RoomId),
+    #[error("discarding pre-room {room} is blocked:\n{reasons}")]
+    DiscardBlocked { room: RoomId, reasons: String },
 }
 
 impl WorkspaceError {

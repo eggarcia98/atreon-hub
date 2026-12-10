@@ -36,8 +36,12 @@ fn parse_member(ws: &Workspace, spec: &str, existing_branch: bool) -> Result<Mem
 }
 
 fn print_room(ws: &Workspace, room: &RoomRecord) {
-    println!("Room {}: {}", room.id, room.title);
-    println!("  kind:    {}", room.kind);
+    if room.pre_room {
+        println!("Pre-room {}: {}", room.id, room.title);
+    } else {
+        println!("Room {}: {}", room.id, room.title);
+        println!("  kind:    {}", room.kind);
+    }
     println!("  state:   {}", room.state);
     println!("  created: {}", room.created_at);
     if let Some(err) = &room.last_error {
@@ -48,10 +52,12 @@ fn print_room(ws: &Workspace, room: &RoomRecord) {
     }
     for m in &room.members {
         println!(
-            "  - {}  {}  branch {}  base {} ({})",
+            "  - {}  {}  {}  base {} ({})",
             m.repo_id,
             m.state,
-            m.branch,
+            m.branch
+                .as_deref()
+                .map_or_else(|| "detached".to_owned(), |b| format!("branch {b}")),
             m.base_ref,
             &m.base_commit[..m.base_commit.len().min(12)]
         );
@@ -89,6 +95,7 @@ pub fn run(ws: &mut Workspace, cmd: RoomCommand) -> Result<ExitCode> {
             kind,
             branch,
             existing_branch,
+            pre_room,
             repos,
         } => {
             let members = repos
@@ -101,6 +108,7 @@ pub fn run(ws: &mut Workspace, cmd: RoomCommand) -> Result<ExitCode> {
                 kind,
                 branch,
                 existing_branch,
+                pre_room,
             };
             let room = ws.create_room_with(&request, &members)?;
             print_room(ws, &room);
@@ -112,11 +120,16 @@ pub fn run(ws: &mut Workspace, cmd: RoomCommand) -> Result<ExitCode> {
             }
             for room in rooms {
                 let repos: Vec<_> = room.members.iter().map(|m| m.repo_id.as_str()).collect();
+                let title = if room.pre_room {
+                    format!("{} (pre-room)", room.title)
+                } else {
+                    room.title
+                };
                 println!(
                     "{:>5}  {:<16}  {}  [{}]",
                     room.id,
                     room.state.as_str(),
-                    room.title,
+                    title,
                     repos.join(", ")
                 );
             }
@@ -145,7 +158,9 @@ pub fn run(ws: &mut Workspace, cmd: RoomCommand) -> Result<ExitCode> {
             }
             let room = ws.room(id)?;
             for m in &room.members {
-                println!("  keeps branch {} in {}", m.branch, m.repo_id);
+                if let Some(branch) = &m.branch {
+                    println!("  keeps branch {branch} in {}", m.repo_id);
+                }
             }
             if !confirm {
                 println!(
@@ -156,6 +171,29 @@ pub fn run(ws: &mut Workspace, cmd: RoomCommand) -> Result<ExitCode> {
             }
             ws.delete_room(id)?;
             println!("Deleted room {id}.");
+        }
+        RoomCommand::Discard { id, confirm } => {
+            let id = room_id(id)?;
+            let plan = ws.plan_discard(id)?;
+            println!("Discard checks for pre-room {id}:");
+            if plan.is_blocked() {
+                println!("Discarding is blocked:");
+                println!("{}", plan.describe_blockers());
+                return Ok(ExitCode::FAILURE);
+            }
+            let losses = plan.describe_losses();
+            if losses.is_empty() {
+                println!("  nothing besides the base commit will be lost");
+            } else {
+                println!("  these changes and commits will be lost:");
+                println!("{losses}");
+            }
+            if !confirm {
+                println!("Run again with --confirm to discard the pre-room.");
+                return Ok(ExitCode::SUCCESS);
+            }
+            ws.discard_pre_room(id)?;
+            println!("Discarded pre-room {id}.");
         }
         RoomCommand::Release { id, confirm } => {
             let id = room_id(id)?;

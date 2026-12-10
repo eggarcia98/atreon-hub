@@ -82,7 +82,7 @@
 
   /** Branch names of the room, without repeats (multi-repo rooms share one). */
   function branchesOf(t: Room): string[] {
-    return [...new Set(t.members.map((m) => m.branch))];
+    return [...new Set(t.members.flatMap((m) => (m.branch ? [m.branch] : [])))];
   }
 
   const places: { kind: 'home' | 'repositories' | 'files' | 'agents' | 'integrations'; label: string; icon: IconName; path: string }[] = [

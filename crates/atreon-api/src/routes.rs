@@ -17,9 +17,9 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::dto::{
     BranchDto, CreateRepository, CreateRoom, CreateSkill, CreatedSkillDto, DeletePlanDto,
-    DeleteRoom, DeleteSkill, InstanceDto, Launch, OpenConsole, ReleasePlanDto, RepositoryDto,
-    RetryClone, RoomDto, RunDto, SessionDto, SkillChangeDto, SkillDetailDto, SkillDto,
-    SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
+    DeleteRoom, DeleteSkill, DiscardPlanDto, DiscardRoom, DiscardWorktreeDto, InstanceDto, Launch,
+    OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone, RoomDto, RunDto, SessionDto,
+    SkillChangeDto, SkillDetailDto, SkillDto, SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
 };
 use crate::state::StateInner;
 use crate::{
@@ -45,6 +45,8 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/pull-requests", get(pull_requests))
         .route("/rooms/{id}", get(get_room).delete(delete_room))
         .route("/rooms/{id}/delete-plan", get(delete_plan))
+        .route("/rooms/{id}/discard-plan", get(discard_plan))
+        .route("/rooms/{id}/discard", post(discard_room))
         .route("/rooms/{id}/close", post(close_room))
         .route("/rooms/{id}/reopen", post(reopen_room))
         .route("/rooms/{id}/retry", post(retry_room))
@@ -346,11 +348,13 @@ async fn pull_requests(
                 .flat_map(|t| {
                     let ws = &ws;
                     t.members.into_iter().filter_map(move |m| {
+                        // A pre-room's detached worktree has no branch.
+                        let branch = m.branch?;
                         let worktree = ws.worktree_path(t.id, &m.repo_id);
                         worktree.is_dir().then(|| crate::github::Lookup {
                             room: t.id.get(),
                             repo_id: m.repo_id.to_string(),
-                            branch: m.branch,
+                            branch,
                             worktree,
                         })
                     })
@@ -391,6 +395,7 @@ async fn create_room(
             },
             branch: body.branch,
             existing_branch: body.existing_branch,
+            pre_room: body.pre_room,
         };
         let room = inner.workspace().create_room_with(&request, &members)?;
         Ok((StatusCode::CREATED, Json(room_dto(inner, room.id)?)))
@@ -447,9 +452,11 @@ fn delete_plan_dto(
         branches: record
             .members
             .iter()
-            .map(|m| BranchDto {
-                repo_id: m.repo_id.to_string(),
-                branch: m.branch.clone(),
+            .filter_map(|m| {
+                Some(BranchDto {
+                    repo_id: m.repo_id.to_string(),
+                    branch: m.branch.clone()?,
+                })
             })
             .collect(),
     })
@@ -488,6 +495,80 @@ async fn delete_room(
             }
         }
         inner.workspace().delete_room(room)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn discard_plan(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+) -> Result<Json<DiscardPlanDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let ws = inner.workspace();
+        let room = room_id(id)?;
+        let record = ws.room(room)?;
+        let mut plan = ws.plan_discard(room)?;
+        // Running sessions do not block: the discard stops them first.
+        let active_runs = plan.active_run.take().is_some();
+        let blockers: Vec<String> = if plan.is_blocked() {
+            plan.describe_blockers()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let display = |p: &std::path::Path| p.display().to_string();
+        Ok(Json(DiscardPlanDto {
+            room_id: room.get(),
+            title: record.title,
+            blocked: !blockers.is_empty(),
+            blockers,
+            active_runs,
+            worktrees: plan
+                .worktrees
+                .iter()
+                .map(|w| DiscardWorktreeDto {
+                    repo_id: w.repo_id.to_string(),
+                    path: display(&w.path),
+                    losses: w
+                        .blockers
+                        .iter()
+                        .filter(|b| !b.blocks_discard())
+                        .map(ToString::to_string)
+                        .collect(),
+                    ignored: w.ignored.iter().map(|p| display(p)).collect(),
+                })
+                .collect(),
+        }))
+    })
+    .await
+}
+
+/// Discards a pre-room, whatever changes it holds (see
+/// `Workspace::discard_pre_room`).
+async fn discard_room(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    Json(body): Json<DiscardRoom>,
+) -> Result<StatusCode, ApiError> {
+    blocking(&state, move |inner| {
+        let room = room_id(id)?;
+        if !inner.workspace().room(room)?.pre_room {
+            return Err(atreon_workspace::WorkspaceError::NotPreRoom(room).into());
+        }
+        if body.stop_runs {
+            // The agent run and the console, one at a time (a pre-room has
+            // at most one of each). The workspace is not held while waiting.
+            for _ in 0..4 {
+                let Some(run) = inner.workspace().store().any_active_run(room)? else {
+                    break;
+                };
+                inner.supervisor.stop(run)?;
+            }
+        }
+        inner.workspace().discard_pre_room(room)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

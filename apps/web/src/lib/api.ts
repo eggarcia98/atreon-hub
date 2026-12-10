@@ -36,7 +36,8 @@ export type Member = {
   repo_id: string;
   base_ref: string;
   base_commit: string;
-  branch: string;
+  /** `null` in a pre-room: the worktree is detached at `base_commit`. */
+  branch: string | null;
   state: 'pending' | 'created' | 'removing' | 'removed';
   path: string;
 };
@@ -58,6 +59,8 @@ export type Room = {
   /** Folder name; the room's docs page is `<docs_url>/rooms/<dir>`. */
   dir: string;
   kind: RoomKind;
+  /** A pre-room: short-lived, no branch, no plan, not on the docs site. */
+  pre_room: boolean;
   state: RoomState;
   last_error: string | null;
   created_at: string;

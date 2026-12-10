@@ -172,6 +172,11 @@ enum RoomCommand {
         /// refs are then not used.
         #[arg(long)]
         existing_branch: bool,
+        /// Create a pre-room: a short-lived room for talking an idea
+        /// through with an agent. Its worktrees are detached at each base
+        /// commit, with no branch, and it is discarded instead of closed.
+        #[arg(long, conflicts_with_all = ["branch", "existing_branch"])]
+        pre_room: bool,
         /// Repository and base ref as `<repo-id>=<ref>`, for example
         /// `frontend=origin/develop`, or `<repo-id>` alone for the
         /// repository's default branch (repeatable; order is kept).
@@ -207,6 +212,16 @@ enum RoomCommand {
         #[arg(long)]
         id: u64,
         /// Delete after showing the checks.
+        #[arg(long)]
+        confirm: bool,
+    },
+    /// Check, and with --confirm perform, discarding a pre-room: its
+    /// worktrees are removed whatever changes or commits they hold, then
+    /// its directory and history. Branches are kept.
+    Discard {
+        #[arg(long)]
+        id: u64,
+        /// Discard after showing what will be lost.
         #[arg(long)]
         confirm: bool,
     },

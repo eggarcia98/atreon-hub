@@ -125,7 +125,9 @@
     ),
   );
   const titleOf = (s: Session) => titles[s.id] ?? `${label(s.tool)} conversation`;
-  const branches = $derived([...new Set(room?.members.map((m) => m.branch) ?? [])]);
+  const branches = $derived([
+    ...new Set(room?.members.flatMap((m) => (m.branch ? [m.branch] : [])) ?? []),
+  ]);
 
   // Findings are files; a problem reading them must not hide the rest of
   // the room.
@@ -316,7 +318,7 @@
             <li title={m.path}>
               <Icon name="folder" size={15} />
               <strong>{m.repo_id}</strong>
-              <span class="mono branch">{m.branch}</span>
+              <span class="mono branch">{m.branch ?? 'detached'}</span>
               <span class="muted small mono grow-text">from {m.base_ref} · {m.base_commit.slice(0, 7)}</span>
               {#if m.state !== 'created'}<StateBadge state={m.state} />{/if}
               {#if m.state === 'created'}

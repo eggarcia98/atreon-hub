@@ -36,6 +36,8 @@ pub struct RoomRecord {
     /// new rooms, `room-<id>` for older ones. Never changes.
     pub dir: String,
     pub kind: RoomKind,
+    /// A pre-room: worktrees on a detached HEAD, no branch, no plan.
+    pub pre_room: bool,
     pub state: RoomState,
     pub last_error: Option<String>,
     pub created_at: String,
@@ -50,7 +52,9 @@ pub struct MemberRecord {
     pub position: u32,
     pub base_ref: String,
     pub base_commit: String,
-    pub branch: String,
+    /// The room branch; `None` in a pre-room, whose worktree is on a
+    /// detached HEAD at `base_commit`.
+    pub branch: Option<String>,
     pub state: WorktreeState,
 }
 
@@ -66,6 +70,8 @@ pub struct NewRoom<'a> {
     pub branch: Option<&'a str>,
     /// The room's folder name; `room-<id>` when `None`.
     pub dir: Option<&'a str>,
+    /// A pre-room: members get no branch and `branch` is ignored.
+    pub pre_room: bool,
 }
 
 impl<'a> NewRoom<'a> {
@@ -77,6 +83,7 @@ impl<'a> NewRoom<'a> {
             kind: RoomKind::Feature,
             branch: None,
             dir: None,
+            pre_room: false,
         }
     }
 }
@@ -362,14 +369,15 @@ impl Store {
         }
         tx.execute(
             &format!(
-                "INSERT INTO rooms (id, title, kind, state, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, {NOW}, {NOW})"
+                "INSERT INTO rooms (id, title, kind, state, pre_room, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, {NOW}, {NOW})"
             ),
             params![
                 room.id.map(room_param),
                 room.title,
                 room.kind.as_str(),
-                RoomState::INITIAL.as_str()
+                RoomState::INITIAL.as_str(),
+                room.pre_room
             ],
         )?;
         let id = room_id(tx.last_insert_rowid())?;
@@ -379,13 +387,15 @@ impl Store {
             params![room_param(id), dir],
         )?;
         let branch = match room.branch {
-            Some(branch) => branch.to_owned(),
+            _ if room.pre_room => None,
+            Some(branch) => Some(branch.to_owned()),
             // The ID is part of the name only when it was chosen, or when
             // the title gives no name at all.
             None => room
                 .kind
                 .default_branch(room.title, room.id)
                 .or_else(|| room.kind.default_branch(room.title, Some(id)))
+                .map(Some)
                 .expect("a known ID always yields a branch"),
         };
         for (position, member) in members.iter().enumerate() {
@@ -458,7 +468,7 @@ impl Store {
         let raw = self
             .conn
             .query_row(
-                "SELECT id, title, state, last_error, created_at, updated_at, kind, dir \
+                "SELECT id, title, state, last_error, created_at, updated_at, kind, dir, pre_room \
                  FROM rooms WHERE id = ?1",
                 [room_param(id)],
                 |r| {
@@ -471,11 +481,13 @@ impl Store {
                         r.get::<_, String>(5)?,
                         r.get::<_, String>(6)?,
                         r.get::<_, Option<String>>(7)?,
+                        r.get::<_, bool>(8)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, title, state, last_error, created_at, updated_at, kind, dir)) = raw else {
+        let Some((id, title, state, last_error, created_at, updated_at, kind, dir, pre_room)) = raw
+        else {
             return Ok(None);
         };
         let id = room_id(id)?;
@@ -484,6 +496,7 @@ impl Store {
             title,
             dir: dir.unwrap_or_else(|| id.dir_name()),
             kind: parse(kind)?,
+            pre_room,
             state: parse(state)?,
             last_error,
             created_at,
@@ -540,7 +553,7 @@ impl Store {
                 r.get::<_, u32>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(4)?,
                 r.get::<_, String>(5)?,
             ))
         })?;
@@ -767,13 +780,41 @@ mod tests {
         assert_eq!(room.state, RoomState::Provisioning);
         assert_eq!(room.members[0].repo_id, repo("frontend"));
         assert_eq!(room.members[1].repo_id, repo("backend"));
-        assert!(room.members.iter().all(|m| m.branch == "feat/fix-login"));
+        assert!(
+            room.members
+                .iter()
+                .all(|m| m.branch.as_deref() == Some("feat/fix-login"))
+        );
         assert!(
             room.members
                 .iter()
                 .all(|m| m.state == WorktreeState::Pending)
         );
+        assert!(!room.pre_room);
         assert_eq!(store.rooms().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pre_room_members_have_no_branch() {
+        let mut store = store_with_repos(&["frontend"]);
+        let new = NewRoom {
+            branch: Some("feat/ignored"),
+            pre_room: true,
+            ..NewRoom::titled("Try an idea")
+        };
+        let (id, _op) = store
+            .create_room(
+                &new,
+                &[NewMember {
+                    repo_id: repo("frontend"),
+                    base_ref: "origin/main".into(),
+                    base_commit: "a".repeat(40),
+                }],
+            )
+            .unwrap();
+        let room = store.room(id).unwrap().unwrap();
+        assert!(room.pre_room);
+        assert_eq!(room.members[0].branch, None);
     }
 
     #[test]

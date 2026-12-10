@@ -13,7 +13,7 @@ use atreon_store::{
 };
 
 use crate::fsops;
-use crate::release::{DeletePlan, ReleasePlan, check_worktree};
+use crate::release::{DeletePlan, DiscardPlan, ReleasePlan, check_worktree};
 use crate::{Git, WorkspaceError, WorktreeEntry};
 
 /// Maximum room title length, in characters.
@@ -39,6 +39,10 @@ pub struct RoomRequest {
     /// `origin/<branch>` when only the remote has it. Member base refs are
     /// ignored. Requires `branch`.
     pub existing_branch: bool,
+    /// A pre-room: each worktree is on a detached HEAD at its base commit
+    /// and no branch is created. `branch` and `existing_branch` must be
+    /// unset.
+    pub pre_room: bool,
 }
 
 impl RoomRequest {
@@ -50,6 +54,15 @@ impl RoomRequest {
             kind: RoomKind::Feature,
             branch: None,
             existing_branch: false,
+            pre_room: false,
+        }
+    }
+
+    /// A pre-room with the next free ID.
+    pub fn pre_room(title: &str) -> Self {
+        Self {
+            pre_room: true,
+            ..Self::titled(title)
         }
     }
 }
@@ -473,8 +486,16 @@ impl Workspace {
             }
         }
         // The branch is known up front unless it falls back to an ID that
-        // is only assigned when the room is recorded.
+        // is only assigned when the room is recorded. A pre-room has none.
         let branch = match request.branch.as_deref().map(str::trim) {
+            branch if request.pre_room => {
+                if branch.is_some_and(|b| !b.is_empty()) || request.existing_branch {
+                    return Err(WorkspaceError::InvalidInput(
+                        "a pre-room has no branch; its worktrees start at the base commit".into(),
+                    ));
+                }
+                None
+            }
             Some(branch) if !branch.is_empty() => Some(branch.to_owned()),
             _ if request.existing_branch => {
                 return Err(WorkspaceError::InvalidInput(
@@ -531,13 +552,19 @@ impl Workspace {
                 base_commit: commit,
             });
         }
-        let dir = self.new_room_dir(&title, request.id)?;
+        // Pre-room folders start with `pre-`, so they stand apart on disk.
+        let dir = if request.pre_room {
+            self.new_room_dir(&format!("pre {title}"), request.id)?
+        } else {
+            self.new_room_dir(&title, request.id)?
+        };
         let new = NewRoom {
             id: request.id,
             title: &title,
             kind: request.kind,
             branch: branch.as_deref(),
             dir: dir.as_deref(),
+            pre_room: request.pre_room,
         };
         let (room, op) = self.store.create_room(&new, &resolved)?;
         self.provision(room, op, true)
@@ -678,25 +705,41 @@ impl Workspace {
         if fsops::exists(&path)? {
             return Err(WorkspaceError::PathExists(path));
         }
-        if self.git.branch_exists(&repo_path, &member.branch)? {
+        let Some(branch) = &member.branch else {
+            // A pre-room: a detached HEAD at the base commit, no branch.
+            let args: [&OsStr; 6] = [
+                "worktree".as_ref(),
+                "add".as_ref(),
+                "--quiet".as_ref(),
+                "--detach".as_ref(),
+                path.as_os_str(),
+                member.base_commit.as_ref(),
+            ];
+            self.git.output(Some(&repo_path), &args)?;
+            self.verify_member(room, member, true)?;
+            self.store
+                .set_worktree_state(room, &member.repo_id, WorktreeState::Created)?;
+            return Ok(());
+        };
+        if self.git.branch_exists(&repo_path, branch)? {
             // An existing branch is checked out as it is only when the room
             // was started from it and it has not moved since. Anything else
             // could be someone else's work.
-            let local = format!("refs/heads/{}", member.branch);
+            let local = format!("refs/heads/{branch}");
             let tip = self.git.resolve_commit(&repo_path, &local)?;
             if member.base_ref != local || tip.as_deref() != Some(member.base_commit.as_str()) {
                 return Err(WorkspaceError::BranchExists {
                     repo: member.repo_id.clone(),
-                    branch: member.branch.clone(),
+                    branch: branch.clone(),
                 });
             }
-            self.ensure_branch_free(&member.repo_id, &member.branch)?;
+            self.ensure_branch_free(&member.repo_id, branch)?;
             let args: [&OsStr; 5] = [
                 "worktree".as_ref(),
                 "add".as_ref(),
                 "--quiet".as_ref(),
                 path.as_os_str(),
-                member.branch.as_ref(),
+                branch.as_ref(),
             ];
             self.git.output(Some(&repo_path), &args)?;
         } else {
@@ -705,22 +748,17 @@ impl Workspace {
                 "add".as_ref(),
                 "--quiet".as_ref(),
                 "-b".as_ref(),
-                member.branch.as_ref(),
+                branch.as_ref(),
                 path.as_os_str(),
                 member.base_commit.as_ref(),
             ];
             self.git.output(Some(&repo_path), &args)?;
             // A room started from `origin/<branch>` pushes back to it.
-            if member.base_ref == format!("origin/{}", member.branch) {
-                let upstream = format!("--set-upstream-to=origin/{}", member.branch);
+            if member.base_ref == format!("origin/{branch}") {
+                let upstream = format!("--set-upstream-to=origin/{branch}");
                 self.git.output(
                     Some(&path),
-                    &[
-                        "branch",
-                        "--quiet",
-                        upstream.as_str(),
-                        member.branch.as_str(),
-                    ],
+                    &["branch", "--quiet", upstream.as_str(), branch.as_str()],
                 )?;
             }
         }
@@ -767,13 +805,28 @@ impl Workspace {
                 path.display()
             )));
         }
-        let expected = format!("refs/heads/{}", member.branch);
-        if require_room_branch && entry.branch.as_deref() != Some(expected.as_str()) {
-            return Err(WorkspaceError::Unexpected(format!(
-                "worktree {} is not on branch {}",
-                path.display(),
-                member.branch
-            )));
+        if !require_room_branch {
+            return Ok(());
+        }
+        match &member.branch {
+            Some(branch) => {
+                let expected = format!("refs/heads/{branch}");
+                if entry.branch.as_deref() != Some(expected.as_str()) {
+                    return Err(WorkspaceError::Unexpected(format!(
+                        "worktree {} is not on branch {branch}",
+                        path.display()
+                    )));
+                }
+            }
+            None => {
+                if !entry.detached || entry.head.as_deref() != Some(member.base_commit.as_str()) {
+                    return Err(WorkspaceError::Unexpected(format!(
+                        "worktree {} is not detached at {}",
+                        path.display(),
+                        member.base_commit
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -806,6 +859,7 @@ impl Workspace {
     /// Closes a ready room. Worktrees and files are kept.
     pub fn close_room(&mut self, room: RoomId) -> Result<RoomRecord, WorkspaceError> {
         let record = self.room(room)?;
+        refuse_pre_room(&record, "close")?;
         if record.state != RoomState::Ready {
             return Err(WorkspaceError::InvalidRoomState {
                 room,
@@ -823,6 +877,7 @@ impl Workspace {
     /// Reopens a closed room whose worktrees are all present.
     pub fn reopen_room(&mut self, room: RoomId) -> Result<RoomRecord, WorkspaceError> {
         let record = self.room(room)?;
+        refuse_pre_room(&record, "reopen")?;
         if record.state != RoomState::Closed {
             return Err(WorkspaceError::InvalidRoomState {
                 room,
@@ -849,6 +904,7 @@ impl Workspace {
     /// anything.
     pub fn plan_release(&self, room: RoomId) -> Result<ReleasePlan, WorkspaceError> {
         let record = self.room(room)?;
+        refuse_pre_room(&record, "release")?;
         if !record.state.allows_release() {
             return Err(WorkspaceError::InvalidRoomState {
                 room,
@@ -869,30 +925,14 @@ impl Workspace {
     /// nothing.
     pub fn plan_delete(&self, room: RoomId) -> Result<DeletePlan, WorkspaceError> {
         let record = self.room(room)?;
+        refuse_pre_room(&record, "delete")?;
         let mut worktrees = Vec::new();
         for member in &record.members {
             if let Some(check) = self.check_member(room, member)? {
                 worktrees.push(check);
             }
         }
-        // Only `.atreon/` and the room's worktree directories are expected.
-        let dir = self.room_dir(room);
-        let mut unexpected = Vec::new();
-        if fsops::exists(&dir)? {
-            let entries = std::fs::read_dir(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
-            for entry in entries {
-                let entry = entry.map_err(|e| WorkspaceError::io(&dir, e))?;
-                let name = entry.file_name();
-                let known = name == ".atreon"
-                    || record
-                        .members
-                        .iter()
-                        .any(|m| name.as_os_str() == OsStr::new(m.repo_id.as_str()));
-                if !known {
-                    unexpected.push(entry.path());
-                }
-            }
-        }
+        let unexpected = self.unexpected_entries(&record)?;
         Ok(DeletePlan {
             room,
             release: ReleasePlan { room, worktrees },
@@ -936,6 +976,168 @@ impl Workspace {
             std::fs::remove_dir_all(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
         }
         self.store.delete_room(room)?;
+        Ok(())
+    }
+
+    /// Entries of a room directory other than `.atreon/` and the room's
+    /// worktree directories.
+    fn unexpected_entries(&self, record: &RoomRecord) -> Result<Vec<PathBuf>, WorkspaceError> {
+        let dir = self.room_dir(record.id);
+        let mut unexpected = Vec::new();
+        if fsops::exists(&dir)? {
+            let entries = std::fs::read_dir(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| WorkspaceError::io(&dir, e))?;
+                let name = entry.file_name();
+                let known = name == ".atreon"
+                    || record
+                        .members
+                        .iter()
+                        .any(|m| name.as_os_str() == OsStr::new(m.repo_id.as_str()));
+                if !known {
+                    unexpected.push(entry.path());
+                }
+            }
+        }
+        Ok(unexpected)
+    }
+
+    // ----- pre-rooms ------------------------------------------------------
+
+    /// Everything discarding a pre-room would delete, and what blocks it.
+    /// Changes nothing.
+    pub fn plan_discard(&self, room: RoomId) -> Result<DiscardPlan, WorkspaceError> {
+        let record = self.room(room)?;
+        if !record.pre_room {
+            return Err(WorkspaceError::NotPreRoom(room));
+        }
+        let mut worktrees = Vec::new();
+        for member in &record.members {
+            if let Some(mut check) = self.check_member(room, member)? {
+                // Still at the base commit: nothing of the pre-room's own
+                // would be lost, even when no local branch contains it.
+                check.blockers.retain(|b| {
+                    !matches!(b, crate::Blocker::DetachedUnreachable(head)
+                        if *head == member.base_commit)
+                });
+                worktrees.push(check);
+            }
+        }
+        Ok(DiscardPlan {
+            room,
+            worktrees,
+            active_run: self.store.any_active_run(room)?,
+            unexpected: self.unexpected_entries(&record)?,
+            provisioning: record.state == RoomState::Provisioning,
+        })
+    }
+
+    /// Discards a pre-room: removes its worktrees with `git worktree remove
+    /// --force`, whatever changes or commits they hold (the owner's
+    /// exception to the release rule, for pre-rooms only), then deletes its
+    /// directory and records. Branches and base checkouts are kept. Blocked
+    /// by an active run or console, an unfinished creation, and any path
+    /// that is not the worktree the hub created.
+    ///
+    /// The removals are journaled like a release, so an interrupted discard
+    /// is reconciled on startup and can be repeated.
+    pub fn discard_pre_room(&mut self, room: RoomId) -> Result<(), WorkspaceError> {
+        let plan = self.plan_discard(room)?;
+        if plan.is_blocked() {
+            return Err(WorkspaceError::DiscardBlocked {
+                room,
+                reasons: plan.describe_blockers(),
+            });
+        }
+        let record = self.room(room)?;
+        if record.state == RoomState::Ready {
+            self.store.apply_room_event(room, RoomEvent::Close, None)?;
+        }
+        if self.room(room)?.state.allows_release() {
+            let op = self
+                .store
+                .begin_operation(OperationKind::Release, Some(room), None)?;
+            match self.discard_steps(room) {
+                Ok(()) => {
+                    self.store
+                        .apply_room_event(room, RoomEvent::ReleaseCompleted, None)?;
+                    self.store.finish_operation(op, Ok(()))?;
+                }
+                Err(e) => {
+                    let message = e.to_string();
+                    self.store.set_room_error(room, Some(&message))?;
+                    self.store.finish_operation(op, Err(&message))?;
+                    return Err(e);
+                }
+            }
+        }
+        let dir = self.root.rooms_dir().join(&record.dir);
+        if fsops::exists(&dir)? {
+            let entries = std::fs::read_dir(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| WorkspaceError::io(&dir, e))?;
+                if entry.file_name() != ".atreon" {
+                    return Err(WorkspaceError::PathExists(entry.path()));
+                }
+            }
+            std::fs::remove_dir_all(&dir).map_err(|e| WorkspaceError::io(&dir, e))?;
+        }
+        self.store.delete_room(room)?;
+        Ok(())
+    }
+
+    fn discard_steps(&mut self, room: RoomId) -> Result<(), WorkspaceError> {
+        let record = self.room(room)?;
+        for member in &record.members {
+            let Some(check) = self.check_member(room, member)? else {
+                continue;
+            };
+            if check.blockers.iter().any(crate::Blocker::blocks_discard) {
+                return Err(WorkspaceError::DiscardBlocked {
+                    room,
+                    reasons: check
+                        .blockers
+                        .iter()
+                        .filter(|b| b.blocks_discard())
+                        .map(|b| format!("  {}: {b}", member.repo_id))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                });
+            }
+            let repo_path = self.repository_path(&member.repo_id);
+            let path = check.path;
+            self.store
+                .set_worktree_state(room, &member.repo_id, WorktreeState::Removing)?;
+            let args: [&OsStr; 4] = [
+                "worktree".as_ref(),
+                "remove".as_ref(),
+                "--force".as_ref(),
+                path.as_os_str(),
+            ];
+            let removed = self.git.output(Some(&repo_path), &args).map(drop);
+            if let Err(e) = removed {
+                self.store
+                    .set_worktree_state(room, &member.repo_id, WorktreeState::Created)?;
+                return Err(WorkspaceError::ReleaseFailed {
+                    room,
+                    message: format!("{}: {e}", member.repo_id),
+                });
+            }
+            if self.registered(&repo_path, &path)?.is_some() || fsops::exists(&path)? {
+                self.store
+                    .set_worktree_state(room, &member.repo_id, WorktreeState::Created)?;
+                return Err(WorkspaceError::ReleaseFailed {
+                    room,
+                    message: format!(
+                        "{}: git reported success but {} still exists",
+                        member.repo_id,
+                        path.display()
+                    ),
+                });
+            }
+            self.store
+                .set_worktree_state(room, &member.repo_id, WorktreeState::Removed)?;
+        }
         Ok(())
     }
 
@@ -1182,13 +1384,28 @@ impl Workspace {
                 "room {room}: interrupted release was complete; room is released"
             ));
         } else {
-            let message = "release was interrupted; run release again to continue";
+            let message = if record.pre_room {
+                "discard was interrupted; discard the pre-room again to continue"
+            } else {
+                "release was interrupted; run release again to continue"
+            };
             self.store.set_room_error(room, Some(message))?;
             self.store.finish_operation(op, Err(message))?;
             report.actions.push(format!("room {room}: {message}"));
         }
         Ok(())
     }
+}
+
+/// Refuses a room action that pre-rooms replace with discard.
+fn refuse_pre_room(record: &RoomRecord, action: &'static str) -> Result<(), WorkspaceError> {
+    if record.pre_room {
+        return Err(WorkspaceError::PreRoom {
+            room: record.id,
+            action,
+        });
+    }
+    Ok(())
 }
 
 /// One branch a room could continue: see [`Workspace::branches`].
