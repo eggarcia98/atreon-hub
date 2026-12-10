@@ -10,6 +10,7 @@ mod finding;
 mod fsx;
 mod handoff;
 mod plan;
+mod proposal;
 mod text;
 
 use std::io;
@@ -29,11 +30,16 @@ pub use plan::{
     Applied, Check, Item, ItemStatus, LogEntry, LogKind, MAX_DEPTH, PLAN_VERSION, Plan, PlanOp,
     Progress, Question, QuestionStatus, SHOWN_LOG, Section, Source, safe_url,
 };
+pub use proposal::{
+    MAX_PROPOSED_ROOMS, PROPOSAL_VERSION, Proposal, ProposalOp, ProposedRepo, ProposedRoom, Verdict,
+};
 
 /// Largest finding file read, in bytes.
 const MAX_FINDING_BYTES: u64 = 256 * 1024;
 /// Largest `plan.json` (or old `handoff.json`) read, in bytes.
 const MAX_PLAN_BYTES: u64 = 16 * 1024 * 1024;
+/// Largest `proposal.json` read, in bytes.
+const MAX_PROPOSAL_BYTES: u64 = 512 * 1024;
 
 /// Errors raised while reading or writing room files.
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +60,8 @@ pub enum FilesError {
     InvalidFinding { file: String, error: String },
     #[error("plan.json is invalid: {0}")]
     InvalidPlan(String),
+    #[error("proposal.json is invalid: {0}")]
+    InvalidProposal(String),
 }
 
 impl FilesError {
@@ -370,6 +378,52 @@ impl RoomFiles {
         plan.validate(self.room).map_err(FilesError::Invalid)?;
         fsx::write_atomic(&self.plan_path(), &plan.to_json())?;
         Ok((plan, applied))
+    }
+
+    pub fn proposal_path(&self) -> PathBuf {
+        self.dir.join("proposal.json")
+    }
+
+    /// The pre-room's proposal, or `None` while no agent has written one.
+    pub fn proposal(&self) -> Result<Option<Proposal>, FilesError> {
+        let path = self.proposal_path();
+        let text = match fsx::read_bounded(&path, MAX_PROPOSAL_BYTES)? {
+            None => return Ok(None),
+            Some(fsx::ReadOutcome::Text(text)) => text,
+            Some(fsx::ReadOutcome::NotRegular) => {
+                return Err(FilesError::InvalidProposal("not a regular file".into()));
+            }
+            Some(fsx::ReadOutcome::TooLarge) => {
+                return Err(FilesError::InvalidProposal(format!(
+                    "larger than {MAX_PROPOSAL_BYTES} bytes"
+                )));
+            }
+            Some(fsx::ReadOutcome::NotUtf8) => {
+                return Err(FilesError::InvalidProposal("not UTF-8 text".into()));
+            }
+        };
+        Proposal::parse(&text, self.room)
+            .map(Some)
+            .map_err(FilesError::InvalidProposal)
+    }
+
+    /// Applies `ops` to the proposal, in order and all or nothing, and
+    /// saves it atomically under its lock. An invalid `proposal.json` is
+    /// never replaced.
+    pub fn apply_proposal(&self, ops: Vec<ProposalOp>, by: &str) -> Result<Proposal, FilesError> {
+        let _lock = self.lock(".proposal.lock")?;
+        let now = now_utc();
+        let mut proposal = self
+            .proposal()?
+            .unwrap_or_else(|| Proposal::empty(self.room, now.clone()));
+        for op in ops {
+            proposal.apply(op).map_err(FilesError::Invalid)?;
+        }
+        proposal.updated_at = now;
+        proposal.updated_by = Some(by.to_owned());
+        proposal.validate(self.room).map_err(FilesError::Invalid)?;
+        fsx::write_atomic(&self.proposal_path(), &proposal.to_json())?;
+        Ok(proposal)
     }
 }
 

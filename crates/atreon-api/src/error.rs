@@ -148,6 +148,9 @@ impl From<FilesError> for ApiError {
                 Self::new(StatusCode::CONFLICT, "invalid_finding", message)
             }
             FilesError::InvalidPlan(_) => Self::new(StatusCode::CONFLICT, "invalid_plan", message),
+            FilesError::InvalidProposal(_) => {
+                Self::new(StatusCode::CONFLICT, "invalid_proposal", message)
+            }
             FilesError::Exists(_) => Self::conflict(message),
             FilesError::Io { .. } => Self::internal(message),
         }

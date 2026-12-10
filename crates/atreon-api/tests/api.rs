@@ -1489,6 +1489,63 @@ async fn pre_rooms_are_detached_hidden_from_docs_and_discarded_with_their_change
         .await;
     assert_eq!(s, 409, "a pre-room records no findings: {b}");
 
+    // No proposal until the agent writes one; then the room list carries
+    // it, which is how open tabs learn about it.
+    assert!(pre.get("proposal").is_none(), "{pre}");
+    let files = atreon_findings::RoomFiles::new(
+        atreon_core::RoomId::new(id).unwrap(),
+        server.tmp.path().join("root/rooms/pre-try-an-idea/.atreon"),
+    );
+    files
+        .apply_proposal(
+            vec![
+                atreon_findings::ProposalOp::Feedback {
+                    verdict: Some(atreon_findings::Verdict::Worth),
+                    summary: Some("<b>Worth it</b>".into()),
+                },
+                atreon_findings::ProposalOp::PutRoom(atreon_findings::ProposedRoom {
+                    title: "Login hardening".into(),
+                    kind: atreon_core::RoomKind::Bug,
+                    branch: None,
+                    repositories: vec![atreon_findings::ProposedRepo {
+                        repo_id: atreon_core::RepoId::new("frontend").unwrap(),
+                        base_ref: None,
+                    }],
+                    findings: vec![],
+                    notes: String::new(),
+                }),
+            ],
+            "agent:claude-code",
+        )
+        .unwrap();
+    let (_, rooms) = server.get("/rooms").await;
+    let listed = rooms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap();
+    assert_eq!(listed["proposal"]["verdict"], "worth", "{listed}");
+    assert_eq!(listed["proposal"]["summary"], "<b>Worth it</b>");
+    assert_eq!(listed["proposal"]["rooms"][0]["kind"], "bug");
+    let plain = rooms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == room)
+        .unwrap();
+    assert!(plain.get("proposal").is_none(), "{plain}");
+    std::fs::write(files.proposal_path(), "{oops").unwrap();
+    let (_, dto) = server.get(&format!("/rooms/{id}")).await;
+    assert!(
+        dto["proposal_error"]
+            .as_str()
+            .unwrap()
+            .contains("proposal.json is invalid"),
+        "{dto}"
+    );
+    std::fs::remove_file(files.proposal_path()).unwrap();
+
     // The docs site lists the room but not the pre-room.
     let http = reqwest::Client::new();
     let index = http
