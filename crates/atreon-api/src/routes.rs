@@ -117,6 +117,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         )
         .route("/files/places", get(files::places))
         .route("/files/list", get(files::list_dir))
+        .route("/files/entry", post(files::create_entry))
         .route(
             "/files/file",
             get(files::read_file)

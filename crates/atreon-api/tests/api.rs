@@ -2039,6 +2039,40 @@ async fn the_file_explorer_reads_and_edits_room_and_agent_files() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_file_explorer_creates_entries_without_replacing_existing_paths() {
+    let server = start().await;
+    server.ready_room().await;
+    let room = server.tmp.path().join("root/rooms/fix-login");
+    let tree = room.join("frontend");
+    let create = |dir: PathBuf, name: &'static str, kind: &'static str| {
+        server.post(
+            "/files/entry",
+            json!({ "dir": dir, "name": name, "kind": kind }),
+        )
+    };
+
+    let (status, body) = create(tree.clone(), "new folder", "dir").await;
+    assert_eq!(status, 201, "{body}");
+    let folder = tree.join("new folder");
+    assert!(folder.is_dir());
+    let (status, body) = create(folder.clone(), "notes.md", "file").await;
+    assert_eq!(status, 201, "{body}");
+    let file = folder.join("notes.md");
+    assert_eq!(body["path"], json!(file));
+    assert!(fs::read(&file).unwrap().is_empty());
+
+    fs::write(&file, "keep this").unwrap();
+    assert_eq!(create(folder.clone(), "notes.md", "file").await.0, 409);
+    assert_eq!(create(folder, "notes.md", "dir").await.0, 409);
+    assert_eq!(fs::read_to_string(file).unwrap(), "keep this");
+
+    assert_eq!(create(room, "outside.txt", "file").await.0, 403);
+    assert_eq!(create(tree.clone(), ".git", "dir").await.0, 403);
+    assert_eq!(create(tree.clone(), "nested/file", "file").await.0, 422);
+    assert!(!tree.join("nested").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_file_explorer_uploads_and_downloads_files() {
     let server = start().await;
     server.ready_room().await;

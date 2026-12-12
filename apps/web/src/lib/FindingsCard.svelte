@@ -136,45 +136,48 @@
       <code>atreon finding add</code>.
     </p>
   {:else}
-    <table>
-      <thead>
-        <tr><th>Severity</th><th>Type</th><th>Repository</th><th>Title</th><th>Origin</th><th>Status</th></tr>
-      </thead>
-      <tbody>
-        {#each findings.findings as f (f.id)}
-          <tr>
-            <td><span class="badge {f.severity}">{f.severity}</span></td>
-            <td>{f.type}</td>
-            <td>{f.repository}</td>
-            <td>
-              <button class="link" onclick={() => (open = open === f.id ? null : f.id)}>
-                {f.title}
-              </button>
-              {#if open === f.id}
-                <div class="detail">
-                  <p class="pre">{f.description}</p>
-                  {#if f.location}<p><span class="muted">Location:</span> <code>{f.location}</code></p>{/if}
-                  {#if f.action}<p class="muted">Suggested action:</p><p class="pre">{f.action}</p>{/if}
-                  <p class="muted mono">
-                    {f.id} · {new Date(f.created_at).toLocaleString()}
-                  </p>
-                </div>
-              {/if}
-            </td>
-            <td>{f.origin}</td>
-            <td>
-              <select
-                value={f.status}
-                disabled={busy}
-                onchange={(e) => setStatus(f.id, e.currentTarget.value as FindingStatus)}
-              >
-                {#each FINDING_STATUSES as s (s)}<option value={s}>{s}</option>{/each}
-              </select>
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling) -->
+    <div class="table-scroll" role="region" aria-label="Findings table" tabindex="0">
+      <table>
+        <thead>
+          <tr><th>Severity</th><th>Type</th><th>Repository</th><th>Title</th><th>Origin</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {#each findings.findings as f (f.id)}
+            <tr>
+              <td><span class="badge {f.severity}">{f.severity}</span></td>
+              <td>{f.type}</td>
+              <td>{f.repository}</td>
+              <td>
+                <button class="link" onclick={() => (open = open === f.id ? null : f.id)}>
+                  {f.title}
+                </button>
+                {#if open === f.id}
+                  <div class="detail">
+                    <p class="pre">{f.description}</p>
+                    {#if f.location}<p><span class="muted">Location:</span> <code>{f.location}</code></p>{/if}
+                    {#if f.action}<p class="muted">Suggested action:</p><p class="pre">{f.action}</p>{/if}
+                    <p class="muted mono">
+                      {f.id} · {new Date(f.created_at).toLocaleString()}
+                    </p>
+                  </div>
+                {/if}
+              </td>
+              <td>{f.origin}</td>
+              <td>
+                <select
+                  value={f.status}
+                  disabled={busy}
+                  onchange={(e) => setStatus(f.id, e.currentTarget.value as FindingStatus)}
+                >
+                  {#each FINDING_STATUSES as s (s)}<option value={s}>{s}</option>{/each}
+                </select>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
     {#if findings.invalid.length > 0}
       <h3 class="error">Invalid files</h3>
       <p class="muted">

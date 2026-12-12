@@ -404,7 +404,7 @@
             {/if}
           </div>
         {:else}
-          <TerminalView runId={id} onexit={load} ongone={load} edge={withConsole ? 'top' : 'all'} {theme} />
+          <TerminalView runId={id} agentInput={!run.console} onexit={load} ongone={load} edge={withConsole ? 'top' : 'all'} {theme} />
         {/if}
         </div>
       </div>

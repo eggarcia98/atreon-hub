@@ -156,38 +156,41 @@
     {#if skills.skills.length === 0}
       <p class="panel-body muted">{loading ? 'Loading…' : 'No skills yet. Add one to share instructions with every agent that reads it.'}</p>
     {:else}
-      <table>
-        <thead>
-          <tr><th>Name</th><th>Agents</th><th>Description</th><th>Location</th><th></th></tr>
-        </thead>
-        <tbody>
-          {#each shown as s (s.name)}
-            <tr>
-              <td class="name">{s.name}</td>
-              <td class="icons">
-                {#each s.tools as tool (tool)}<AgentIcon {tool} size={16} />{/each}
-              </td>
-              <td class="desc">
-                {s.description ?? ''}
-                {#each s.problems as p, i (i)}<div class="warn-text small">{p}</div>{/each}
-              </td>
-              <td class="mono where">
-                {#each s.locations as l (l)}<div>{l}</div>{/each}
-              </td>
-              <td class="actions">
-                <button class="icon" title="Edit {s.name}" aria-label="Edit {s.name}" onclick={() => (editing = s.name)}>
-                  <Icon name="pencil" />
-                </button>
-                <button class="icon danger" title="Delete {s.name}" aria-label="Delete {s.name}" onclick={() => (deleting = s.name)}>
-                  <Icon name="trash" />
-                </button>
-              </td>
-            </tr>
-          {:else}
-            <tr><td colspan="5" class="muted">No skill matches.</td></tr>
-          {/each}
-        </tbody>
-      </table>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling) -->
+      <div class="table-scroll" role="region" aria-label="Skills table" tabindex="0">
+        <table>
+          <thead>
+            <tr><th>Name</th><th>Agents</th><th>Description</th><th>Location</th><th></th></tr>
+          </thead>
+          <tbody>
+            {#each shown as s (s.name)}
+              <tr>
+                <td class="name">{s.name}</td>
+                <td class="icons">
+                  {#each s.tools as tool (tool)}<AgentIcon {tool} size={16} />{/each}
+                </td>
+                <td class="desc">
+                  {s.description ?? ''}
+                  {#each s.problems as p, i (i)}<div class="warn-text small">{p}</div>{/each}
+                </td>
+                <td class="mono where">
+                  {#each s.locations as l (l)}<div>{l}</div>{/each}
+                </td>
+                <td class="actions">
+                  <button class="icon" title="Edit {s.name}" aria-label="Edit {s.name}" onclick={() => (editing = s.name)}>
+                    <Icon name="pencil" />
+                  </button>
+                  <button class="icon danger" title="Delete {s.name}" aria-label="Delete {s.name}" onclick={() => (deleting = s.name)}>
+                    <Icon name="trash" />
+                  </button>
+                </td>
+              </tr>
+            {:else}
+              <tr><td colspan="5" class="muted">No skill matches.</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
     {/if}
   </div>
 </div>
@@ -330,12 +333,17 @@
 
   .tools {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .filter {
     flex-direction: row;
+    min-width: 0;
+    max-width: 100%;
     align-items: center;
     gap: 6px;
     height: 26px;
@@ -355,6 +363,7 @@
     height: 24px;
     padding: 0;
     width: 150px;
+    min-width: 0;
     box-shadow: none;
   }
 
@@ -364,7 +373,6 @@
 
   .name {
     font-weight: 500;
-    white-space: nowrap;
   }
 
   .icons {

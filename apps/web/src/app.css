@@ -350,6 +350,16 @@ fieldset {
 
 /* ----- tables -------------------------------------------------------------- */
 
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: inherit;
+}
+
+.table-scroll td {
+  overflow-wrap: anywhere;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -531,11 +541,12 @@ tr:last-child td {
 .page {
   max-width: 1040px;
   margin: 0 auto;
-  padding: 24px 32px 36px;
+  padding: 24px clamp(12px, 4%, 32px) 36px;
 }
 
 .page-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
@@ -551,6 +562,7 @@ tr:last-child td {
 
 .page-head .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -563,6 +575,7 @@ tr:last-child td {
 
 .panel-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;

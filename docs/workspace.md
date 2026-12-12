@@ -39,6 +39,7 @@ Useful keys:
 
 | Action | Keys |
 |---|---|
+| Insert a newline in the agent prompt | Cmd+Enter (macOS), Ctrl+Enter (Windows and Linux) |
 | Copy the selection | Cmd+C (macOS), Ctrl+C or Ctrl+Shift+C (elsewhere) |
 | Select text in agents that use the mouse | Option-drag (macOS), Shift-drag (elsewhere) |
 | Close the current tab | Alt+W / Option+W (also Cmd+W in the browser on macOS, Ctrl+Shift+W elsewhere) |
@@ -59,6 +60,8 @@ Open a file to review it side by side or inline. You can accept or reject whole 
 ## Explorer and Files
 
 The explorer panel shows the room's folder. Files you open there appear as tabs in place of the terminal, which stays connected underneath.
+
+To create something, click a folder in a worktree and choose **New file** or **New folder**. With no folder selected, Explorer uses the first worktree. Enter a name and click **Create**. New files open in an editor tab.
 
 The **Files** page is a full file browser of the rooms and the agents' configuration folders. In it you can:
 
