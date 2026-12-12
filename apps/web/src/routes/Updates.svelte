@@ -7,6 +7,7 @@
     api,
     errorMessage,
     type UpdateCheck,
+    type UpdateCommit,
     type UpdateJob,
     type UpdateJobState,
     type UpdateStatus,
@@ -44,6 +45,26 @@
 
   const short = (c: string | null | undefined) => (c ? c.slice(0, 8) : 'unknown');
   const when = (iso: string) => new Date(iso).toLocaleString();
+
+  type Role = 'target' | 'new' | 'failed' | 'current';
+  /** The commit that the last update failed to install, if any. */
+  const failedTarget = $derived(job?.state === 'failed' ? job.target : null);
+  /** Rows of the commit list: what is new, then where this instance stands. */
+  const rows = $derived.by(() => {
+    if (!check) return [];
+    const list: { c: UpdateCommit; role: Role }[] = check.commits.map((c) => ({
+      c,
+      role: c.commit === failedTarget ? 'failed' : c.commit === check!.target ? 'target' : 'new',
+    }));
+    if (check.current) list.push({ c: check.current, role: 'current' });
+    return list;
+  });
+  const ROLES: Record<Role, { label: string; badge: string } | null> = {
+    target: { label: 'update to', badge: '' },
+    new: null,
+    failed: { label: 'failed last time', badge: 'bad' },
+    current: { label: 'running', badge: 'ok' },
+  };
 
   async function loadStatus() {
     try {
@@ -253,17 +274,24 @@ branch = "main"</pre>
                 {/if}
               </p>
               <ul class="commits">
-                {#each check.commits as c (c.commit)}
-                  <li>
+                {#each rows as { c, role } (c.commit)}
+                  {#if role === 'current' && check.ahead !== null && check.ahead > check.commits.length}
+                    <li class="gap">…and {check.ahead - check.commits.length} more</li>
+                  {/if}
+                  <li class={role}>
                     <span class="mono">{short(c.commit)}</span>
-                    <span class="subject">{c.subject}</span>
+                    <span class="subject">
+                      {c.subject}
+                      {#if ROLES[role]}
+                        <span class="badge {ROLES[role]?.badge}">
+                          {ROLES[role]?.label}{role === 'current' && status.dirty ? ', modified' : ''}
+                        </span>
+                      {/if}
+                    </span>
                     <span class="muted small">{c.author} · {when(c.date)}</span>
                   </li>
                 {/each}
               </ul>
-              {#if check.ahead !== null && check.ahead > check.commits.length}
-                <p class="hint">…and {check.ahead - check.commits.length} more.</p>
-              {/if}
               <label class="check">
                 <input type="checkbox" bind:checked={stopSessions} />
                 Stop running sessions instead of waiting for them (open tabs resume them after the restart)
@@ -364,6 +392,57 @@ branch = "main"</pre>
 
   .commits li:last-child {
     border-bottom: 0;
+  }
+
+  /* Each row's role shows in a left stripe, the badge and the text weight:
+     new commits in the accent color, the one to install in bold, a commit
+     that failed to install in red, and the running one green and dimmed. */
+  .commits li.new,
+  .commits li.target {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  .commits li.target .subject {
+    font-weight: 600;
+  }
+
+  .commits li.target .mono {
+    color: var(--accent);
+  }
+
+  .commits li.failed {
+    box-shadow: inset 3px 0 0 var(--danger);
+    background: var(--danger-soft);
+  }
+
+  .commits li.failed .subject {
+    text-decoration: line-through;
+    text-decoration-color: var(--danger);
+  }
+
+  .commits li.failed .mono {
+    color: var(--danger);
+  }
+
+  .commits li.current {
+    box-shadow: inset 3px 0 0 var(--ok);
+    background: var(--ok-soft);
+    color: var(--ink-2);
+  }
+
+  .commits li.current .mono {
+    color: var(--ok);
+  }
+
+  .commits li.gap {
+    display: block;
+    color: var(--ink-3);
+    font-style: italic;
+  }
+
+  .subject .badge {
+    margin-left: 6px;
+    vertical-align: 1px;
   }
 
   .subject {

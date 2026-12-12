@@ -492,6 +492,8 @@ export type UpdateCheck = {
   up_to_date: boolean;
   ahead: number | null;
   commits: UpdateCommit[];
+  /** The running commit, when the repository has it. */
+  current: UpdateCommit | null;
 };
 
 export class ApiError extends Error {

@@ -70,6 +70,8 @@ pub(crate) struct CheckDto {
     /// Newest first: those commits, or the latest ones on the branch when
     /// `ahead` is unknown.
     commits: Vec<CommitDto>,
+    /// The running commit, when the repository has it.
+    current: Option<CommitDto>,
 }
 
 #[derive(Deserialize)]
@@ -707,20 +709,31 @@ pub(crate) fn compare(
         ),
         None => None,
     };
-    let log = git
-        .text(
-            Some(repo),
-            &[
-                "log",
-                "--no-color",
-                &format!("--max-count={MAX_COMMITS}"),
-                "--format=%H%x1f%s%x1f%an%x1f%cI%x1e",
-                &range,
-                "--",
-            ],
-        )
-        .map_err(git_error)?;
-    let commits = log
+    let commits = log_commits(git, repo, &[&format!("--max-count={MAX_COMMITS}"), &range])?;
+    // The running commit itself, so the page can show where it stands.
+    let current = match known {
+        Some(c) => log_commits(git, repo, &["--max-count=1", c])?
+            .into_iter()
+            .next(),
+        None => None,
+    };
+    Ok(CheckDto {
+        up_to_date: running == Some(target.as_str()) || ahead == Some(0),
+        target,
+        ahead,
+        commits,
+        current,
+    })
+}
+
+/// `git log` with `args` (a count and a revision), newest first.
+fn log_commits(git: &Git, repo: &Path, args: &[&str]) -> Result<Vec<CommitDto>, ApiError> {
+    let format = "--format=%H%x1f%s%x1f%an%x1f%cI%x1e";
+    let mut argv = vec!["log", "--no-color", format];
+    argv.extend_from_slice(args);
+    argv.push("--");
+    let log = git.text(Some(repo), &argv).map_err(git_error)?;
+    Ok(log
         .split('\u{1e}')
         .filter_map(|record| {
             let mut f = record.trim_start_matches('\n').split('\u{1f}');
@@ -731,13 +744,7 @@ pub(crate) fn compare(
                 date: f.next()?.trim().to_owned(),
             })
         })
-        .collect();
-    Ok(CheckDto {
-        up_to_date: running == Some(target.as_str()) || ahead == Some(0),
-        target,
-        ahead,
-        commits,
-    })
+        .collect())
 }
 
 #[cfg(test)]
@@ -795,6 +802,7 @@ mod tests {
         assert!(!check.up_to_date);
         let subjects: Vec<_> = check.commits.iter().map(|c| c.subject.as_str()).collect();
         assert_eq!(subjects, ["third", "second"]);
+        assert_eq!(check.current.as_ref().unwrap().subject, "first");
 
         let current = compare(&git, &clone, "main", Some(&third)).unwrap();
         assert!(current.up_to_date);
@@ -803,6 +811,7 @@ mod tests {
 
         let unknown = compare(&git, &clone, "main", Some(&"0".repeat(40))).unwrap();
         assert_eq!(unknown.ahead, None);
+        assert_eq!(unknown.current, None);
         assert_eq!(unknown.commits.len(), 3);
 
         assert!(compare(&git, &clone, "missing", Some(&first)).is_err());
