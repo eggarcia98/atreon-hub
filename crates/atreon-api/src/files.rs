@@ -43,7 +43,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -254,7 +254,7 @@ pub(crate) fn split(rel: &str) -> Result<Vec<&str>, FileError> {
 // ---------------------------------------------------------------------------
 // Operations
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum EntryKind {
     Dir,
@@ -1430,6 +1430,54 @@ fn upload_target(
     }
     .join(&q.name);
     Ok((dest, shown, mode))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct CreateEntry {
+    dir: String,
+    name: String,
+    kind: EntryKind,
+}
+
+pub(crate) async fn create_entry(
+    State(state): State<AppState>,
+    Json(entry): Json<CreateEntry>,
+) -> Result<(StatusCode, Json<UploadedDto>), ApiError> {
+    blocking(&state, move |inner| {
+        if split(&entry.name)?.len() != 1 {
+            return Err(ApiError::invalid("enter a single file or folder name"));
+        }
+        let query = UploadQuery {
+            dir: entry.dir,
+            name: entry.name,
+            replace: false,
+        };
+        let (dest, shown, _) = upload_target(inner, &query)?;
+        let result = match entry.kind {
+            EntryKind::Dir => fs::DirBuilder::new().mode(0o700).create(&dest),
+            EntryKind::File => OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&dest)
+                .map(drop),
+        };
+        result.map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                FileError::Exists(format!("{} already exists in this folder", query.name))
+            } else {
+                io_error(&dest, &e)
+            }
+        })?;
+        Ok((
+            StatusCode::CREATED,
+            Json(UploadedDto {
+                path: shown.to_string_lossy().into_owned(),
+                size: 0,
+            }),
+        ))
+    })
+    .await
 }
 
 pub(crate) async fn upload(

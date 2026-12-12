@@ -23,6 +23,7 @@
     onexit,
     ongone,
     autofocus = true,
+    agentInput = false,
     edge = 'all',
     theme = 'dark',
   }: {
@@ -31,6 +32,7 @@
     /** The server no longer has the run, such as after it restarted. */
     ongone?: () => void;
     autofocus?: boolean;
+    agentInput?: boolean;
     edge?: 'all' | 'top' | 'bottom';
     theme?: TerminalTheme;
   } = $props();
@@ -97,8 +99,15 @@
 
   /** Cmd+C on macOS, Ctrl+C or Ctrl+Shift+C elsewhere, copy a selection; without one, Ctrl+C still interrupts. */
   function onKey(e: KeyboardEvent): boolean {
-    if (e.type !== 'keydown' || e.key.toLowerCase() !== 'c' || e.altKey) return true;
+    if (e.type !== 'keydown' || e.isComposing || e.altKey) return true;
     const combo = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (agentInput && combo && e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      // Use the terminal's Alt+Enter sequence for the agent's newline binding.
+      if (controller === 'me') sendInput('\x1b\r');
+      return false;
+    }
+    if (e.key.toLowerCase() !== 'c') return true;
     if (!combo || !term.hasSelection()) return true;
     e.preventDefault();
     const text = term.getSelection();
@@ -158,6 +167,10 @@
 
   function send(message: object) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+  }
+
+  function sendInput(data: string) {
+    send({ type: 'input', data: toBase64(encoder.encode(data)) });
   }
 
   /** As controller, size the remote terminal to fit this window. */
@@ -332,7 +345,7 @@
     // Captured before the terminal's own handler, so an image is not lost.
     container.addEventListener('paste', onPaste, true);
     term.onData((data) => {
-      if (controller === 'me') send({ type: 'input', data: toBase64(encoder.encode(data)) });
+      if (controller === 'me') sendInput(data);
     });
     term.onBinary((data) => {
       if (controller !== 'me') return;

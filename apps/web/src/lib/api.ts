@@ -743,6 +743,8 @@ export const api = {
   /** A folder by absolute path; `~` stands for the service user's home. */
   listDir: (path: string) =>
     request<Folder>('GET', `/files/list?${new URLSearchParams({ path })}`, undefined, QUICK_TIMEOUT_MS),
+  createFileEntry: (dir: string, name: string, kind: FileEntry['kind']) =>
+    request<{ path: string }>('POST', '/files/entry', { dir, name, kind }),
   readFile: (path: string) =>
     request<FileData>('GET', `/files/file?${new URLSearchParams({ path })}`, undefined, QUICK_TIMEOUT_MS),
   /** Fails with 409 `file_changed` when the file is no longer `version`. */

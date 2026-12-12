@@ -171,55 +171,60 @@
 
   {#if repos.length > 0}
     <div class="panel">
-      <table>
-        <thead><tr><th>Repository</th><th>Remote</th><th>Default branch</th><th>State</th><th></th></tr></thead>
-        <tbody>
-          {#each repos as repo (repo.id)}
-            <tr>
-              <td class="name">
-                <strong>{repo.id}</strong>
-                {#if repo.is_frontend}<span class="badge">Frontend</span>{/if}
-              </td>
-              <td class="mono remote" title={repo.remote_url}>{repo.remote_url}</td>
-              <td class="mono">{repo.default_base ?? ''}</td>
-              <td>
-                <StateBadge state={repo.state} />
-                {#if repo.last_error}<div class="error small">{repo.last_error}</div>{/if}
-              </td>
-              <td class="actions">
-                {#if repo.state === 'ready'}
-                  <button class="icon" disabled={busy} title="Fetch from origin" aria-label="Fetch {repo.id}" onclick={() => fetchRepo(repo)}>
-                    <Icon name="download" />
-                  </button>
-                {:else if repo.state === 'clone_failed'}
-                  <button class="small" disabled={busy} onclick={() => startRetry(repo)}>Retry…</button>
-                {/if}
-                {#if repo.state !== 'cloning'}
-                  <button class="icon danger" disabled={busy} title="Remove from the catalog" aria-label="Remove {repo.id}" onclick={() => remove(repo)}>
-                    <Icon name="trash" />
-                  </button>
-                {/if}
-              </td>
-            </tr>
-            {#if retrying === repo.id}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling) -->
+      <div class="table-scroll" role="region" aria-label="Repositories table" tabindex="0">
+        <table>
+          <thead><tr><th>Repository</th><th>Remote</th><th>Default branch</th><th>State</th><th></th></tr></thead>
+          <tbody>
+            {#each repos as repo (repo.id)}
               <tr>
-                <td colspan="5">
-                  <div class="fields">
-                    <label class="url">
-                      Remote URL, or another address for it (for example SSH)
-                      <input bind:value={retryUrl} required />
-                    </label>
-                    <button class="primary" disabled={busy || !retryUrl.trim()} onclick={() => retry(repo)}>
-                      {busy ? 'Cloning…' : 'Clone again'}
-                    </button>
-                    <button disabled={busy} onclick={() => (retrying = null)}>Cancel</button>
+                <td class="name">
+                  <strong>{repo.id}</strong>
+                  {#if repo.is_frontend}<span class="badge">Frontend</span>{/if}
+                </td>
+                <td class="mono remote" title={repo.remote_url}>{repo.remote_url}</td>
+                <td class="mono">{repo.default_base ?? ''}</td>
+                <td>
+                  <StateBadge state={repo.state} />
+                  {#if repo.last_error}<div class="error small">{repo.last_error}</div>{/if}
+                </td>
+                <td>
+                  <div class="repo-actions">
+                    {#if repo.state === 'ready'}
+                      <button class="icon" disabled={busy} title="Fetch from origin" aria-label="Fetch {repo.id}" onclick={() => fetchRepo(repo)}>
+                        <Icon name="download" />
+                      </button>
+                    {:else if repo.state === 'clone_failed'}
+                      <button class="small" disabled={busy} onclick={() => startRetry(repo)}>Retry…</button>
+                    {/if}
+                    {#if repo.state !== 'cloning'}
+                      <button class="icon danger" disabled={busy} title="Remove from the catalog" aria-label="Remove {repo.id}" onclick={() => remove(repo)}>
+                        <Icon name="trash" />
+                      </button>
+                    {/if}
                   </div>
                 </td>
               </tr>
-            {/if}
-          {/each}
-        </tbody>
-      </table>
+              {#if retrying === repo.id}
+                <tr>
+                  <td colspan="5">
+                    <div class="fields">
+                      <label class="url">
+                        Remote URL, or another address for it (for example SSH)
+                        <input bind:value={retryUrl} required />
+                      </label>
+                      <button class="primary" disabled={busy || !retryUrl.trim()} onclick={() => retry(repo)}>
+                        {busy ? 'Cloning…' : 'Clone again'}
+                      </button>
+                      <button disabled={busy} onclick={() => (retrying = null)}>Cancel</button>
+                    </div>
+                  </td>
+                </tr>
+              {/if}
+            {/each}
+          </tbody>
+        </table>
+      </div>
     </div>
   {/if}
 </div>
@@ -234,7 +239,7 @@
 
   .url {
     flex: 1;
-    min-width: 280px;
+    min-width: min(280px, 100%);
   }
 
   .clone label.check {
@@ -251,10 +256,6 @@
     vertical-align: middle;
   }
 
-  .name {
-    white-space: nowrap;
-  }
-
   .name .badge {
     margin-left: 6px;
   }
@@ -262,13 +263,11 @@
   .remote {
     color: var(--ink-2);
     max-width: 320px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
-  .actions {
+  .repo-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
     justify-content: flex-end;
     padding-top: 5px;
