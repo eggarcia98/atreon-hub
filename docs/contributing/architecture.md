@@ -16,6 +16,7 @@ One binary, `atreon`. Its `serve` command runs everything in one process: the HT
 | `crates/atreon-runtime` | Supervisor: PTYs, process groups, `vt100` screen state, control lease, output logs |
 | `crates/atreon-adapters` | Launch rules per agent: argument vectors, anchor, extra directories, native session IDs, tested versions |
 | `crates/atreon-azure` | Azure DevOps Boards client |
+| `crates/atreon-update` | Update from the web UI: build a commit, stage, swap, roll back; `job.json` |
 | `crates/atreon-api` | Axum routes (`routes.rs`), token auth, terminal protocol (`terminal.rs`), files, changes, room docs site (`docs/`) |
 | `apps/atreon` | CLI entry point, installer, upgrade |
 | `apps/web` | Svelte 5 UI with xterm.js and CodeMirror; design tokens in `src/app.css` |
@@ -83,6 +84,12 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
   The only `unsafe` block in the workspace is in `atreon-runtime/src/pty.rs`.
 - **Attach.** A client gets a screen snapshot, then live output with no gap. One client controls input and size at a time. A slow client is disconnected rather than silently skipping output.
 - **Restart.** Unfinished runs become `interrupted` on startup. The server reruns nothing. The web UI resumes an interrupted session from an open tab, once, using an idempotency key derived from the interrupted run.
+
+## Updates from the web UI
+
+- **No new privileges.** The binary and web UI live in the instance user's home, so the server builds, stages and swaps them as that user. It then exits with code 75, which the unit lists in `SuccessExitStatus=` and `RestartForceExitStatus=`.
+- **Job record.** The job lives in `~/.local/state/atreon/<instance>/update/job.json` (atomic, 0600), not SQLite: the rollback unit runs the previous binary while the server is down. A new server settles the job only after it has bound its port.
+- **Rollback.** `OnFailure=` starts `atreon-rollback@<instance>`. As root it runs only `runuser` and `systemctl`; the previous binary, as the instance user, acts only when `job.json` is still `restarting`. The database is restored from the pre-update backup only if the new version migrated it. The replaced version is kept as the staged files, never deleted.
 
 ## Adapters
 

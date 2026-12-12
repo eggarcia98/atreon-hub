@@ -29,6 +29,41 @@ atreon --config ~/.config/atreon/prod.toml instance check        # validate with
 sudo systemctl edit atreon@prod                                   # add environment variables or PATH entries
 ```
 
+## Update from the web UI
+
+The **Updates** page builds the latest commit of a source branch on the server and installs it, with no command line. It is meant for an instance whose Atreon Hub source is in its own repository catalog, such as the one you develop Atreon with.
+
+**Turn it on once:**
+
+1. Clone the Atreon Hub repository into the catalog (Repositories page), for example as `atreon-hub`.
+2. Add this to the instance configuration (`~/.config/atreon/prod.toml`):
+
+   ```toml
+   [update]
+   repository = "atreon-hub"   # catalog repository ID
+   branch = "main"             # branch of origin to build (default: main)
+   ```
+
+3. Upgrade one last time from the command line (next section). This installs the service settings the button needs: systemd restarts the server when it exits with code 75 after an update, and a rollback unit runs if the new version fails to start.
+
+**Update:** open **Updates**, click **Check now**, review the new commits, then click **Update**. The server then:
+
+1. exports the commit with `git archive` into `~/.local/state/atreon/<instance>/update/src` (your checkout is only fetched, never changed);
+2. builds it with `cargo build --release --locked`, `pnpm install --frozen-lockfile` and `pnpm web:build` (the Cargo target folder is kept, so later builds are faster), and checks that the new binary reports that commit;
+3. waits until no agent session or console runs, or stops them if you click **Stop sessions and update** (open tabs resume them after the restart);
+4. backs up the database and configuration to `backups/<time>-update`;
+5. puts the new binary and web UI in place, keeping the old ones as `atreon.prev` and `atreon-web.prev`, and restarts.
+
+Open pages load the new UI by themselves. The build log is shown live; **Cancel** works until installing starts.
+
+**If something goes wrong:**
+
+- A failed build changes nothing that is installed.
+- If the new version fails to start four times in two minutes, the rollback unit puts the previous binary and web UI back and starts it. If the new version had already changed the database, it is restored from the backup taken just before the update; it never served a request, so nothing is lost.
+- **Roll back** on the Updates page puts the previous version back on demand. It stops running sessions first.
+
+The button needs the instance to run as its systemd service, with the binary and web UI at the paths `atreon install` uses; the page says why when it is unavailable. Cargo and pnpm must be in the service's `PATH` (the default `PATH` covers `~/.cargo/bin` and `~/.local/share/pnpm/bin`). The service user runs the build, so it must be allowed to download crates and packages.
+
 ## Upgrade
 
 Build the new version, then:
@@ -42,7 +77,7 @@ The upgrade does three things:
 
 1. It refuses to run while any agent or console is running.
 2. It takes a backup.
-3. It replaces the binary and the web UI, keeping the old ones as `atreon.prev` and `atreon-web.prev`, and restarts the service.
+3. It replaces the binary and the web UI, keeping the old ones as `atreon.prev` and `atreon-web.prev`, refreshes the systemd unit files, and restarts the service.
 
 Database changes are applied on start, and open browser windows load the new UI by themselves.
 
