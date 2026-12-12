@@ -39,7 +39,8 @@ Useful keys:
 
 | Action | Keys |
 |---|---|
-| Insert a newline in the agent prompt | Cmd+Enter (macOS), Ctrl+Enter (Windows and Linux) |
+| Insert a newline in the agent prompt | Shift+Enter |
+| Move to the start or end of the terminal input line | Cmd+Left / Cmd+Right (macOS), Home / End (Windows and Linux) |
 | Copy the selection | Cmd+C (macOS), Ctrl+C or Ctrl+Shift+C (elsewhere) |
 | Select text in agents that use the mouse | Option-drag (macOS), Shift-drag (elsewhere) |
 | Close the current tab | Alt+W / Option+W (also Cmd+W in the browser on macOS, Ctrl+Shift+W elsewhere) |
