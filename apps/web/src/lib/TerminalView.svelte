@@ -97,16 +97,23 @@
     setTimeout(() => (copiedNote = false), 1200);
   }
 
-  /** Cmd+C on macOS, Ctrl+C or Ctrl+Shift+C elsewhere, copy a selection; without one, Ctrl+C still interrupts. */
   function onKey(e: KeyboardEvent): boolean {
     if (e.type !== 'keydown' || e.isComposing || e.altKey) return true;
     const combo = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (agentInput && combo && e.key === 'Enter' && !e.shiftKey) {
+    if (agentInput && e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       // Use the terminal's Alt+Enter sequence for the agent's newline binding.
-      if (controller === 'me') sendInput('\x1b\r');
+      term.input('\x1b\r', true);
       return false;
     }
+    if (mac && combo && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      // Match xterm's Home and End keys in either cursor mode.
+      const prefix = term.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[';
+      term.input(prefix + (e.key === 'ArrowLeft' ? 'H' : 'F'), true);
+      return false;
+    }
+    // Copy a selection with the client shortcut. Without one, Ctrl+C can interrupt.
     if (e.key.toLowerCase() !== 'c') return true;
     if (!combo || !term.hasSelection()) return true;
     e.preventDefault();
