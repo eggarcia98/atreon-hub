@@ -85,12 +85,13 @@
     return [...new Set(t.members.flatMap((m) => (m.branch ? [m.branch] : [])))];
   }
 
-  const places: { kind: 'home' | 'repositories' | 'files' | 'agents' | 'integrations'; label: string; icon: IconName; path: string }[] = [
+  const places: { kind: 'home' | 'repositories' | 'files' | 'agents' | 'integrations' | 'updates'; label: string; icon: IconName; path: string }[] = [
     { kind: 'home', label: 'Overview', icon: 'home', path: '/' },
     { kind: 'repositories', label: 'Repositories', icon: 'repos', path: '/repositories' },
     { kind: 'files', label: 'Files', icon: 'files', path: '/files' },
     { kind: 'agents', label: 'Agents', icon: 'agents', path: '/agents' },
     { kind: 'integrations', label: 'Integrations', icon: 'plug', path: '/integrations' },
+    { kind: 'updates', label: 'Updates', icon: 'download', path: '/updates' },
   ];
 
   const matches = $derived.by(() => {

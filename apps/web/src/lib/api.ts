@@ -449,6 +449,51 @@ function currentToken(): string {
   return memoryToken ?? getToken() ?? '';
 }
 
+/** The web UI's Update button (developer channel); see `routes/Updates.svelte`. */
+export type UpdateJobState =
+  | 'building'
+  | 'waiting'
+  | 'installing'
+  | 'restarting'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled';
+
+export type UpdateJob = {
+  id: string;
+  repository: string;
+  branch: string;
+  target: string;
+  from: string | null;
+  state: UpdateJobState;
+  stop_sessions: boolean;
+  error: string | null;
+  backup: string | null;
+  started_at: string;
+  updated_at: string;
+};
+
+export type UpdateStatus = {
+  version: string;
+  commit: string | null;
+  dirty: boolean;
+  channel: 'developer' | 'unavailable';
+  reason: string | null;
+  repository: string | null;
+  branch: string | null;
+  job: UpdateJob | null;
+  can_roll_back: boolean;
+};
+
+export type UpdateCommit = { commit: string; subject: string; author: string; date: string };
+
+export type UpdateCheck = {
+  target: string;
+  up_to_date: boolean;
+  ahead: number | null;
+  commits: UpdateCommit[];
+};
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -493,6 +538,18 @@ async function request<T>(method: string, path: string, body?: unknown, timeoutM
 
 export const api = {
   instance: () => request<Instance>('GET', '/instance'),
+
+  updateStatus: () => request<UpdateStatus>('GET', '/system/update', undefined, QUICK_TIMEOUT_MS),
+  /** Fetches the source repository; may take a while on a slow network. */
+  checkUpdate: () => request<UpdateCheck>('POST', '/system/update/check'),
+  startUpdate: (key: string, target: string, stopSessions: boolean) =>
+    request<UpdateJob>('POST', '/system/update', { key, target, stop_sessions: stopSessions }),
+  updateStopSessions: () => request<UpdateJob>('POST', '/system/update/stop-sessions'),
+  cancelUpdate: () => request<UpdateJob>('POST', '/system/update/cancel'),
+  rollBack: (key: string, stopSessions: boolean) =>
+    request<UpdateJob>('POST', '/system/update/roll-back', { key, stop_sessions: stopSessions }),
+  updateLog: (offset: number) =>
+    request<{ text: string; offset: number }>('GET', `/system/update/log?offset=${offset}`, undefined, QUICK_TIMEOUT_MS),
 
   repositories: () => request<Repository[]>('GET', '/repositories'),
   /** `id` is optional: when blank, the server derives it from the URL. */

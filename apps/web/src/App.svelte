@@ -14,6 +14,7 @@
   import Login from './routes/Login.svelte';
   import Repositories from './routes/Repositories.svelte';
   import RunView from './routes/RunView.svelte';
+  import Updates from './routes/Updates.svelte';
   import { reloadNow, startUpdateChecks, update } from './lib/update.svelte';
 
   let instance = $state<Instance | null>(null);
@@ -80,6 +81,8 @@
           <Agents />
         {:else if ui.view.kind === 'integrations'}
           <Integrations />
+        {:else if ui.view.kind === 'updates'}
+          <Updates />
         {:else if ui.view.kind === 'files'}
           <!-- Loaded on first use: the editor is the largest part of the UI. -->
           {#await import('./routes/Files.svelte')}
