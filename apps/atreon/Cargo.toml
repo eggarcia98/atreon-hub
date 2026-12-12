@@ -19,6 +19,7 @@ atreon-findings.workspace = true
 atreon-instance.workspace = true
 atreon-runtime.workspace = true
 atreon-store.workspace = true
+atreon-update.workspace = true
 atreon-workspace.workspace = true
 anyhow.workspace = true
 clap.workspace = true

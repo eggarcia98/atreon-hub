@@ -24,13 +24,19 @@
 //! [docs]
 //! port = 7402
 //! public_url = "https://rooms.example.com"
+//!
+//! # Optional: update this instance from the web UI by building a branch
+//! # of a catalog repository that holds the Atreon Hub source.
+//! [update]
+//! repository = "atreon-hub"
+//! branch = "main"
 //! ```
 
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use atreon_core::{InstanceId, InstanceName};
+use atreon_core::{InstanceId, InstanceName, RepoId};
 use serde::{Deserialize, Serialize};
 
 use crate::InstanceError;
@@ -50,6 +56,39 @@ pub struct Config {
     /// The room docs site; off when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<DocsSection>,
+    /// Updating from the web UI by building a source branch; off when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<UpdateSection>,
+}
+
+/// Where the web UI's Update button builds this instance from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSection {
+    /// Catalog repository with the Atreon Hub source.
+    pub repository: RepoId,
+    /// Branch of `origin` to build.
+    #[serde(default = "default_update_branch")]
+    pub branch: String,
+}
+
+fn default_update_branch() -> String {
+    "main".to_owned()
+}
+
+/// A conservative branch name check; Git checks it again before use.
+fn valid_branch(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with(['-', '/', '.'])
+        && !name.ends_with(['/', '.'])
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.ends_with(".lock")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
 }
 
 /// The read-only room docs site.
@@ -176,6 +215,7 @@ impl Config {
                 token: ApiToken::generate()?,
             },
             docs: None,
+            update: None,
         })
     }
 
@@ -209,6 +249,14 @@ impl Config {
                     return Err("docs.public_url must be an http(s) URL".into());
                 }
             }
+        }
+        if let Some(update) = &self.update
+            && !valid_branch(&update.branch)
+        {
+            return Err(format!(
+                "update.branch is not a usable branch name: {:?}",
+                update.branch
+            ));
         }
         self.auth.token.validate()
     }
@@ -330,6 +378,27 @@ mod tests {
         });
         assert!(c.validate().is_ok());
         assert_eq!(c.docs.unwrap().url(), "https://rooms.example.com");
+    }
+
+    #[test]
+    fn update_section_defaults_and_checks() {
+        let base = toml::to_string_pretty(&sample()).unwrap();
+        let c: Config =
+            toml::from_str(&format!("{base}\n[update]\nrepository = \"atreon-hub\"\n")).unwrap();
+        let update = c.update.as_ref().unwrap();
+        assert_eq!(update.repository.as_str(), "atreon-hub");
+        assert_eq!(update.branch, "main");
+        assert!(c.validate().is_ok());
+
+        for bad in ["-x", "a..b", "a b", "a/", "x.lock", "", "a;b"] {
+            let mut c = c.clone();
+            c.update.as_mut().unwrap().branch = bad.to_owned();
+            assert!(c.validate().is_err(), "{bad:?}");
+        }
+        assert!(
+            toml::from_str::<Config>(&format!("{base}\n[update]\nrepository = \"Bad Id\"\n"))
+                .is_err()
+        );
     }
 
     #[test]

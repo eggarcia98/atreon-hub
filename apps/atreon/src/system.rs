@@ -16,7 +16,14 @@
 //! <h>/.local/state/atreon/<i>/backups/   backups
 //! /etc/systemd/system/atreon@.service                    shared template
 //! /etc/systemd/system/atreon@<i>.service.d/10-instance.conf  user and paths
+//! /etc/systemd/system/atreon-rollback@.service           rollback template
+//! /etc/systemd/system/atreon-rollback@<i>.service.d/10-instance.conf
 //! ```
+//!
+//! The rollback unit runs when the instance fails to start repeatedly
+//! (`OnFailure=`). It puts back the previous version only when an update
+//! from the web UI is the cause (see `atreon update roll-back-failed`), as
+//! the instance user; as root it runs only `runuser` and `systemctl`.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -136,12 +143,16 @@ pub(crate) struct Layout {
     pub bin_new: PathBuf,
     pub web: PathBuf,
     pub web_prev: PathBuf,
+    pub web_new: PathBuf,
     pub config: PathBuf,
     pub root: PathBuf,
     pub state: PathBuf,
     pub template: PathBuf,
     pub dropin_dir: PathBuf,
     pub dropin: PathBuf,
+    pub rollback_template: PathBuf,
+    pub rollback_dropin_dir: PathBuf,
+    pub rollback_dropin: PathBuf,
 }
 
 impl Layout {
@@ -150,18 +161,23 @@ impl Layout {
         let bin_dir = home.join(".local/bin");
         let share = home.join(".local/share");
         let dropin_dir = systemd_dir.join(format!("atreon@{i}.service.d"));
+        let rollback_dropin_dir = systemd_dir.join(format!("atreon-rollback@{i}.service.d"));
         Self {
             bin: bin_dir.join("atreon"),
             bin_prev: bin_dir.join("atreon.prev"),
             bin_new: bin_dir.join("atreon.new"),
             web: share.join("atreon-web"),
             web_prev: share.join("atreon-web.prev"),
+            web_new: share.join("atreon-web.new"),
             config: home.join(".config/atreon").join(format!("{i}.toml")),
             root: share.join("atreon").join(i),
             state: home.join(".local/state/atreon").join(i),
             template: systemd_dir.join("atreon@.service"),
             dropin: dropin_dir.join("10-instance.conf"),
             dropin_dir,
+            rollback_template: systemd_dir.join("atreon-rollback@.service"),
+            rollback_dropin: rollback_dropin_dir.join("10-instance.conf"),
+            rollback_dropin_dir,
         }
     }
 }
@@ -173,16 +189,90 @@ pub(crate) fn render_template() -> String {
      [Unit]\n\
      Description=Atreon Hub instance %i\n\
      After=network.target\n\
+     # Four failed starts in two minutes: give up, and let the rollback\n\
+     # unit undo an update from the web UI if that is the cause.\n\
+     StartLimitIntervalSec=120\n\
+     StartLimitBurst=4\n\
+     OnFailure=atreon-rollback@%i.service\n\
      \n\
      [Service]\n\
      Type=simple\n\
      Restart=on-failure\n\
      RestartSec=5\n\
      TimeoutStopSec=30\n\
+     # The server exits with 75 after installing an update: start it again.\n\
+     SuccessExitStatus=75\n\
+     RestartForceExitStatus=75\n\
      \n\
      [Install]\n\
      WantedBy=multi-user.target\n"
         .to_owned()
+}
+
+/// The shared rollback template; the command comes from its drop-in.
+pub(crate) fn render_rollback_template() -> String {
+    "# Managed by `atreon install`. Started by atreon@%i.service when it fails;\n\
+     # the command lives in atreon-rollback@<instance>.service.d/10-instance.conf.\n\
+     [Unit]\n\
+     Description=Roll back a failed update of Atreon Hub instance %i\n\
+     \n\
+     [Service]\n\
+     Type=oneshot\n"
+        .to_owned()
+}
+
+/// Finds a system tool in the standard system folders.
+fn system_tool(name: &str) -> PathBuf {
+    ["/usr/sbin", "/usr/bin", "/sbin", "/bin"]
+        .iter()
+        .map(|dir| Path::new(dir).join(name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| Path::new("/usr/bin").join(name))
+}
+
+/// The per-instance rollback drop-in. `roll-back-failed` exits non-zero
+/// when no update caused the failure, so the instance is then not started
+/// again by this unit.
+pub(crate) fn render_rollback_dropin(
+    account: &Account,
+    layout: &Layout,
+    instance: &InstanceName,
+) -> String {
+    let systemctl = system_tool("systemctl");
+    format!(
+        "# Managed by `atreon install`.\n\
+         [Service]\n\
+         ExecStart={runuser} -u {user} -- {prev} --config {config} update roll-back-failed\n\
+         ExecStartPost={systemctl} reset-failed atreon@{instance}.service\n\
+         ExecStartPost={systemctl} start --no-block atreon@{instance}.service\n",
+        runuser = system_tool("runuser").display(),
+        user = account.name,
+        prev = layout.bin_prev.display(),
+        config = layout.config.display(),
+        systemctl = systemctl.display(),
+    )
+}
+
+/// Writes the unit files that differ; returns whether systemd must reload.
+fn unit_steps(
+    steps: &mut Vec<Step>,
+    account: &Account,
+    layout: &Layout,
+    instance: &InstanceName,
+) -> bool {
+    let l = layout;
+    let mut changed = write_if_changed(steps, &l.template, render_template());
+    if !exists(&l.dropin_dir) || !exists(&l.rollback_dropin_dir) {
+        changed = true;
+    }
+    changed |= write_if_changed(steps, &l.dropin, render_dropin(account, l));
+    changed |= write_if_changed(steps, &l.rollback_template, render_rollback_template());
+    changed |= write_if_changed(
+        steps,
+        &l.rollback_dropin,
+        render_rollback_dropin(account, l, instance),
+    );
+    changed
 }
 
 /// The per-instance drop-in: which user runs it and with which files.
@@ -386,12 +476,7 @@ pub(crate) fn plan_install(i: &InstallInputs<'_>) -> Vec<Step> {
     }
     steps.push(mkdir_private(a, &l.state.join("backups")));
 
-    let mut changed = write_if_changed(&mut steps, &l.template, render_template());
-    if !exists(&l.dropin_dir) {
-        changed = true;
-    }
-    changed |= write_if_changed(&mut steps, &l.dropin, render_dropin(a, &l));
-    if changed {
+    if unit_steps(&mut steps, a, &l, i.instance) {
         steps.push(Step::Systemctl(vec!["daemon-reload".into()]));
     }
     let unit = format!("atreon@{}", i.instance);
@@ -475,6 +560,11 @@ pub(crate) fn plan_upgrade(
             dst: l.web.clone(),
         });
     }
+    // Unit files from an older version gain the update and rollback
+    // settings the web UI's Update button relies on.
+    if unit_steps(&mut steps, a, &l, instance) {
+        steps.push(Step::Systemctl(vec!["daemon-reload".into()]));
+    }
     steps.push(Step::Systemctl(vec!["start".into(), unit.clone()]));
     steps.push(Step::Note(format!(
         "rollback: systemctl stop {unit}; restore the backup in {}; move {} back to {}; \
@@ -498,8 +588,10 @@ pub(crate) fn plan_uninstall(
         "--now".into(),
         unit,
     ])];
-    if exists(&l.dropin_dir) {
-        steps.push(Step::RemoveDir(l.dropin_dir.clone()));
+    for dir in [&l.dropin_dir, &l.rollback_dropin_dir] {
+        if exists(dir) {
+            steps.push(Step::RemoveDir(dir.clone()));
+        }
     }
     // Keep the shared template while another instance still uses it.
     let others = fs::read_dir(systemd_dir)
@@ -512,8 +604,12 @@ pub(crate) fn plan_uninstall(
             })
         })
         .unwrap_or(false);
-    if !others && exists(&l.template) {
-        steps.push(Step::RemoveFile(l.template.clone()));
+    if !others {
+        for file in [&l.template, &l.rollback_template] {
+            if exists(file) {
+                steps.push(Step::RemoveFile(file.clone()));
+            }
+        }
     }
     steps.push(Step::Systemctl(vec!["daemon-reload".into()]));
     for file in [&l.bin, &l.bin_prev, &l.bin_new] {
@@ -521,7 +617,7 @@ pub(crate) fn plan_uninstall(
             steps.push(Step::RemoveFile(file.clone()));
         }
     }
-    for dir in [&l.web, &l.web_prev] {
+    for dir in [&l.web, &l.web_prev, &l.web_new] {
         if exists(dir) {
             steps.push(Step::RemoveDir(dir.clone()));
         }
@@ -846,6 +942,35 @@ mod tests {
     }
 
     #[test]
+    fn units_restart_after_an_update_and_roll_back_a_failed_one() {
+        let t = render_template();
+        assert!(t.contains("SuccessExitStatus=75\n"));
+        assert!(t.contains("RestartForceExitStatus=75\n"));
+        assert!(t.contains("OnFailure=atreon-rollback@%i.service\n"));
+        assert!(t.contains("StartLimitBurst=4\n"));
+        assert_eq!(
+            atreon_update::RESTART_EXIT_CODE,
+            75,
+            "the unit template names the same code"
+        );
+
+        let home = PathBuf::from("/home/atreon");
+        let a = account(&home);
+        let l = Layout::new(&home, &prod(), Path::new("/etc/systemd/system"));
+        let d = render_rollback_dropin(&a, &l, &prod());
+        let exec = d
+            .lines()
+            .find(|l| l.starts_with("ExecStart="))
+            .expect("ExecStart");
+        // Root runs only runuser; the instance user runs the old binary.
+        assert!(exec.contains("runuser -u "), "{exec}");
+        assert!(exec.contains(&format!(" -- {} --config ", l.bin_prev.display())));
+        assert!(exec.ends_with(" update roll-back-failed"));
+        assert!(d.contains("reset-failed atreon@prod.service"));
+        assert!(d.contains("start --no-block atreon@prod.service"));
+    }
+
+    #[test]
     fn fresh_install_plan_and_idempotent_rerun() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
@@ -891,6 +1016,9 @@ mod tests {
         fs::write(&l.template, render_template()).unwrap();
         fs::create_dir_all(&l.dropin_dir).unwrap();
         fs::write(&l.dropin, render_dropin(&a, &l)).unwrap();
+        fs::write(&l.rollback_template, render_rollback_template()).unwrap();
+        fs::create_dir_all(&l.rollback_dropin_dir).unwrap();
+        fs::write(&l.rollback_dropin, render_rollback_dropin(&a, &l, &prod())).unwrap();
         let rerun = plan_install(&inputs);
         assert!(
             rerun

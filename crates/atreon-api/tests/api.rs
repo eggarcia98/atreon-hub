@@ -220,6 +220,9 @@ async fn start() -> Server {
             id: config.instance.id,
             version: "test".into(),
             docs_url: None,
+            commit: None,
+            dirty: false,
+            update: atreon_api::UpdateChannel::Unavailable("not in tests".into()),
         },
         tools,
     );

@@ -9,6 +9,7 @@ members = [
     "crates/atreon-instance",
     "crates/atreon-runtime",
     "crates/atreon-store",
+    "crates/atreon-update",
     "crates/atreon-workspace",
     "apps/atreon",
 ]
@@ -28,6 +29,7 @@ atreon-findings = { path = "crates/atreon-findings" }
 atreon-instance = { path = "crates/atreon-instance" }
 atreon-runtime = { path = "crates/atreon-runtime" }
 atreon-store = { path = "crates/atreon-store" }
+atreon-update = { path = "crates/atreon-update" }
 atreon-workspace = { path = "crates/atreon-workspace" }
 
 anyhow = "1.0.105"

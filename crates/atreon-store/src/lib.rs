@@ -18,7 +18,9 @@ mod runs;
 pub use catalog::{
     MemberRecord, NewMember, NewRoom, OperationId, OperationRecord, RepositoryRecord, RoomRecord,
 };
-pub use maintenance::{backup_database, unfinished_runs};
+pub use maintenance::{
+    backup_database, database_schema_version, restore_database, unfinished_runs,
+};
 pub use runs::{BeginRun, NewRun, RunEnd, RunRecord, SessionRecord};
 
 /// Ordered schema migrations. Never edit or reorder an applied entry; append

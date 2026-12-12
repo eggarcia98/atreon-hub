@@ -24,6 +24,7 @@ use crate::dto::{
 use crate::state::StateInner;
 use crate::{
     ApiError, AppState, auth, changes, files, findings, integrations, pastes, ports, terminal,
+    update,
 };
 
 /// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
@@ -32,6 +33,12 @@ const FILE_BODY_LIMIT: usize = 8 * 1024 * 1024;
 pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/instance", get(instance))
+        .route("/system/update", get(update::status).post(update::start))
+        .route("/system/update/check", post(update::check))
+        .route("/system/update/stop-sessions", post(update::stop_sessions))
+        .route("/system/update/cancel", post(update::cancel))
+        .route("/system/update/roll-back", post(update::roll_back))
+        .route("/system/update/log", get(update::log))
         .route(
             "/repositories",
             get(list_repositories).post(create_repository),

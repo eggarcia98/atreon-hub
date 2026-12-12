@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use atreon_api::{AgentCli, AppState, InstanceInfo, Tools};
+use atreon_api::{AgentCli, AppState, InstanceInfo, Tools, UpdateChannel};
 use atreon_instance::Config;
 use atreon_runtime::{RuntimeConfig, Supervisor};
 use atreon_store::Store;
@@ -143,7 +143,12 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         id: config.instance.id,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         docs_url: config.docs.as_ref().map(|d| d.url()),
+        commit: Some(env!("ATREON_COMMIT").to_owned()).filter(|c| !c.is_empty()),
+        dirty: env!("ATREON_DIRTY") == "1",
+        update: update_channel(&config, config_path, &home, web_dir.as_deref()),
     };
+    let instance_update = instance.update.clone();
+    let instance_commit = instance.commit.clone();
     let state = AppState::new(
         workspace,
         supervisor,
@@ -167,6 +172,26 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
         if web_dir.is_none() {
             eprintln!("No --web-dir given: only the API is available.");
         }
+        // Settle an update the previous process left. Only now, with the
+        // database migrated and the port bound, does it count as started.
+        if let UpdateChannel::Developer { paths, .. } = &instance_update {
+            match atreon_update::reconcile(paths, instance_commit.as_deref()) {
+                Ok(Some(job)) => match job.state {
+                    atreon_update::JobState::Succeeded => {
+                        eprintln!("Update to {} succeeded", job.target)
+                    }
+                    _ => eprintln!(
+                        "Update to {} did not finish: {}",
+                        job.target,
+                        job.error.as_deref().unwrap_or("unknown reason")
+                    ),
+                },
+                Ok(None) => {}
+                Err(e) => eprintln!("warning: could not check the last update: {e}"),
+            }
+            state.set_update_job(atreon_update::JobStore::new(paths).load().ok().flatten());
+        }
+
         if let Some(docs) = &config.docs {
             match TcpListener::bind((Ipv4Addr::LOCALHOST, docs.port)).await {
                 Ok(listener) => {
@@ -188,16 +213,85 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
             }
         }
         atreon_api::spawn_session_linker(state.clone());
-        atreon_api::serve(
+        let restart = state.clone();
+        let stop = async move {
+            tokio::select! {
+                () = shutdown_signal() => {}
+                () = restart.restart_requested() => {}
+            }
+        };
+        let server = atreon_api::serve(
             listener,
-            atreon_api::router(state, web_dir),
-            shutdown_signal(),
-        )
-        .await
-        .context("server failed")
-    })?;
-    eprintln!("Server stopped; its agents were ended.");
-    Ok(ExitCode::SUCCESS)
+            atreon_api::router(state.clone(), web_dir),
+            stop,
+        );
+        // After an update, open terminals and long requests get a few
+        // seconds to close; the restart never waits on them for long.
+        let waiting = state.clone();
+        let deadline = async move {
+            waiting.restart_requested().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        };
+        tokio::select! {
+            result = server => result.context("server failed")?,
+            () = deadline => eprintln!("Restart: closing the remaining connections."),
+        }
+        Ok::<_, anyhow::Error>(state.exit_code())
+    })?
+    .map_or_else(
+        || {
+            eprintln!("Server stopped; its agents were ended.");
+            Ok(ExitCode::SUCCESS)
+        },
+        |code| {
+            eprintln!("Server stopped to restart on the updated version; its agents were ended.");
+            Ok(ExitCode::from(code))
+        },
+    )
+}
+
+/// Whether the web UI may update this instance: it needs an `[update]`
+/// section, a systemd service to restart it, and the binary and web UI at
+/// the paths `atreon install` uses, which the update replaces.
+fn update_channel(
+    config: &Config,
+    config_path: &Path,
+    home: &Path,
+    web_dir: Option<&Path>,
+) -> UpdateChannel {
+    let Some(update) = &config.update else {
+        return UpdateChannel::Unavailable(
+            "Add an [update] section to the instance config to update from here.".into(),
+        );
+    };
+    if std::env::var_os("INVOCATION_ID").is_none() {
+        return UpdateChannel::Unavailable(
+            "The server is not running as a systemd service, so it cannot restart itself.".into(),
+        );
+    }
+    let paths = atreon_update::Paths::new(home, config.instance.name.as_str());
+    let exe = std::env::current_exe().ok();
+    if exe.as_deref() != Some(paths.bin.as_path()) {
+        return UpdateChannel::Unavailable(format!(
+            "The running binary is not {}; install it with `atreon install`.",
+            paths.bin.display()
+        ));
+    }
+    if web_dir != Some(paths.web.as_path()) {
+        return UpdateChannel::Unavailable(format!(
+            "The web UI is not served from {}.",
+            paths.web.display()
+        ));
+    }
+    let Ok(config) = config_path.canonicalize() else {
+        return UpdateChannel::Unavailable("The config path could not be resolved.".into());
+    };
+    UpdateChannel::Developer {
+        repository: update.repository.clone(),
+        branch: update.branch.clone(),
+        paths: Box::new(paths),
+        config,
+    }
 }
 
 /// Completes on Ctrl+C or SIGTERM.
