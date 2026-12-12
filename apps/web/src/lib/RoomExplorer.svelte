@@ -18,6 +18,43 @@
   let folders = $state<Record<string, Folder>>({});
   let errors = $state<Record<string, string>>({});
   let expanded = $state<Record<string, boolean>>({});
+  let selectedFolder = $state('');
+  const destination = $derived(selectedFolder || room.members.find((member) => member.state === 'created')?.path || '');
+  let creation = $state<{ dir: string; kind: 'file' | 'dir' } | null>(null);
+  let entryName = $state('');
+  let createError = $state('');
+  let creating = $state(false);
+  let nameInput: HTMLInputElement | undefined = $state();
+
+  $effect(() => {
+    if (!creating) nameInput?.focus();
+  });
+
+  function startCreation(kind: 'file' | 'dir') {
+    creation = { dir: destination, kind };
+    entryName = '';
+    createError = '';
+    nameInput?.focus();
+  }
+
+  async function createEntry(event: SubmitEvent) {
+    event.preventDefault();
+    if (!creation || creating || !entryName.trim()) return;
+    const { dir, kind } = creation;
+    creating = true;
+    createError = '';
+    try {
+      const { path } = await api.createFileEntry(dir, entryName, kind);
+      creation = null;
+      expanded[dir] = true;
+      await load(dir);
+      if (kind === 'file') openFile(room.id, path);
+    } catch (e) {
+      createError = errorMessage(e);
+    } finally {
+      creating = false;
+    }
+  }
 
   async function load(path: string) {
     try {
@@ -29,6 +66,7 @@
   }
 
   function toggle(path: string) {
+    selectedFolder = path;
     expanded[path] = !expanded[path];
     if (expanded[path] && !folders[path]) void load(path);
   }
@@ -80,7 +118,7 @@
     {#each folders[path].entries as e (e.name)}
       {@const child = `${path}/${e.name}`}
       {#if e.kind === 'dir'}
-        <button class="node" style:padding-left="{depth * 14 + 6}px" onclick={() => toggle(child)} title={child}>
+        <button class="node" class:current={destination === child} aria-expanded={!!expanded[child]} style:padding-left="{depth * 14 + 6}px" onclick={() => toggle(child)} title={child}>
           <Icon name={expanded[child] ? 'chevron-down' : 'chevron-right'} size={12} />
           <Icon name="folder" size={14} />
           <span class="name">{e.label ?? e.name}</span>
@@ -161,6 +199,30 @@
       <Icon name="x" size={14} />
     </button>
   </header>
+  {#if roomTabs.panel.view === 'files'}
+    <div class="create-actions">
+      <button class="small" disabled={creating || !destination || folders[destination]?.writable === false} onclick={() => startCreation('file')}>
+        <Icon name="plus" size={12} />New file
+      </button>
+      <button class="small" disabled={creating || !destination || folders[destination]?.writable === false} onclick={() => startCreation('dir')}>
+        <Icon name="plus" size={12} />New folder
+      </button>
+    </div>
+    {#if creation}
+      <form class="create-entry" onsubmit={createEntry}>
+        <label>
+          {creation.kind === 'file' ? 'File name' : 'Folder name'}
+          <input bind:this={nameInput} bind:value={entryName} required disabled={creating} />
+        </label>
+        <p class="muted">In {creation.dir.slice(root.length + 1)}</p>
+        {#if createError}<p class="error" role="alert">{createError}</p>{/if}
+        <div class="create-actions">
+          <button class="primary small" disabled={creating || !entryName.trim()}>Create</button>
+          <button class="small" type="button" disabled={creating} onclick={() => (creation = null)}>Cancel</button>
+        </div>
+      </form>
+    {/if}
+  {/if}
   <div class="nodes">
     {#if roomTabs.panel.view === 'changes'}
       <ChangesPanel {room} />
@@ -220,8 +282,9 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    height: 38px;
-    padding: 0 6px 0 12px;
+    flex-wrap: wrap;
+    min-height: 38px;
+    padding: 4px 6px 4px 12px;
     border-bottom: 1px solid var(--line);
     flex-shrink: 0;
   }
@@ -260,6 +323,22 @@
     flex: 1;
     overflow: auto;
     padding: 4px 0;
+  }
+
+  .create-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .explorer > .create-actions,
+  .create-entry {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .create-entry {
+    overflow-wrap: anywhere;
   }
 
   .node {
