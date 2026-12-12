@@ -27,6 +27,7 @@ mod routes;
 mod sessions;
 mod state;
 mod terminal;
+mod update;
 
 use std::future::Future;
 use std::io;
@@ -37,7 +38,7 @@ use tokio::net::TcpListener;
 
 pub use error::ApiError;
 pub use sessions::spawn_session_linker;
-pub use state::{AgentCli, AppState, InstanceInfo, Tools};
+pub use state::{AgentCli, AppState, InstanceInfo, Tools, UpdateChannel};
 
 /// Builds the router: API routes plus the static UI (or a placeholder).
 pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {

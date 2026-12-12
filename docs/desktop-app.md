@@ -1,6 +1,6 @@
 # Desktop app
 
-The desktop app opens the SSH tunnel for you and gives each instance its own window. The window shows the UI the instance itself serves, so it is always the same version as the server and never needs updating with it.
+The desktop app opens the SSH tunnel for you and gives each instance its own window. The window shows the UI the instance itself serves, so it is always the same version as the server and never needs updating with it. The server's **Updates** page works in the app too.
 
 > The app is in testing on macOS. It is not signed or notarized yet.
 
@@ -41,6 +41,6 @@ The first time, open the app with right-click → **Open**, or allow it in *Syst
 
 ## Limitations
 
-- macOS only so far; no Windows build, auto-update or tray icon.
+- macOS only so far; no Windows build or tray icon. The app does not update itself: rebuild it from source to update it.
 - SSH that needs a password, or a key passphrase that is not in the agent, fails with ssh's message.
 - One window per instance.

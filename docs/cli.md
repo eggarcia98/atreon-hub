@@ -18,7 +18,7 @@ Most commands need the instance's configuration file. Pass it with `--config <pa
 | `atreon azure item \| comments \| link \| unlink \| show \| refresh \| comment` | Azure DevOps work items ([Azure DevOps](azure-devops.md)) |
 | `atreon instance init \| check \| token \| active-runs` | Create, validate and inspect an instance |
 | `atreon serve` | Run the server (systemd does this for installed instances) |
-| `atreon install \| upgrade \| uninstall` | Install and maintain an instance as a service (with `sudo`) |
+| `atreon install \| upgrade \| uninstall` | Install and maintain an instance as a service (with `sudo`); `upgrade` also refreshes the unit files the web UI's Update button needs |
 | `atreon backup` | Back up the database and configuration |
 
 Example: record a finding from inside a room's worktree.

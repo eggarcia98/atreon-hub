@@ -18,6 +18,28 @@ pub struct InstanceInfo {
     pub version: String,
     /// Where readers reach the room docs site, when it is on.
     pub docs_url: Option<String>,
+    /// Source commit of the running binary (40 hex characters), if known.
+    pub commit: Option<String>,
+    /// The binary was built from a checkout with uncommitted changes.
+    pub dirty: bool,
+    /// Whether, and from where, the web UI can update this instance.
+    pub update: UpdateChannel,
+}
+
+/// How this instance can be updated from the web UI.
+#[derive(Debug, Clone)]
+pub enum UpdateChannel {
+    /// Builds `origin/<branch>` of a catalog repository (`[update]`).
+    Developer {
+        repository: atreon_core::RepoId,
+        branch: String,
+        /// The installed binary, web UI and update files.
+        paths: Box<atreon_update::Paths>,
+        /// The instance config, copied into the pre-update backup.
+        config: PathBuf,
+    },
+    /// Not available; the text says why, for the UI.
+    Unavailable(String),
 }
 
 /// How agents reach this instance's `atreon finding` command.
@@ -77,6 +99,31 @@ pub(crate) struct StateInner {
     /// agent is looked for again on each use, so one installed while the
     /// server runs is found without a restart.
     agents: Mutex<Agents>,
+    pub(crate) updater: Updater,
+}
+
+/// The update job of this process, and the restart it may ask for.
+#[derive(Default)]
+pub(crate) struct Updater {
+    /// The current or last job, as in `job.json`.
+    pub(crate) job: Mutex<Option<atreon_update::Job>>,
+    /// Stops the running build or wait.
+    pub(crate) cancel: Mutex<Option<atreon_update::Cancel>>,
+    restart: tokio::sync::Notify,
+    restarting: std::sync::atomic::AtomicBool,
+}
+
+impl Updater {
+    pub(crate) fn job(&self) -> MutexGuard<'_, Option<atreon_update::Job>> {
+        self.job.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Asks the server to exit with [`atreon_update::RESTART_EXIT_CODE`].
+    pub(crate) fn request_restart(&self) {
+        self.restarting
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.restart.notify_waiters();
+    }
 }
 
 struct Agents {
@@ -145,7 +192,37 @@ impl AppState {
                     opencode: tools.opencode.clone(),
                 }),
                 tools,
+                updater: Updater::default(),
             }),
         }
+    }
+
+    /// Loads the last update job (after [`atreon_update::reconcile`]).
+    pub fn set_update_job(&self, job: Option<atreon_update::Job>) {
+        *self.inner.updater.job() = job;
+    }
+
+    /// Completes when an update asks the server to restart.
+    pub async fn restart_requested(&self) {
+        let updater = &self.inner.updater;
+        let notified = updater.restart.notified();
+        tokio::pin!(notified);
+        // Registered before the flag is read, so a request in between is
+        // not missed; every waiter wakes.
+        notified.as_mut().enable();
+        if updater.restarting.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        notified.await;
+    }
+
+    /// The exit code the process should end with: the restart code after an
+    /// update, otherwise `None`.
+    pub fn exit_code(&self) -> Option<u8> {
+        self.inner
+            .updater
+            .restarting
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then_some(atreon_update::RESTART_EXIT_CODE)
     }
 }

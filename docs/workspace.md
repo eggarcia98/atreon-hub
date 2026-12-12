@@ -2,7 +2,7 @@
 
 ## Layout
 
-The **left panel** has the main pages (Overview, Repositories, Files, Agents, Integrations) and every room. Open rooms come first and closed ones are folded away. Each room shows:
+The **left panel** has the main pages (Overview, Repositories, Files, Agents, Integrations, Updates) and every room. Open rooms come first and closed ones are folded away. Each room shows:
 
 - its branch and its newest pull request;
 - its running agent, marked **Working** while the agent writes, or **Review** (amber) when it finished something you have not looked at yet.
@@ -82,3 +82,5 @@ A warning mark means the port is open to the network, not only to the server its
 ## The UI updates itself
 
 After a server upgrade, the browser and the desktop app load the new UI by themselves. Reloading the UI never stops an agent.
+
+To update the server itself from the UI, use the **Updates** page ([Administration](administration.md#update-from-the-web-ui)).

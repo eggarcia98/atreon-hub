@@ -9,6 +9,7 @@ mod repo;
 mod room;
 mod serve;
 mod system;
+mod update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,7 +22,7 @@ use atreon_workspace::{Git, Workspace};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Debug, Parser)]
-#[command(name = "atreon", version, about = "Atreon Hub")]
+#[command(name = "atreon", version = env!("ATREON_VERSION_TEXT"), about = "Atreon Hub")]
 struct Cli {
     /// Path of the instance config file.
     #[arg(long, global = true, env = "ATREON_CONFIG")]
@@ -56,6 +57,9 @@ enum Command {
     /// (also used by agents).
     #[command(subcommand)]
     Azure(azure::AzureCommand),
+    /// Helpers for updates from the web UI (used by the rollback unit).
+    #[command(subcommand, hide = true)]
+    Update(update::UpdateCommand),
     /// Run the server: HTTP API, terminal WebSocket and web UI on loopback.
     Serve {
         /// Directory with the built web UI (apps/web/dist).
@@ -281,6 +285,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Plan(args) => plan::run(&config, args),
         Command::Proposal(cmd) => proposal::run(&config, cmd),
         Command::Azure(cmd) => azure::run(&config, cmd),
+        Command::Update(cmd) => update::run(&config, cmd),
     }
 }
 
