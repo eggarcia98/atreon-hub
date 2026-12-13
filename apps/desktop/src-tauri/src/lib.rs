@@ -5,10 +5,10 @@
 //! instance's port on the server and a local port). Connecting starts
 //! `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<remote> <host>` with the user's own
 //! SSH configuration and agent, waits for the local port to open, and opens
-//! the instance's UI at `http://127.0.0.1:<local>/`. Closing that window, or
-//! quitting, ends its tunnel. The app never stores keys, passwords or
-//! instance tokens: the token lives in the UI's own storage for that origin,
-//! as in a browser.
+//! the instance's UI at `http://127.0.0.1:<local>/`. Lost tunnels are reopened
+//! while the window stays open. Closing that window, or quitting, ends its
+//! tunnel. The app never stores keys, passwords or instance tokens: the token
+//! lives in the UI's own storage for that origin, as in a browser.
 //!
 //! An instance window may also forward a port of its server to the same
 //! port on this computer (`forward_port`), so a dev server an agent started
@@ -20,7 +20,7 @@ use std::io::Read;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,9 @@ use tauri::webview::NewWindowResponse;
 use tauri::{
     AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
+
+mod tunnel;
+use tunnel::{Connection, Tunnel};
 
 /// How long SSH may take to sign in and open the local port.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
@@ -75,9 +78,9 @@ impl Profile {
     }
 }
 
-/// Open tunnels, by window label.
+/// Connections, including those waiting for a tunnel, by window label.
 #[derive(Default)]
-struct Tunnels(Mutex<HashMap<String, Child>>);
+struct Tunnels(Mutex<HashMap<String, Arc<Connection>>>);
 
 /// A port of the server forwarded to this computer for an instance window.
 struct Forward {
@@ -155,34 +158,19 @@ impl Forwards {
 }
 
 impl Tunnels {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Child>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Connection>>> {
         self.0.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn end(&self, label: &str) {
-        if let Some(mut child) = self.lock().remove(label) {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(connection) = self.lock().remove(label) {
+            connection.close();
         }
     }
 
     fn end_all(&self) {
-        for (_, mut child) in self.lock().drain() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-
-    /// Whether the tunnel of `label` is still running.
-    fn alive(&self, label: &str) -> bool {
-        let mut tunnels = self.lock();
-        match tunnels.get_mut(label).map(|c| c.try_wait()) {
-            Some(Ok(None)) => true,
-            Some(_) => {
-                tunnels.remove(label);
-                false
-            }
-            None => false,
+        for (_, connection) in self.lock().drain() {
+            connection.close();
         }
     }
 }
@@ -295,7 +283,7 @@ async fn forward_port(
         .ok_or("This window has no SSH connection. Connect it again from the launcher.")?;
     let target = format!("127.0.0.1:{local}:localhost:{port}");
     let child = tauri::async_runtime::spawn_blocking(move || {
-        start_ssh(&host, &target, local, Duration::from_secs(15))
+        start_ssh(&host, &target, local, Duration::from_secs(15), None)
     })
     .await
     .map_err(|e| format!("Could not start the forward: {e}"))??;
@@ -341,12 +329,14 @@ fn close_forward(
 }
 
 #[tauri::command]
-fn connected(tunnels: State<'_, Tunnels>) -> Vec<u16> {
-    let labels: Vec<String> = tunnels.lock().keys().cloned().collect();
-    labels
-        .into_iter()
-        .filter(|l| tunnels.alive(l))
-        .filter_map(|l| l.strip_prefix("instance-")?.parse().ok())
+fn connected(tunnels: State<'_, Tunnels>) -> HashMap<u16, bool> {
+    tunnels
+        .lock()
+        .iter()
+        .filter_map(|(label, connection)| {
+            let port = label.strip_prefix("instance-")?.parse().ok()?;
+            Some((port, matches!(*connection.state(), Tunnel::Running(_))))
+        })
         .collect()
 }
 
@@ -360,24 +350,34 @@ async fn connect(
     profile.validate()?;
     let label = profile.label();
     let tunnels = app.state::<Tunnels>();
-    let window = app.get_webview_window(&label);
-    if let Some(window) = &window
-        && tunnels.alive(&label)
-    {
+    if let Some(window) = app.get_webview_window(&label) {
         let _ = window.unminimize();
         let _ = window.set_focus();
         return Ok(());
     }
 
+    let connection = Arc::new(Connection::default());
+    {
+        let mut all = tunnels.lock();
+        if all.contains_key(&label) {
+            return Err("This connection is already opening.".into());
+        }
+        all.insert(label.clone(), Arc::clone(&connection));
+    }
     let started = {
         let profile = profile.clone();
-        tauri::async_runtime::spawn_blocking(move || open_tunnel(&profile))
-            .await
-            .map_err(|e| format!("Could not start the tunnel: {e}"))??
+        let connection = Arc::clone(&connection);
+        tauri::async_runtime::spawn_blocking(move || {
+            connection.open(|| open_tunnel(&profile, &connection))
+        })
+        .await
+        .map_err(|e| format!("Could not start the tunnel: {e}"))
+        .and_then(|result| result)
     };
-    tunnels.lock().insert(label.clone(), started);
-    app.state::<Forwards>()
-        .set_host(&label, profile.ssh_host.trim());
+    if let Err(error) = started {
+        tunnels.end(&label);
+        return Err(error);
+    }
 
     // A fresh query on every connect makes the webview fetch the page from
     // the server instead of its cache, so an upgraded instance shows its new
@@ -386,15 +386,13 @@ async fn connect(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or_default();
-    let url: Url = format!("http://127.0.0.1:{}/?launch={launch}", profile.local_port)
-        .parse()
-        .map_err(|e| format!("Bad local address: {e}"))?;
-    if let Some(window) = window {
-        // The tunnel had dropped: reload the UI over the new one.
-        let _ = window.navigate(url);
-        let _ = window.set_focus();
-        return Ok(());
-    }
+    let url = Url::parse(&format!(
+        "http://127.0.0.1:{}/?launch={launch}",
+        profile.local_port
+    ))
+    .expect("a loopback URL with a u16 port is valid");
+    app.state::<Forwards>()
+        .set_host(&label, profile.ssh_host.trim());
     let origin_port = profile.local_port;
     let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
         .title(format!("Atreon · {}", profile.name.trim()))
@@ -419,9 +417,15 @@ async fn connect(
         })
         .build();
     if let Err(e) = built {
+        app.state::<Forwards>().end(&label, None);
         tunnels.end(&label);
         return Err(format!("Could not open the window: {e}"));
     }
+    std::thread::spawn(move || {
+        connection.supervise(Duration::from_secs(1), Duration::from_secs(5), || {
+            open_tunnel(&profile, &connection)
+        });
+    });
     Ok(())
 }
 
@@ -465,7 +469,7 @@ fn ssh_program() -> PathBuf {
     }
 }
 
-fn open_tunnel(p: &Profile) -> Result<Child, String> {
+fn open_tunnel(p: &Profile, connection: &Connection) -> Result<Child, String> {
     if port_open(p.local_port) {
         return Err(format!(
             "Local port {} is already in use on this computer. Close what uses it (perhaps a tunnel you opened yourself) or give this profile another local port.",
@@ -473,17 +477,37 @@ fn open_tunnel(p: &Profile) -> Result<Child, String> {
         ));
     }
     let forward = format!("127.0.0.1:{}:127.0.0.1:{}", p.local_port, p.remote_port);
-    start_ssh(p.ssh_host.trim(), &forward, p.local_port, CONNECT_TIMEOUT)
+    start_ssh(
+        p.ssh_host.trim(),
+        &forward,
+        p.local_port,
+        CONNECT_TIMEOUT,
+        Some(connection),
+    )
 }
 
 /// Runs `ssh -N -L <forward> <host>` and waits for `local` to open.
-fn start_ssh(host: &str, forward: &str, local: u16, timeout: Duration) -> Result<Child, String> {
+fn start_ssh(
+    host: &str,
+    forward: &str,
+    local: u16,
+    timeout: Duration,
+    connection: Option<&Connection>,
+) -> Result<Child, String> {
     if port_open(local) {
         return Err(format!(
             "Port {local} is already in use on this computer. Close what uses it, or forward to another local port."
         ));
     }
-    let mut child = Command::new(ssh_program())
+    let mut command = Command::new(ssh_program());
+    let keepalive = if connection.is_some() {
+        // The managed tunnel needs its own SSH transport and keepalives.
+        command.args(["-S", "none"]);
+        "ServerAliveInterval=10"
+    } else {
+        "ServerAliveInterval=30"
+    };
+    let mut child = command
         .args([
             "-N",
             "-T",
@@ -494,7 +518,7 @@ fn start_ssh(host: &str, forward: &str, local: u16, timeout: Duration) -> Result
             "-o",
             "ExitOnForwardFailure=yes",
             "-o",
-            "ServerAliveInterval=30",
+            keepalive,
             "-o",
             "ServerAliveCountMax=3",
             "-L",
@@ -510,6 +534,10 @@ fn start_ssh(host: &str, forward: &str, local: u16, timeout: Duration) -> Result
 
     let started = Instant::now();
     loop {
+        if connection.is_some_and(Connection::closed) {
+            tunnel::stop(&mut child);
+            return Err("The connection was closed.".into());
+        }
         if let Ok(Some(_)) = child.try_wait() {
             let mut stderr = String::new();
             if let Some(mut err) = child.stderr.take() {
@@ -526,8 +554,7 @@ fn start_ssh(host: &str, forward: &str, local: u16, timeout: Duration) -> Result
             break;
         }
         if started.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            tunnel::stop(&mut child);
             return Err(format!(
                 "SSH to {host} did not open the tunnel within {} s.",
                 timeout.as_secs()
