@@ -506,6 +506,13 @@ export class ApiError extends Error {
   }
 }
 
+export function isConnectionError(error: unknown): boolean {
+  return error instanceof ApiError && (
+    error.status === 0 ||
+    (error.code === 'http_error' && [502, 503, 504].includes(error.status))
+  );
+}
+
 /** How long quick reads may take before the UI reports the server as not answering. */
 const QUICK_TIMEOUT_MS = 20_000;
 
@@ -569,7 +576,7 @@ export const api = {
   removeRepository: (id: string) =>
     request<void>('DELETE', `/repositories/${encodeURIComponent(id)}`),
 
-  rooms: () => request<Room[]>('GET', '/rooms'),
+  rooms: () => request<Room[]>('GET', '/rooms', undefined, QUICK_TIMEOUT_MS),
   room: (id: number) => request<Room>('GET', `/rooms/${id}`),
   createRoom: (options: {
     title: string;

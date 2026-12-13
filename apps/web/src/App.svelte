@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { ApiError, api, clearToken, errorMessage, getToken, type Instance } from './lib/api';
-  import { data, startPolling } from './lib/data.svelte';
+  import { data, reconnectingTerminals, startPolling } from './lib/data.svelte';
   import ConfirmDialog from './lib/ConfirmDialog.svelte';
   import NewRoomModal from './lib/NewRoomModal.svelte';
   import ProposalPopup from './lib/ProposalPopup.svelte';
@@ -20,6 +20,7 @@
   let instance = $state<Instance | null>(null);
   let checking = $state(true);
   let error = $state('');
+  const reconnecting = $derived(!!instance && (data.reconnecting || reconnectingTerminals.size > 0));
 
   async function verify() {
     checking = true;
@@ -61,6 +62,11 @@
 <svelte:head>
   <title>{instance ? `${reviews ? `(${reviews}) ` : ''}Atreon · ${instance.name}` : 'Atreon Hub'}</title>
 </svelte:head>
+
+<div class="connection-status" role="status">
+  {#if reconnecting}Reconnecting…{/if}
+</div>
+<div class="connection-notch" class:reconnecting aria-hidden="true">Reconnecting…</div>
 
 {#if checking}
   <div class="connecting" aria-live="polite">Connecting…</div>
@@ -122,6 +128,43 @@
 <ConfirmDialog />
 
 <style>
+  .connection-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .connection-notch {
+    position: fixed;
+    inset-block-start: 0;
+    inset-inline-start: 50%;
+    z-index: 60;
+    padding: 7px 26px 9px;
+    border-radius: 0 0 20px 20px;
+    background: #16171a;
+    color: #fff;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+    visibility: hidden;
+    transform: translate(-50%, -100%);
+    transition: transform 220ms ease-in-out, visibility 220ms;
+  }
+
+  .connection-notch.reconnecting {
+    visibility: visible;
+    transform: translate(-50%, 0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .connection-notch {
+      transition: none;
+    }
+  }
+
   .updated {
     position: fixed;
     left: 50%;

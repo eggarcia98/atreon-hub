@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 #[derive(Default)]
-pub(crate) enum Tunnel {
+enum Tunnel {
     #[default]
     Starting,
     Running(Child),
@@ -19,7 +19,7 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    pub(crate) fn state(&self) -> MutexGuard<'_, Tunnel> {
+    fn state(&self) -> MutexGuard<'_, Tunnel> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 

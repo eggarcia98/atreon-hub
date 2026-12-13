@@ -8,7 +8,7 @@ const editor = document.getElementById('editor');
 const addButton = document.getElementById('add');
 
 let profiles = [];
-let connections = {};
+let openPorts = new Set();
 let connecting = null; // local port being connected
 let editing = null; // index being edited, or -1 for a new profile
 
@@ -21,13 +21,12 @@ function render() {
   list.replaceChildren(
     ...profiles.map((p, i) => {
       const li = document.createElement('li');
-      const open = Object.hasOwn(connections, p.localPort);
-      const live = connections[p.localPort] === true;
+      const open = openPorts.has(p.localPort);
       const busy = connecting === p.localPort;
 
       const dot = document.createElement('span');
-      dot.className = 'dot' + (live ? ' live' : '');
-      dot.title = live ? 'Tunnel open' : busy ? 'Connecting' : open ? 'Reconnecting' : 'Not connected';
+      dot.className = 'dot' + (open ? ' live' : '');
+      dot.title = busy ? 'Opening window' : open ? 'Window open' : 'Window closed';
 
       const text = document.createElement('div');
       text.className = 'text';
@@ -49,8 +48,7 @@ function render() {
       const go = document.createElement('button');
       go.className = 'primary';
       go.type = 'button';
-      go.textContent = busy ? 'Connecting…' : live ? 'Show' : open ? 'Reconnecting…' : 'Connect';
-      if (open && !live && !busy) go.title = 'Show the instance window';
+      go.textContent = busy ? 'Connecting…' : open ? 'Show' : 'Connect';
       go.disabled = connecting !== null;
       go.onclick = () => connect(p);
 
@@ -68,7 +66,7 @@ function render() {
 
 async function refreshConnected() {
   try {
-    connections = await invoke('connected');
+    openPorts = new Set(await invoke('connected'));
     render();
   } catch {
     // Shown again on the next tick.

@@ -3,7 +3,7 @@
   // In the desktop app each one can be forwarded to the same port on this
   // computer, to open it in a local browser; in a browser, the panel gives
   // the ssh command instead.
-  import { api, errorMessage, type RoomPort } from './api';
+  import { api, errorMessage, isConnectionError, type RoomPort } from './api';
   import { ask } from './confirm.svelte';
   import {
     closeForward,
@@ -39,7 +39,7 @@
       forwards = fw;
       error = '';
     } catch (e) {
-      if (id === room) error = errorMessage(e);
+      if (id === room && !isConnectionError(e)) error = errorMessage(e);
     }
   }
 
