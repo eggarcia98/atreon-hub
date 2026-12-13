@@ -11,11 +11,12 @@
   import { Terminal, type ILink } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { errorMessage, pasteImage, terminalAuthMessage, terminalUrl } from './api';
+  import { reconnectingTerminals } from './data.svelte';
   import Icon from './Icon.svelte';
   import { TERMINAL_THEMES, type TerminalTheme } from './terminalTheme';
 
   // Being in control is the normal case and shows nothing; a small notice
-  // appears over the terminal only when watching, reconnecting or ended.
+  // appears over the terminal for watching, actions and run outcomes.
   // `edge` rounds only the corners on that side, to join two terminals into
   // one surface.
   let {
@@ -46,6 +47,7 @@
   let socket: WebSocket | null = null;
   let observer: ResizeObserver | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  const connection = Symbol();
   let resizeTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
@@ -277,6 +279,7 @@
       switch (m.type) {
         case 'snapshot':
           attached = true;
+          reconnectingTerminals.delete(connection);
           connected = true;
           notice = '';
           term.reset();
@@ -309,7 +312,10 @@
         case 'error':
           notice = m.message;
           // Refused before any snapshot: the run is not live on the server.
-          if (!attached) ongone?.();
+          if (!attached) {
+            reconnectingTerminals.delete(connection);
+            ongone?.();
+          }
           break;
       }
     };
@@ -319,6 +325,7 @@
       // Reconnect for a fresh snapshot unless the run has ended. This also
       // recovers when the server dropped us for falling behind.
       if (!disposed && !outcome) {
+        if (attached) reconnectingTerminals.add(connection);
         reconnectTimer = setTimeout(connect, 1500);
       }
     };
@@ -457,6 +464,7 @@
   onDestroy(() => {
     disposed = true;
     clearTimeout(reconnectTimer);
+    reconnectingTerminals.delete(connection);
     clearTimeout(resizeTimer);
     observer?.disconnect();
     socket?.close();
@@ -492,7 +500,7 @@
   {:else if copiedNote}
     <div class="float copy {theme}" role="status"><Icon name="check" size={13} />Copied</div>
   {/if}
-  {#if outcome || !connected || controller !== 'me' || notice || pasting}
+  {#if outcome || (connected && controller !== 'me') || notice || pasting}
     <div class="float {theme}" role="status">
       {#if pasting}
         <span class="spinner"></span>Sending {pasting === 1 ? 'file' : `${pasting} files`} to the server…
@@ -501,8 +509,6 @@
       {:else if outcome}
         <Icon name={outcome.state === 'succeeded' ? 'check-circle' : 'stop'} size={13} />
         Ended{outcome.exit_code !== null ? ` · exit ${outcome.exit_code}` : outcome.state !== 'succeeded' ? ` · ${outcome.state}` : ''}
-      {:else if !connected}
-        <Icon name="refresh" size={13} />Reconnecting
       {:else}
         <Icon name="eye" size={13} />
         {controller === 'other' ? 'Another window is typing' : 'Watching'}

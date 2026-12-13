@@ -2,7 +2,7 @@
   // The room's Git changes, per worktree: conflicts, uncommitted files and
   // what the branch changed since its base. A click opens the file in a
   // review tab; hovering a row offers Accept and Reject at once.
-  import { api, errorMessage, type ChangedFile, type ChangeScope, type RepoChanges, type Room } from './api';
+  import { api, errorMessage, isConnectionError, type ChangedFile, type ChangeScope, type RepoChanges, type Room } from './api';
   import { ask } from './confirm.svelte';
   import Icon from './Icon.svelte';
   import { activeFile, changed, diffKey, openFile, roomTabs } from './roomTabs.svelte';
@@ -19,7 +19,7 @@
       repos = await api.changes(room.id);
       error = '';
     } catch (e) {
-      error = errorMessage(e);
+      if (!isConnectionError(e)) error = errorMessage(e);
     }
   }
 

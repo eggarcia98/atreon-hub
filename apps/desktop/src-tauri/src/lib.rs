@@ -30,7 +30,7 @@ use tauri::{
 };
 
 mod tunnel;
-use tunnel::{Connection, Tunnel};
+use tunnel::Connection;
 
 /// How long SSH may take to sign in and open the local port.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
@@ -329,14 +329,11 @@ fn close_forward(
 }
 
 #[tauri::command]
-fn connected(tunnels: State<'_, Tunnels>) -> HashMap<u16, bool> {
+fn connected(tunnels: State<'_, Tunnels>) -> Vec<u16> {
     tunnels
         .lock()
-        .iter()
-        .filter_map(|(label, connection)| {
-            let port = label.strip_prefix("instance-")?.parse().ok()?;
-            Some((port, matches!(*connection.state(), Tunnel::Running(_))))
-        })
+        .keys()
+        .filter_map(|label| label.strip_prefix("instance-")?.parse().ok())
         .collect()
 }
 
