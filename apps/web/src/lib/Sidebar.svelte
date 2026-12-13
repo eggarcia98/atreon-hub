@@ -326,7 +326,7 @@
       aria-label="Settings"
       onclick={() => go('/settings')}
     >
-      <Icon name="settings" size={15} />
+      <Icon name="sliders" size={15} />
     </button>
   </footer>
 </aside>

@@ -17,6 +17,8 @@
 
   const current = $derived(settings.value);
   const defaultUrl = $derived(current?.docs_default_url ?? null);
+  /** What the Room docs link opens now: the saved address, else the config's. */
+  const docsLink = $derived(current?.docs_url ?? defaultUrl);
   const dirty = $derived(current !== null && docsInput.trim() !== (current.docs_url ?? ''));
 
   onMount(async () => {
@@ -135,9 +137,12 @@
         <dt>ID</dt><dd class="mono">{instance.id}</dd>
         <dt>Version</dt><dd>{instance.version}</dd>
         <dt>Connected at</dt><dd class="mono">{location.origin}</dd>
-        <dt>Docs site</dt>
+        <dt>Room docs link</dt>
         <dd>
-          {#if defaultUrl}<span class="mono">{defaultUrl}</span>{:else}Off{/if}
+          {#if docsLink}
+            <span class="mono">{docsLink}</span>
+            {#if current?.docs_url && defaultUrl}<span class="muted small">(config: <span class="mono">{defaultUrl}</span>)</span>{/if}
+          {:else}Off{/if}
         </dd>
       </dl>
       <div class="buttons">
@@ -189,5 +194,9 @@
   dd {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+
+  .small {
+    font-size: var(--fs-sm);
   }
 </style>
