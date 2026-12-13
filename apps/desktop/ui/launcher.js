@@ -8,7 +8,7 @@ const editor = document.getElementById('editor');
 const addButton = document.getElementById('add');
 
 let profiles = [];
-let connected = new Set();
+let connections = {};
 let connecting = null; // local port being connected
 let editing = null; // index being edited, or -1 for a new profile
 
@@ -21,12 +21,13 @@ function render() {
   list.replaceChildren(
     ...profiles.map((p, i) => {
       const li = document.createElement('li');
-      const live = connected.has(p.localPort);
+      const open = Object.hasOwn(connections, p.localPort);
+      const live = connections[p.localPort] === true;
       const busy = connecting === p.localPort;
 
       const dot = document.createElement('span');
       dot.className = 'dot' + (live ? ' live' : '');
-      dot.title = live ? 'Tunnel open' : 'Not connected';
+      dot.title = live ? 'Tunnel open' : busy ? 'Connecting' : open ? 'Reconnecting' : 'Not connected';
 
       const text = document.createElement('div');
       text.className = 'text';
@@ -41,14 +42,15 @@ function render() {
       edit.className = 'ghost';
       edit.type = 'button';
       edit.textContent = 'Edit';
-      edit.disabled = live || busy;
-      edit.title = live ? 'Close its window to edit it' : 'Edit this instance';
+      edit.disabled = open || busy;
+      edit.title = open ? 'Close its window to edit it' : 'Edit this instance';
       edit.onclick = () => openEditor(i);
 
       const go = document.createElement('button');
       go.className = 'primary';
       go.type = 'button';
-      go.textContent = busy ? 'Connecting…' : live ? 'Show' : 'Connect';
+      go.textContent = busy ? 'Connecting…' : live ? 'Show' : open ? 'Reconnecting…' : 'Connect';
+      if (open && !live && !busy) go.title = 'Show the instance window';
       go.disabled = connecting !== null;
       go.onclick = () => connect(p);
 
@@ -66,7 +68,7 @@ function render() {
 
 async function refreshConnected() {
   try {
-    connected = new Set(await invoke('connected'));
+    connections = await invoke('connected');
     render();
   } catch {
     // Shown again on the next tick.
