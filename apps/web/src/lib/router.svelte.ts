@@ -1,9 +1,17 @@
 // Workspace navigation. The hash holds only the main view: the overview
 // (#/), a session (#/runs/<id>), #/repositories, #/files, #/agents or
-// #/integrations, #/updates or #/settings. Rooms have no address of their own: they open in the room
-// window over the current view.
+// #/integrations, #/updates or #/settings. Rooms have no address of their own:
+// they open in the room window over the current view.
+//
+// Every move inside the app is a history entry, so the browser's Back (and
+// the phone's back gesture) walks back through it: an opened room is an entry
+// on the same address that only shows the room window, and going back hides
+// it again. Nothing is stopped or closed by going back. Each entry records
+// its depth: the number of app entries before it, so the app's own Back
+// button knows whether there is anywhere to go back to.
 
 import type { ProposedRoom } from './api';
+import type { IconName } from './Icon.svelte';
 
 /** A proposed room, and the pre-room that proposed it. */
 export type RoomPrefill = ProposedRoom & { from: number };
@@ -17,6 +25,18 @@ export type View =
   | { kind: 'updates' }
   | { kind: 'settings' }
   | { kind: 'session'; run: string };
+
+type Place = Exclude<View['kind'], 'session'>;
+
+/** The app's places, in the order the navigation lists them. */
+export const PLACES: { kind: Place; label: string; icon: IconName; path: string }[] = [
+  { kind: 'home', label: 'Overview', icon: 'home', path: '/' },
+  { kind: 'repositories', label: 'Repositories', icon: 'repos', path: '/repositories' },
+  { kind: 'files', label: 'Files', icon: 'files', path: '/files' },
+  { kind: 'agents', label: 'Agents', icon: 'agents', path: '/agents' },
+  { kind: 'integrations', label: 'Integrations', icon: 'plug', path: '/integrations' },
+  { kind: 'updates', label: 'Updates', icon: 'download', path: '/updates' },
+];
 
 const TABS_KEY = 'atreon.tabs';
 
@@ -49,10 +69,22 @@ export const ui = $state({
   newPreRoom: false,
   /** Values a pre-room's proposal fills the new-room window with. */
   roomPrefill: null as RoomPrefill | null,
-  /** A file-explorer root to reveal when the Files view opens. */
   /** A folder the file explorer opens at next. */
   revealPath: null as string | null,
+  /** Whether the navigation drawer is open (phone layout only). */
+  drawer: false,
 });
+
+/** What the app keeps in each history entry. */
+type Entry = { depth: number; room?: number };
+
+function entry(): Entry {
+  const state = history.state as Partial<Entry> | null;
+  return {
+    depth: typeof state?.depth === 'number' ? state.depth : 0,
+    room: typeof state?.room === 'number' ? state.room : undefined,
+  };
+}
 
 function parse(hash: string) {
   const parts = hash.replace(/^#/, '').split('/').filter(Boolean);
@@ -76,18 +108,44 @@ function parse(hash: string) {
   } else if (parts[0] === 'settings') {
     ui.view = { kind: 'settings' };
   } else {
-    // Older links to a room page open its window over the overview.
-    if (parts[0] === 'rooms' && parts[1] && Number(parts[1]) > 0) ui.inspect = Number(parts[1]);
     ui.view = { kind: 'home' };
+    // Older links to a room page open its window over the overview.
+    if (parts[0] === 'rooms' && parts[1] && Number(parts[1]) > 0) {
+      history.replaceState({ ...entry(), room: Number(parts[1]) }, '', '#/');
+    }
   }
 }
 
-parse(location.hash);
-window.addEventListener('hashchange', () => parse(location.hash));
+/** Shows what the current history entry holds. */
+function sync() {
+  ui.drawer = false;
+  parse(location.hash);
+  ui.inspect = entry().room ?? null;
+}
+
+sync();
+// Back, forward, and addresses typed or linked by hand.
+window.addEventListener('popstate', sync);
+window.addEventListener('hashchange', sync);
+
+const sameAddress = (path: string) => (location.hash || '#/') === `#${path}`;
 
 export function go(path: string): void {
-  if (path.startsWith('/runs/')) ui.inspect = null;
-  location.hash = path;
+  if (sameAddress(path) && entry().room === undefined) {
+    ui.drawer = false;
+    return;
+  }
+  history.pushState({ depth: entry().depth + 1 } satisfies Entry, '', `#${path}`);
+  sync();
+}
+
+/**
+ * The app's Back button: the previous app entry, or the overview when the
+ * app was opened right here (from a link or the home-screen icon).
+ */
+export function back(): void {
+  if (entry().depth > 0) history.back();
+  else go('/');
 }
 
 export function openSession(run: string): void {
@@ -96,7 +154,6 @@ export function openSession(run: string): void {
 
 /** Opens the file explorer at a folder, such as a room worktree. */
 export function openFiles(path: string): void {
-  ui.inspect = null;
   ui.revealPath = path;
   go('/files');
 }
@@ -105,7 +162,8 @@ export function openFiles(path: string): void {
 export function newRoom(options: { pre?: boolean; prefill?: RoomPrefill } = {}): void {
   ui.newPreRoom = options.pre ?? false;
   ui.roomPrefill = options.prefill ?? null;
-  ui.inspect = null;
+  ui.drawer = false;
+  closeRoom();
   ui.newRoom = true;
 }
 
@@ -115,9 +173,31 @@ export function closeNewRoom(): void {
   ui.roomPrefill = null;
 }
 
+/** Shows the room window; Back hides it again. */
 export function openRoom(id: number): void {
   closeNewRoom();
+  ui.drawer = false;
+  const current = entry();
+  if (current.room === undefined) {
+    history.pushState({ depth: current.depth + 1, room: id } satisfies Entry, '', location.hash || '#/');
+  } else {
+    history.replaceState({ ...current, room: id } satisfies Entry, '', location.hash || '#/');
+  }
   ui.inspect = id;
+}
+
+/** Hides the room window, as Back would. */
+export function closeRoom(): void {
+  const current = entry();
+  if (current.room === undefined) {
+    ui.inspect = null;
+  } else if (current.depth > 0) {
+    // The entry before is the same view without the room.
+    history.back();
+  } else {
+    history.replaceState({ depth: 0 } satisfies Entry, '', location.hash || '#/');
+    ui.inspect = null;
+  }
 }
 
 /** Removes session tabs that are not shown (runs keep going). */
