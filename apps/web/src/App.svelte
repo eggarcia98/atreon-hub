@@ -141,9 +141,16 @@
     inset-block-start: 0;
     inset-inline-start: 50%;
     z-index: 60;
-    padding: 7px 26px 9px;
+    padding: 8px 30px 10px;
+    border: 1px solid color-mix(in oklch, var(--danger) 72%, #000);
+    border-top: 0;
     border-radius: 0 0 20px 20px;
-    background: #16171a;
+    background: linear-gradient(
+      180deg,
+      var(--danger),
+      color-mix(in oklch, var(--danger) 88%, #000)
+    );
+    box-shadow: 0 4px 12px color-mix(in oklch, var(--danger) 28%, transparent);
     color: #fff;
     font-size: var(--fs-sm);
     font-weight: 600;
