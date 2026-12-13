@@ -1,11 +1,15 @@
 // Data shared by the sidebar, the overview and the session tabs: the room
 // list, refreshed every few seconds while the window is visible, and the
 // runs behind open tabs.
-import { api, errorMessage, type Activity, type PullRequests, type Run, type Room } from './api';
+import { SvelteSet } from 'svelte/reactivity';
+import { api, errorMessage, isConnectionError, type Activity, type PullRequests, type Run, type Room } from './api';
+
+export const reconnectingTerminals = new SvelteSet<symbol>();
 
 export const data = $state({
   rooms: [] as Room[],
   loaded: false,
+  reconnecting: false,
   error: '',
   /** Runs behind session tabs, by ID. */
   runs: {} as Record<string, Run>,
@@ -32,16 +36,21 @@ export async function refreshPulls(): Promise<void> {
   }
 }
 
-let timer: ReturnType<typeof setInterval> | undefined;
+let roomsRequest = 0;
 
 export async function refreshRooms(): Promise<void> {
+  const request = ++roomsRequest;
   try {
-    data.rooms = await api.rooms();
+    const rooms = await api.rooms();
+    if (request !== roomsRequest) return;
+    data.rooms = rooms;
+    data.reconnecting = false;
     data.error = '';
-  } catch (e) {
-    data.error = errorMessage(e);
-  } finally {
     data.loaded = true;
+  } catch (e) {
+    if (request !== roomsRequest) return;
+    data.reconnecting = isConnectionError(e);
+    data.error = data.reconnecting ? '' : errorMessage(e);
   }
 }
 
@@ -71,17 +80,27 @@ export function ensureRun(id: string | null | undefined): Run | undefined {
 }
 
 export function startPolling(tabs: () => string[]): () => void {
+  let pollingRooms = false;
   const tick = () => {
     if (document.visibilityState !== 'visible') return;
-    void refreshRooms();
+    if (!pollingRooms) {
+      pollingRooms = true;
+      void refreshRooms().finally(() => (pollingRooms = false));
+    }
     void refreshActivity();
     for (const id of tabs()) void refreshRun(id);
     if (++ticks % 12 === 1) void refreshPulls();
   };
   let ticks = 0;
   tick();
-  timer = setInterval(tick, 5000);
-  return () => clearInterval(timer);
+  const timer = setInterval(tick, 5000);
+  document.addEventListener('visibilitychange', tick);
+  window.addEventListener('online', tick);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', tick);
+    window.removeEventListener('online', tick);
+  };
 }
 
 export const isOpen = (t: Room) => t.state !== 'closed' && t.state !== 'released';

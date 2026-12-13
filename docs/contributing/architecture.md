@@ -98,7 +98,8 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 Every adapter launches the absolute executable, resolved and versioned before each launch, with an explicit argument vector and a minimal environment:
 
 - `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `TERM`;
-- `ATREON_CONFIG` and `ATREON_TOOL`.
+- `ATREON_CONFIG` and `ATREON_TOOL`;
+- `BROWSER` (`<atreon> open-url`) and `ATREON_TTY` (the run's PTY). `atreon open-url` writes the private `OSC 7717` with an http(s) link to that terminal; the web UI offers it behind a click.
 
 Never build shell strings from names, refs, paths or prompts.
 

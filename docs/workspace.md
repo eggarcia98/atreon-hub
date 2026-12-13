@@ -7,6 +7,8 @@ The **left panel** has the main pages (Overview, Repositories, Files, Agents, In
 - its branch and its newest pull request;
 - its running agent, marked **Working** while the agent writes, or **Review** (amber) when it finished something you have not looked at yet.
 
+If the connection drops, a notch at the top of the window shows **Lost connection to the server. Reconnecting…** and disappears when the connection recovers.
+
 Below the rooms, **Pre-rooms** lists your pre-rooms; its **+** button starts one from a name and the repositories (see [Pre-room](concepts.md#pre-room)). A pre-room with suggested rooms shows how many.
 
 Clicking a room opens its running session. If nothing is running, it opens the room window, where you start or resume a conversation. The gear button always opens the room window.
@@ -53,6 +55,8 @@ Useful keys:
 | Save a file | Ctrl+S / Cmd+S |
 
 **Paste images or files** into a terminal, or drop them on it. They are saved in the room on the server, and their paths are typed for the agent. When an agent copies text, it goes to your clipboard. If the browser blocks that, a *Copy to clipboard* button appears.
+
+**Open links on your computer.** Cmd+click (macOS) or Ctrl+click a link in a terminal to open it in your browser; the desktop app opens it in your default browser. When an agent or a console command opens a link itself (Codex, `gh pr view --web`, anything that uses `BROWSER`), an *Open in browser* button appears at the bottom of the terminal. Only http and https links are offered, and nothing opens without your click. This works for agents and consoles started after the upgrade, not for a program on another machine reached with `ssh`.
 
 ## Changes
 

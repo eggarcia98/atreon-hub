@@ -21,7 +21,7 @@ use crate::dto::{
     OpenConsole, ReleasePlanDto, RepositoryDto, RetryClone, RoomDto, RunDto, SessionDto,
     SkillChangeDto, SkillDetailDto, SkillDto, SkillRootDto, SkillsDto, ToolDto, UpdateSkill,
 };
-use crate::state::StateInner;
+use crate::state::{AgentCli, StateInner};
 use crate::{
     ApiError, AppState, auth, changes, files, findings, integrations, pastes, ports, settings,
     terminal, update,
@@ -950,6 +950,7 @@ fn launch_blocking(
         command
             .env
             .push(("ATREON_TOOL".into(), body.tool.clone().into()));
+        command.env.extend(browser_env(cli));
     }
 
     let launched = inner.supervisor.launch(LaunchRequest {
@@ -977,6 +978,19 @@ fn launch_blocking(
         Launched::Existing(_) => StatusCode::OK,
     };
     Ok((status, Json(RunDto::detailed(run, ws.store()))))
+}
+
+/// `BROWSER` for a run: `<atreon> open-url`, so a tool that opens a link
+/// hands it to the operator's browser instead of failing on the server.
+/// Tools split `BROWSER` on `:` (several browsers) and on whitespace (the
+/// command and its arguments), so a path with either is not offered.
+fn browser_env(cli: &AgentCli) -> Option<(std::ffi::OsString, std::ffi::OsString)> {
+    let program = cli.program.to_str()?;
+    if !cli.program.is_absolute() || program.contains(':') || program.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    Some(("BROWSER".into(), format!("{program} open-url").into()))
 }
 
 async fn open_console(
@@ -1012,6 +1026,7 @@ fn open_console_blocking(
         command
             .env
             .push(("ATREON_CONFIG".into(), cli.config.clone().into_os_string()));
+        command.env.extend(browser_env(cli));
     }
     let launched = inner.supervisor.launch(LaunchRequest {
         room,
@@ -1534,4 +1549,39 @@ async fn stop_run(
         Ok(Json(record.into()))
     })
     .await
+}
+
+#[cfg(test)]
+mod browser_tests {
+    use super::*;
+
+    fn cli(program: &str) -> AgentCli {
+        AgentCli {
+            program: PathBuf::from(program),
+            config: PathBuf::from("/etc/atreon.toml"),
+        }
+    }
+
+    #[test]
+    fn browser_is_the_open_url_command() {
+        assert_eq!(
+            browser_env(&cli("/home/u/.local/bin/atreon")),
+            Some((
+                "BROWSER".into(),
+                "/home/u/.local/bin/atreon open-url".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn paths_tools_would_split_are_not_offered() {
+        for bad in [
+            "/opt/my tools/atreon",
+            "/a:b/atreon",
+            "/usr/bin/atreon (deleted)",
+            "atreon",
+        ] {
+            assert_eq!(browser_env(&cli(bad)), None, "{bad}");
+        }
+    }
 }

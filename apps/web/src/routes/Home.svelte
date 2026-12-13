@@ -31,7 +31,7 @@
     try {
       [tools, repos] = await Promise.all([api.tools(), api.repositories()]);
     } catch {
-      // The sidebar shows connection problems; this page stays usable.
+      // Keep the overview usable while the connection recovers.
     } finally {
       loaded = true;
     }

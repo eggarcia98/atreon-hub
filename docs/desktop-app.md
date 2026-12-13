@@ -14,7 +14,7 @@ The desktop app opens the SSH tunnel for you and gives each instance its own win
 2. Click **Connect**. The app opens the tunnel and a window with the instance's UI. Sign in with the instance token.
 3. **Closing the window ends its tunnel**, and quitting the app ends them all. Agents keep running on the server.
 
-If the tunnel drops (sleep, a network change), click **Connect** again; it reopens the tunnel and reloads the window.
+If the connection drops during sleep or a network change, leave the instance window open. A notch at the top of the window shows **Lost connection to the server. Reconnecting…** while the app retries. It slides away after the connection recovers. Closing the instance window stops its retries.
 
 SSH runs without prompts. Your key must be loaded in the SSH agent (on macOS, `ssh-add --apple-use-keychain`), and the server's host key must already be accepted: connect once with `ssh <host>` from a terminal.
 

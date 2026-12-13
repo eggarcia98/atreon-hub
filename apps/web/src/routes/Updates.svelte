@@ -6,6 +6,7 @@
   import {
     api,
     errorMessage,
+    isConnectionError,
     type UpdateCheck,
     type UpdateCommit,
     type UpdateJob,
@@ -24,8 +25,6 @@
   let stopSessions = $state(false);
   let busy = $state(false);
   let error = $state('');
-  /** The server stopped answering while the job was restarting it. */
-  let away = $state(false);
   let logBox = $state<HTMLPreElement | null>(null);
 
   const job = $derived(status?.job ?? null);
@@ -69,11 +68,8 @@
   async function loadStatus() {
     try {
       status = await api.updateStatus();
-      away = false;
     } catch (e) {
-      // Expected while the server restarts on the new version.
-      if (job?.state === 'restarting') away = true;
-      else error = errorMessage(e);
+      if (!isConnectionError(e)) error = errorMessage(e);
     }
   }
 
@@ -228,9 +224,6 @@ branch = "main"</pre>
               <p class="hint">
                 The new version is built. It is installed as soon as no agent session or console is running.
               </p>
-            {/if}
-            {#if away}
-              <p class="hint">The server is restarting on the new version. This page reloads when it answers again.</p>
             {/if}
             {#if job.state === 'restarting' && job.backup}
               <p class="hint">Backup: <span class="mono">{job.backup}</span></p>

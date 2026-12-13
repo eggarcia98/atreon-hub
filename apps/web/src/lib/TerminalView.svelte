@@ -8,14 +8,15 @@
   // (the console beside an agent) it takes the keyboard only when clicked.
   import { onDestroy, onMount } from 'svelte';
   import { FitAddon } from '@xterm/addon-fit';
-  import { Terminal } from '@xterm/xterm';
+  import { Terminal, type ILink } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { errorMessage, pasteImage, terminalAuthMessage, terminalUrl } from './api';
+  import { reconnectingTerminals } from './data.svelte';
   import Icon from './Icon.svelte';
   import { TERMINAL_THEMES, type TerminalTheme } from './terminalTheme';
 
   // Being in control is the normal case and shows nothing; a small notice
-  // appears over the terminal only when watching, reconnecting or ended.
+  // appears over the terminal for watching, actions and run outcomes.
   // `edge` rounds only the corners on that side, to join two terminals into
   // one surface.
   let {
@@ -46,6 +47,7 @@
   let socket: WebSocket | null = null;
   let observer: ResizeObserver | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  const connection = Symbol();
   let resizeTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
@@ -59,10 +61,14 @@
   /** Text the agent copied (OSC 52) that the browser would not take without a click. */
   let pendingCopy = $state<string | null>(null);
   let copiedNote = $state(false);
+  /** A link the agent asked to open (`atreon open-url`), waiting for a click. */
+  let pendingLink = $state<string | null>(null);
 
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   /** Largest text an agent may copy at once. */
   const MAX_COPY = 1024 * 1024;
+  /** Longest link an agent may ask to open, as `atreon open-url` allows. */
+  const MAX_LINK = 4096;
 
   /**
    * Copies to this computer's clipboard. Safari and the desktop app accept
@@ -149,6 +155,77 @@
     return true;
   }
 
+  /** The link as an absolute http(s) URL, or null: nothing else is opened. */
+  function webLink(text: string): string | null {
+    try {
+      const url = new URL(text.trim());
+      return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Opens a link on this computer: a new tab in a browser; the desktop app
+   * sends new windows to the default browser. Always from a click.
+   */
+  function openLink(text: string) {
+    const url = webLink(text);
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  /** Links open with Cmd+click (macOS) or Ctrl+click, as in other terminals. */
+  function linkClick(e: MouseEvent): boolean {
+    return mac ? e.metaKey : e.ctrlKey;
+  }
+
+  /** OSC 7717 (`atreon open-url`, the run's BROWSER): offer the link. */
+  function onOpenUrl(data: string): boolean {
+    if (data.length <= MAX_LINK) pendingLink = webLink(data);
+    return true;
+  }
+
+  function openPendingLink() {
+    if (pendingLink !== null) openLink(pendingLink);
+    pendingLink = null;
+    term.focus();
+  }
+
+  /** Plain http(s) URLs in the output, also when a long one wraps. */
+  const URL_RE = /https?:\/\/[^\s"'<>`]+/g;
+
+  function provideLinks(y: number, callback: (links: ILink[] | undefined) => void) {
+    const buffer = term.buffer.active;
+    // The logical line around row y (1-based): its first row and its text.
+    let start = y - 1;
+    while (start > 0 && buffer.getLine(start)?.isWrapped) start--;
+    let end = y - 1;
+    while (buffer.getLine(end + 1)?.isWrapped) end++;
+    const cols = term.cols;
+    let text = '';
+    for (let row = start; row <= end; row++) {
+      text += buffer.getLine(row)?.translateToString(row === end) ?? '';
+    }
+    const links: ILink[] = [];
+    for (const match of text.matchAll(URL_RE)) {
+      // Trailing punctuation usually ends the sentence, not the link.
+      const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
+      const from = match.index;
+      const to = from + url.length - 1;
+      const first = { x: (from % cols) + 1, y: start + Math.floor(from / cols) + 1 };
+      const last = { x: (to % cols) + 1, y: start + Math.floor(to / cols) + 1 };
+      if (last.y < y || first.y > y || !webLink(url)) continue;
+      links.push({
+        range: { start: first, end: last },
+        text: url,
+        activate: (e, link) => {
+          if (linkClick(e)) openLink(link);
+        },
+      });
+    }
+    callback(links.length ? links : undefined);
+  }
+
   async function copyPending() {
     if (pendingCopy !== null && (await writeClipboard(pendingCopy))) {
       pendingCopy = null;
@@ -202,6 +279,7 @@
       switch (m.type) {
         case 'snapshot':
           attached = true;
+          reconnectingTerminals.delete(connection);
           connected = true;
           notice = '';
           term.reset();
@@ -234,7 +312,10 @@
         case 'error':
           notice = m.message;
           // Refused before any snapshot: the run is not live on the server.
-          if (!attached) ongone?.();
+          if (!attached) {
+            reconnectingTerminals.delete(connection);
+            ongone?.();
+          }
           break;
       }
     };
@@ -244,6 +325,7 @@
       // Reconnect for a fresh snapshot unless the run has ended. This also
       // recovers when the server dropped us for falling behind.
       if (!disposed && !outcome) {
+        if (attached) reconnectingTerminals.add(connection);
         reconnectTimer = setTimeout(connect, 1500);
       }
     };
@@ -343,12 +425,20 @@
       // Agents that use the mouse (OpenCode) take plain drags; Option-drag
       // (Shift-drag elsewhere) still selects text to copy.
       macOptionClickForcesSelection: true,
+      // OSC 8 hyperlinks, which agents print with their own text.
+      linkHandler: {
+        activate: (e, text) => {
+          if (linkClick(e)) openLink(text);
+        },
+      },
     });
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container);
     term.attachCustomKeyEventHandler(onKey);
     term.parser.registerOscHandler(52, onOsc52);
+    term.parser.registerOscHandler(7717, onOpenUrl);
+    term.registerLinkProvider({ provideLinks });
     // Captured before the terminal's own handler, so an image is not lost.
     container.addEventListener('paste', onPaste, true);
     term.onData((data) => {
@@ -374,6 +464,7 @@
   onDestroy(() => {
     disposed = true;
     clearTimeout(reconnectTimer);
+    reconnectingTerminals.delete(connection);
     clearTimeout(resizeTimer);
     observer?.disconnect();
     socket?.close();
@@ -392,6 +483,14 @@
   ondrop={onDrop}
 >
   <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
+  {#if pendingLink !== null}
+    <div class="float link {theme}" role="status">
+      <Icon name="info" size={13} />The agent wants to open
+      <span class="url" title={pendingLink}>{pendingLink}</span>
+      <button class="take" onclick={openPendingLink}>Open in browser</button>
+      <button class="take" onclick={() => (pendingLink = null)} aria-label="Dismiss">✕</button>
+    </div>
+  {/if}
   {#if pendingCopy !== null}
     <div class="float copy {theme}" role="status">
       <Icon name="info" size={13} />The agent copied text
@@ -401,7 +500,7 @@
   {:else if copiedNote}
     <div class="float copy {theme}" role="status"><Icon name="check" size={13} />Copied</div>
   {/if}
-  {#if outcome || !connected || controller !== 'me' || notice || pasting}
+  {#if outcome || (connected && controller !== 'me') || notice || pasting}
     <div class="float {theme}" role="status">
       {#if pasting}
         <span class="spinner"></span>Sending {pasting === 1 ? 'file' : `${pasting} files`} to the server…
@@ -410,8 +509,6 @@
       {:else if outcome}
         <Icon name={outcome.state === 'succeeded' ? 'check-circle' : 'stop'} size={13} />
         Ended{outcome.exit_code !== null ? ` · exit ${outcome.exit_code}` : outcome.state !== 'succeeded' ? ` · ${outcome.state}` : ''}
-      {:else if !connected}
-        <Icon name="refresh" size={13} />Reconnecting
       {:else}
         <Icon name="eye" size={13} />
         {controller === 'other' ? 'Another window is typing' : 'Watching'}
@@ -485,6 +582,22 @@
 
   .float.copy:has(button) {
     padding-right: 4px;
+  }
+
+  .float.link {
+    top: auto;
+    right: auto;
+    bottom: 8px;
+    left: 12px;
+    max-width: calc(100% - 24px);
+  }
+
+  .float.link .url {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
   }
 
   .float.light {
