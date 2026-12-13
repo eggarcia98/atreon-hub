@@ -851,6 +851,22 @@
     min-height: 0;
   }
 
+  /* Phone: no redesign, only stacked: the folder on top, the file under it. */
+  :global(html.phone) {
+    .files {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 45%) minmax(0, 1fr);
+    }
+
+    .splitter {
+      display: none;
+    }
+
+    .browser {
+      border-bottom: 1px solid var(--line);
+    }
+  }
+
   .browser {
     position: relative;
     display: flex;

@@ -138,7 +138,7 @@
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling) -->
     <div class="table-scroll" role="region" aria-label="Findings table" tabindex="0">
-      <table>
+      <table class="stack">
         <thead>
           <tr><th>Severity</th><th>Type</th><th>Repository</th><th>Title</th><th>Origin</th><th>Status</th></tr>
         </thead>
@@ -148,7 +148,7 @@
               <td><span class="badge {f.severity}">{f.severity}</span></td>
               <td>{f.type}</td>
               <td>{f.repository}</td>
-              <td>
+              <td class="full">
                 <button class="link" onclick={() => (open = open === f.id ? null : f.id)}>
                   {f.title}
                 </button>

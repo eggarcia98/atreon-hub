@@ -57,9 +57,12 @@
 <style>
   .wrap {
     height: 100vh;
+    height: 100dvh;
+    overflow: auto;
     display: grid;
     place-items: center;
-    padding: 16px;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     background: var(--chrome);
   }
 
@@ -114,5 +117,17 @@
 
   button {
     height: 34px;
+  }
+
+  /* Phone: the form sits in the upper third, clear of the keyboard. */
+  :global(html.phone) {
+    .wrap {
+      place-items: start center;
+      padding-top: max(10vh, env(safe-area-inset-top));
+    }
+
+    .window {
+      padding: 22px 18px;
+    }
   }
 </style>

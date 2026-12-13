@@ -282,7 +282,7 @@
 
 <style>
   .modal {
-    width: min(640px, calc(100vw - 32px));
+    --modal-width: 640px;
   }
 
   .form {
