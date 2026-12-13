@@ -13,9 +13,9 @@ Clicking a room opens its running session. If nothing is running, it opens the r
 
 The gear button at the bottom, beside **Disconnect**, opens **Settings**. Settings are saved on the server, so every browser and the desktop app share them:
 
-- **Room docs link:** the address the *Room docs* link opens (see [Room docs](room-docs.md)).
+- **Room docs link:** the target URL of the *Room docs* link (see [Room docs](room-docs.md)).
 - **Left panel:** show or hide running sessions under rooms. The list button next to *Rooms* changes the same setting.
-- **This instance:** name, ID, version and the docs site address, read-only.
+- **This instance:** name, ID, version and the Room docs link, read-only.
 
 The **room window** has four tabs:
 

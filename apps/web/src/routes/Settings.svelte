@@ -17,7 +17,7 @@
 
   const current = $derived(settings.value);
   const defaultUrl = $derived(current?.docs_default_url ?? null);
-  /** What the Room docs link opens now: the saved address, else the config's. */
+  /** The URL the Room docs link redirects to: the saved one, else the default. */
   const docsLink = $derived(current?.docs_url ?? defaultUrl);
   const dirty = $derived(current !== null && docsInput.trim() !== (current.docs_url ?? ''));
 
@@ -52,7 +52,7 @@
     return act(async () => {
       await saveSettings({ docs_url: null });
       docsInput = '';
-    }, defaultUrl ? 'Room docs link reset to the instance config.' : 'Room docs link removed.');
+    }, defaultUrl ? 'Room docs link reset to the default URL.' : 'Room docs link removed.');
   }
 
   function toggleSessions(event: Event) {
@@ -80,12 +80,12 @@
       </div>
       <div class="panel-body">
         <p class="hint">
-          The address the <em>Room docs</em> link in the left panel opens, for example the hostname you publish the
-          site on. Leave it empty to use the instance config.
+          Target URL of the <em>Room docs</em> link, such as the public hostname of a reverse proxy or tunnel
+          in front of the docs site. Leave empty to use the default URL.
         </p>
         <form class="form" onsubmit={saveDocs}>
           <label>
-            Address
+            URL
             <input
               type="url"
               inputmode="url"
@@ -97,17 +97,17 @@
           </label>
           <p class="hint">
             {#if defaultUrl}
-              From the instance config: <code>{defaultUrl}</code>
+              Default URL (<code>[docs]</code> in the instance config): <code>{defaultUrl}</code>
             {:else}
-              The docs site is off in the instance config (no <code>[docs]</code> section), so the link only
-              shows when an address is set here.
+              No default URL: the docs site is disabled (no <code>[docs]</code> section in the instance config).
+              The link is hidden until a URL is set here.
             {/if}
           </p>
           <div class="buttons">
             <button class="primary" disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save'}</button>
             {#if current.docs_url}
               <button type="button" disabled={busy} onclick={resetDocs}>
-                {defaultUrl ? 'Use the config address' : 'Remove'}
+                {defaultUrl ? 'Use default URL' : 'Remove'}
               </button>
             {/if}
           </div>
@@ -141,7 +141,6 @@
         <dd>
           {#if docsLink}
             <span class="mono">{docsLink}</span>
-            {#if current?.docs_url && defaultUrl}<span class="muted small">(config: <span class="mono">{defaultUrl}</span>)</span>{/if}
           {:else}Off{/if}
         </dd>
       </dl>
@@ -194,9 +193,5 @@
   dd {
     margin: 0;
     overflow-wrap: anywhere;
-  }
-
-  .small {
-    font-size: var(--fs-sm);
   }
 </style>
