@@ -142,16 +142,14 @@
     inset-inline-start: 50%;
     z-index: 60;
     padding: 8px 30px 10px;
-    border: 1px solid color-mix(in oklch, var(--danger) 72%, #000);
-    border-top: 0;
     border-radius: 0 0 20px 20px;
     background: linear-gradient(
       180deg,
-      var(--danger),
-      color-mix(in oklch, var(--danger) 88%, #000)
+      var(--danger-soft),
+      color-mix(in oklch, var(--danger-soft) 90%, var(--danger))
     );
-    box-shadow: 0 4px 12px color-mix(in oklch, var(--danger) 28%, transparent);
-    color: #fff;
+    box-shadow: 0 4px 10px color-mix(in oklch, var(--danger) 18%, transparent);
+    color: var(--danger);
     font-size: var(--fs-sm);
     font-weight: 600;
     white-space: nowrap;
