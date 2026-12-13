@@ -3,6 +3,7 @@
 mod azure;
 mod finding;
 mod instance;
+mod open_url;
 mod plan;
 mod proposal;
 mod repo;
@@ -57,6 +58,12 @@ enum Command {
     /// (also used by agents).
     #[command(subcommand)]
     Azure(azure::AzureCommand),
+    /// Open a link in the operator's own browser (the `BROWSER` of every
+    /// run): the attached web UI or desktop app offers it.
+    OpenUrl {
+        /// The http or https link.
+        url: String,
+    },
     /// Helpers for updates from the web UI (used by the rollback unit).
     #[command(subcommand, hide = true)]
     Update(update::UpdateCommand),
@@ -262,6 +269,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Install(args) => return system::install(args),
         Command::Upgrade(args) => return system::upgrade(args),
         Command::Uninstall(args) => return system::uninstall(args),
+        Command::OpenUrl { url } => return open_url::run(&url),
         other => other,
     };
     let config = cli
@@ -275,7 +283,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             instance::active_runs(&config, require_none)
         }
         Command::Backup { dest } => instance::backup(&config, dest),
-        Command::Install(_) | Command::Upgrade(_) | Command::Uninstall(_) => {
+        Command::Install(_)
+        | Command::Upgrade(_)
+        | Command::Uninstall(_)
+        | Command::OpenUrl { .. } => {
             unreachable!("handled above")
         }
         Command::Serve { web_dir } => serve::run(&config, web_dir),
