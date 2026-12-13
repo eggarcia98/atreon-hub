@@ -118,6 +118,8 @@ The second `-L` forwards a dev server running on port 3000. Over [Tailscale](htt
 
 Use a different local port for each instance (for example 17400 for `prod`, 17401 for `dev`). The browser then keeps each instance's token apart.
 
+To use the hub from a phone, publish it to your own devices with Tailscale Serve. See [Phone](phone.md).
+
 ## Security
 
 Atreon Hub is a tool for one trusted operator. Know these trade-offs before you use it:
@@ -126,6 +128,7 @@ Atreon Hub is a tool for one trusted operator. Know these trade-offs before you 
 - **Worktrees share their repository.** An agent that can commit in its worktree can change any branch of that repository.
 - **Stopping the server stops its agents.** Their runs are marked *interrupted*; open tabs resume them by themselves.
 - **The token is the only key to the API.** Anyone with the token and a tunnel can start agents. Keep the configuration file private.
+- **A phone keeps the token** in its browser storage, and there are no per-device tokens. Publish the hub with Tailscale Serve to your own devices only, never with Funnel (see [Phone](phone.md)).
 - **The room docs site has no login.** Publish it only behind one (see [Room docs](room-docs.md)).
 
 What is protected: worktrees are never force-removed, branches are never deleted, your main checkouts are never changed, and instances never share data.
