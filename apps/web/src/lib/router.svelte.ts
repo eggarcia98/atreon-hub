@@ -1,6 +1,6 @@
 // Workspace navigation. The hash holds only the main view: the overview
 // (#/), a session (#/runs/<id>), #/repositories, #/files, #/agents or
-// #/integrations or #/updates. Rooms have no address of their own: they open in the room
+// #/integrations, #/updates or #/settings. Rooms have no address of their own: they open in the room
 // window over the current view.
 
 import type { ProposedRoom } from './api';
@@ -15,6 +15,7 @@ export type View =
   | { kind: 'files' }
   | { kind: 'integrations' }
   | { kind: 'updates' }
+  | { kind: 'settings' }
   | { kind: 'session'; run: string };
 
 const TABS_KEY = 'atreon.tabs';
@@ -72,6 +73,8 @@ function parse(hash: string) {
     ui.view = { kind: 'integrations' };
   } else if (parts[0] === 'updates') {
     ui.view = { kind: 'updates' };
+  } else if (parts[0] === 'settings') {
+    ui.view = { kind: 'settings' };
   } else {
     // Older links to a room page open its window over the overview.
     if (parts[0] === 'rooms' && parts[1] && Number(parts[1]) > 0) ui.inspect = Number(parts[1]);

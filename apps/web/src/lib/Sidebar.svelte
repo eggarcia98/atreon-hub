@@ -5,6 +5,7 @@
   import {
     AGENT_LABELS,
     api,
+    errorMessage,
     type Activity,
     type Instance,
     type PullRequest,
@@ -15,6 +16,7 @@
   import Icon, { type IconName } from './Icon.svelte';
   import { go, newRoom, openSession, openRoom, ui } from './router.svelte';
   import PortsPanel from './PortsPanel.svelte';
+  import { docsUrl, saveSettings, settings, showSessions as sessionsShown } from './settings.svelte';
   import StateBadge from './StateBadge.svelte';
 
   let { instance, ondisconnect }: { instance: Instance; ondisconnect: () => void } = $props();
@@ -44,24 +46,17 @@
   }
   let showClosed = $state(false);
 
-  // Sessions under each room can be hidden; the choice is kept per browser.
-  const SESSIONS_KEY = 'atreon.sidebarSessions';
-  let showSessions = $state(readShowSessions());
-  function readShowSessions(): boolean {
+  // Sessions under each room can be hidden; the choice is a server setting.
+  const showSessions = $derived(sessionsShown());
+  async function toggleSessions() {
     try {
-      return localStorage.getItem(SESSIONS_KEY) !== 'hidden';
-    } catch {
-      return true;
+      await saveSettings({ show_sessions: !showSessions });
+    } catch (e) {
+      settings.error = errorMessage(e);
     }
   }
-  function toggleSessions() {
-    showSessions = !showSessions;
-    try {
-      localStorage.setItem(SESSIONS_KEY, showSessions ? 'shown' : 'hidden');
-    } catch {
-      // Lasts until reload.
-    }
-  }
+
+  const docs = $derived(docsUrl(instance.docs_url));
 
   const ACTIVITY: Record<Activity, { label: string; hint: string }> = {
     working: { label: 'Working', hint: 'Writing to its terminal now' },
@@ -223,13 +218,13 @@
         {p.label}
       </button>
     {/each}
-    {#if instance.docs_url}
+    {#if docs}
       <a
         class="place"
-        href={instance.docs_url}
+        href={docs}
         target="_blank"
         rel="noopener noreferrer"
-        title="Every room's plan and progress, read-only ({instance.docs_url})"
+        title="Every room's plan and progress, read-only ({docs})"
       >
         <Icon name="file-text" />
         Room docs
@@ -322,6 +317,16 @@
     <button class="ghost disconnect" onclick={ondisconnect} title="Forget this browser's token">
       <Icon name="log-out" size={15} />
       Disconnect
+    </button>
+    <button
+      class="icon gear"
+      class:active={ui.view.kind === 'settings'}
+      aria-current={ui.view.kind === 'settings' ? 'page' : undefined}
+      title="Settings"
+      aria-label="Settings"
+      onclick={() => go('/settings')}
+    >
+      <Icon name="sliders" size={15} />
     </button>
   </footer>
 </aside>
@@ -778,10 +783,20 @@
   footer {
     border-top: 1px solid var(--line);
     padding: 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .gear.active {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--accent);
   }
 
   .disconnect {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     justify-content: flex-start;
     gap: 10px;
     padding: 0 8px;

@@ -32,6 +32,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 <managed-root>/
   data/manager.db                 # catalog, rooms, sessions, runs, operation journal
   data/integrations/*.json        # integration settings (0600)
+  data/settings.json              # settings changed in the UI (0600)
   repositories/<repo-id>/         # base checkouts: never pulled, switched or edited
   rooms/<room folder>/
     <repo-id>/                    # linked worktree
@@ -40,6 +41,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 ```
 
 - **The config file** (0600) holds the instance name, ID, root, excludes, port and token. The server never writes it.
+- **`data/settings.json`** holds what the Settings page changes (`GET`/`PUT /api/v1/settings`). A value there overrides the config only in what the UI shows, such as the Room docs link.
 - **SQLite** holds relationships and history.
 - **Git** is the truth for files, refs and worktrees.
 - **`.atreon/`** files are the truth for findings and the plan, with no copy in SQLite. They live outside every worktree, so they never get committed.

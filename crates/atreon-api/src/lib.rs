@@ -25,6 +25,7 @@ mod pastes;
 mod ports;
 mod routes;
 mod sessions;
+mod settings;
 mod state;
 mod terminal;
 mod update;

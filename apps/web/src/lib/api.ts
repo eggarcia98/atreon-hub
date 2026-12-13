@@ -10,6 +10,16 @@ export type Instance = {
   docs_url: string | null;
 };
 
+/** Instance settings changed from the UI (`data/settings.json` on the server). */
+export type Settings = {
+  /** Where the Room docs link points instead of the config's address. */
+  docs_url: string | null;
+  /** The address from the instance config's `[docs]` section, if the site is on. */
+  docs_default_url: string | null;
+  /** Show each room's running session under it in the sidebar. */
+  show_sessions: boolean;
+};
+
 /** A branch a room could continue: local, on `origin`, or both. */
 export type Branch = {
   name: string;
@@ -540,6 +550,10 @@ async function request<T>(method: string, path: string, body?: unknown, timeoutM
 
 export const api = {
   instance: () => request<Instance>('GET', '/instance'),
+  settings: () => request<Settings>('GET', '/settings', undefined, QUICK_TIMEOUT_MS),
+  /** An empty or `null` `docsUrl` goes back to the config's address. */
+  saveSettings: (docsUrl: string | null, showSessions: boolean) =>
+    request<Settings>('PUT', '/settings', { docs_url: docsUrl, show_sessions: showSessions }),
 
   updateStatus: () => request<UpdateStatus>('GET', '/system/update', undefined, QUICK_TIMEOUT_MS),
   /** Fetches the source repository; may take a while on a slow network. */

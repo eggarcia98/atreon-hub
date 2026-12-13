@@ -11,6 +11,12 @@ Below the rooms, **Pre-rooms** lists your pre-rooms; its **+** button starts one
 
 Clicking a room opens its running session. If nothing is running, it opens the room window, where you start or resume a conversation. The gear button always opens the room window.
 
+The gear button at the bottom, beside **Disconnect**, opens **Settings**. Settings are saved on the server, so every browser and the desktop app share them:
+
+- **Room docs link:** the target URL of the *Room docs* link (see [Room docs](room-docs.md)).
+- **Left panel:** show or hide running sessions under rooms. The list button next to *Rooms* changes the same setting.
+- **This instance:** name, ID, version and the Room docs link, read-only.
+
 The **room window** has four tabs:
 
 - **Overview:** start an agent, see recent conversations, and see the worktrees;
