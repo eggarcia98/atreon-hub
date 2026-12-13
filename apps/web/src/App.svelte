@@ -20,6 +20,7 @@
   let instance = $state<Instance | null>(null);
   let checking = $state(true);
   let error = $state('');
+  const reconnectMessage = 'Lost connection to the server. Reconnecting…';
   const reconnecting = $derived(!!instance && (data.reconnecting || reconnectingTerminals.size > 0));
 
   async function verify() {
@@ -64,9 +65,9 @@
 </svelte:head>
 
 <div class="connection-status" role="status">
-  {#if reconnecting}Reconnecting…{/if}
+  {#if reconnecting}{reconnectMessage}{/if}
 </div>
-<div class="connection-notch" class:reconnecting aria-hidden="true">Reconnecting…</div>
+<div class="connection-notch" class:reconnecting aria-hidden="true">{reconnectMessage}</div>
 
 {#if checking}
   <div class="connecting" aria-live="polite">Connecting…</div>
@@ -143,16 +144,14 @@
     z-index: 60;
     padding: 8px 30px 10px;
     border-radius: 0 0 20px 20px;
-    background: linear-gradient(
-      180deg,
-      var(--danger-soft),
-      color-mix(in oklch, var(--danger-soft) 90%, var(--danger))
-    );
+    background: var(--danger);
     box-shadow: 0 4px 10px color-mix(in oklch, var(--danger) 18%, transparent);
-    color: var(--danger);
+    color: #fff;
     font-size: var(--fs-sm);
     font-weight: 600;
-    white-space: nowrap;
+    inline-size: max-content;
+    max-inline-size: calc(100% - 24px);
+    text-align: center;
     pointer-events: none;
     visibility: hidden;
     transform: translate(-50%, -100%);

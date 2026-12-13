@@ -7,7 +7,7 @@ The **left panel** has the main pages (Overview, Repositories, Files, Agents, In
 - its branch and its newest pull request;
 - its running agent, marked **Working** while the agent writes, or **Review** (amber) when it finished something you have not looked at yet.
 
-If the connection drops, a **Reconnecting…** notch appears at the top of the window and disappears when the connection recovers.
+If the connection drops, a notch at the top of the window shows **Lost connection to the server. Reconnecting…** and disappears when the connection recovers.
 
 Below the rooms, **Pre-rooms** lists your pre-rooms; its **+** button starts one from a name and the repositories (see [Pre-room](concepts.md#pre-room)). A pre-room with suggested rooms shows how many.
 
