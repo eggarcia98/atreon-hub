@@ -14,7 +14,9 @@
   import Login from './routes/Login.svelte';
   import Repositories from './routes/Repositories.svelte';
   import RunView from './routes/RunView.svelte';
+  import Settings from './routes/Settings.svelte';
   import Updates from './routes/Updates.svelte';
+  import { loadSettings } from './lib/settings.svelte';
   import { reloadNow, startUpdateChecks, update } from './lib/update.svelte';
 
   let instance = $state<Instance | null>(null);
@@ -48,6 +50,7 @@
   // which must not restart it.
   $effect(() => {
     if (!instance) return;
+    untrack(loadSettings);
     return untrack(() => startPolling(() => ui.tabs));
   });
 
@@ -83,6 +86,8 @@
           <Integrations />
         {:else if ui.view.kind === 'updates'}
           <Updates />
+        {:else if ui.view.kind === 'settings'}
+          <Settings {instance} />
         {:else if ui.view.kind === 'files'}
           <!-- Loaded on first use: the editor is the largest part of the UI. -->
           {#await import('./routes/Files.svelte')}

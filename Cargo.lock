@@ -125,6 +125,7 @@ dependencies = [
  "getrandom 0.4.3",
  "pulldown-cmark",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -1,0 +1,44 @@
+// Instance settings changed from the UI. They are kept on the server, so
+// every browser and the desktop app see the same values.
+
+import { api, errorMessage, type Settings } from './api';
+
+export const settings = $state({
+  /** `null` until loaded from the server. */
+  value: null as Settings | null,
+  error: '',
+});
+
+/** The address the Room docs link opens: the saved one, else the config's. */
+export function docsUrl(fallback: string | null): string | null {
+  const s = settings.value;
+  return s ? (s.docs_url ?? s.docs_default_url) : fallback;
+}
+
+/** Sessions under rooms in the sidebar; shown until settings load. */
+export function showSessions(): boolean {
+  return settings.value?.show_sessions ?? true;
+}
+
+export async function loadSettings(): Promise<void> {
+  try {
+    settings.value = await api.settings();
+    settings.error = '';
+  } catch (e) {
+    settings.error = errorMessage(e);
+  }
+}
+
+/** Saves a change; on failure the shown value goes back and the error is thrown. */
+export async function saveSettings(change: Partial<Pick<Settings, 'docs_url' | 'show_sessions'>>): Promise<void> {
+  const before = settings.value ?? (await api.settings());
+  const next = { ...before, ...change };
+  settings.value = next;
+  try {
+    settings.value = await api.saveSettings(next.docs_url, next.show_sessions);
+    settings.error = '';
+  } catch (e) {
+    settings.value = before;
+    throw e;
+  }
+}

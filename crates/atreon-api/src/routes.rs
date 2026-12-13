@@ -23,8 +23,8 @@ use crate::dto::{
 };
 use crate::state::StateInner;
 use crate::{
-    ApiError, AppState, auth, changes, files, findings, integrations, pastes, ports, terminal,
-    update,
+    ApiError, AppState, auth, changes, files, findings, integrations, pastes, ports, settings,
+    terminal, update,
 };
 
 /// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
@@ -33,6 +33,7 @@ const FILE_BODY_LIMIT: usize = 8 * 1024 * 1024;
 pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/instance", get(instance))
+        .route("/settings", get(settings::get).put(settings::put))
         .route("/system/update", get(update::status).post(update::start))
         .route("/system/update/check", post(update::check))
         .route("/system/update/stop-sessions", post(update::stop_sessions))
@@ -222,8 +223,13 @@ fn room_dto(inner: &StateInner, room: RoomId) -> Result<RoomDto, ApiError> {
 
 // ----- instance --------------------------------------------------------------
 
-async fn instance(State(state): State<AppState>) -> Json<InstanceDto> {
-    Json(InstanceDto::from(&state.inner.instance))
+async fn instance(State(state): State<AppState>) -> Result<Json<InstanceDto>, ApiError> {
+    blocking(&state, |inner| {
+        let mut dto = InstanceDto::from(&inner.instance);
+        dto.docs_url = settings::effective_docs_url(inner);
+        Ok(Json(dto))
+    })
+    .await
 }
 
 // ----- repositories ------------------------------------------------------------

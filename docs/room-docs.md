@@ -39,6 +39,8 @@ public_url = "https://rooms.example.com"   # optional: where readers reach it
 
 The site lists every room with its progress, and each room has a page. The web UI then shows a *Room docs* link in the left panel.
 
+To make that link open another address, such as the hostname you publish the site on, set it in **Settings → Room docs link** in the web UI. It only changes the link: the site still listens on its `[docs]` port, and the config file is not changed. Clear the field to go back to the config's address.
+
 The site is read-only. It runs no scripts, loads nothing from other sites, and has no login of its own. It does show room titles, branch names, file paths, plan text and open findings. **Never publish it without a login in front of it.**
 
 ## Publish it with Cloudflare

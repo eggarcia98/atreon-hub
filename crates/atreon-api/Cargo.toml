@@ -27,6 +27,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "time"] }
 tower-http.workspace = true
 pulldown-cmark.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 atreon-adapters.workspace = true
