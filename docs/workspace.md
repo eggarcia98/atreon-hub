@@ -48,6 +48,8 @@ Useful keys:
 
 **Paste images or files** into a terminal, or drop them on it. They are saved in the room on the server, and their paths are typed for the agent. When an agent copies text, it goes to your clipboard. If the browser blocks that, a *Copy to clipboard* button appears.
 
+**Open links on your computer.** Cmd+click (macOS) or Ctrl+click a link in a terminal to open it in your browser; the desktop app opens it in your default browser. When an agent or a console command opens a link itself (Codex, `gh pr view --web`, anything that uses `BROWSER`), an *Open in browser* button appears at the bottom of the terminal. Only http and https links are offered, and nothing opens without your click. This works for agents and consoles started after the upgrade, not for a program on another machine reached with `ssh`.
+
 ## Changes
 
 The right panel lists each worktree's Git changes:

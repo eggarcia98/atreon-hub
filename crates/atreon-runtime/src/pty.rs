@@ -72,6 +72,9 @@ pub(crate) fn spawn(spec: &SpawnSpec<'_>) -> io::Result<(Child, File)> {
         .current_dir(spec.cwd)
         .env_clear()
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
+        // Lets `atreon open-url` reach this terminal from any child, even
+        // one without a controlling terminal.
+        .env("ATREON_TTY", OsStr::from_bytes(name.as_bytes()))
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))
         .stderr(Stdio::from(slave));
