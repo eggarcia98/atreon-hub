@@ -414,6 +414,28 @@
     if (controller === null && !outcome) takeControl();
   }
 
+  // Touch scrolling. xterm 6 scrolls only on wheel events, so a one-finger
+  // drag is replayed as wheel events on the spot touched. xterm then does
+  // what it does for a mouse wheel: scroll back through the output, or send
+  // the scroll to an agent that draws its own screen.
+  let touchY: number | null = null;
+
+  function onTouchStart(e: TouchEvent) {
+    touchY = e.touches.length === 1 ? e.touches[0].clientY : null;
+  }
+
+  function onTouchMove(e: TouchEvent) {
+    if (touchY === null || e.touches.length !== 1) return;
+    const { clientX, clientY } = e.touches[0];
+    const deltaY = touchY - clientY;
+    touchY = clientY;
+    if (!deltaY || !(e.target instanceof Element)) return;
+    e.preventDefault();
+    e.target.dispatchEvent(
+      new WheelEvent('wheel', { deltaY, deltaMode: WheelEvent.DOM_DELTA_PIXEL, clientX, clientY, bubbles: true, cancelable: true }),
+    );
+  }
+
   onMount(() => {
     term = new Terminal({
       cursorBlink: true,
@@ -441,6 +463,8 @@
     term.registerLinkProvider({ provideLinks });
     // Captured before the terminal's own handler, so an image is not lost.
     container.addEventListener('paste', onPaste, true);
+    container.addEventListener('touchstart', onTouchStart, { passive: true });
+    container.addEventListener('touchmove', onTouchMove, { passive: false });
     term.onData((data) => {
       if (controller === 'me') sendInput(data);
     });
@@ -469,6 +493,8 @@
     observer?.disconnect();
     socket?.close();
     container?.removeEventListener('paste', onPaste, true);
+    container?.removeEventListener('touchstart', onTouchStart);
+    container?.removeEventListener('touchmove', onTouchMove);
     term?.dispose();
   });
 </script>
@@ -537,6 +563,8 @@
     height: 100%;
     padding: 10px 4px 6px 12px;
     overflow: hidden;
+    /* Drags scroll the terminal (see onTouchMove), not the page. */
+    touch-action: none;
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
   }
