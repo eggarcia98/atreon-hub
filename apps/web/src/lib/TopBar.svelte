@@ -38,7 +38,7 @@
       <h1>{room?.title ?? 'Session'}</h1>
       <span class="meta">{room ? `#${room.id} · ` : ''}{agent ?? 'Console'}</span>
     {:else}
-      <h1>{place?.label ?? 'Atreon'}</h1>
+      <h1>{place?.label ?? (ui.view.kind === 'settings' ? 'Settings' : 'Atreon')}</h1>
     {/if}
   </div>
 

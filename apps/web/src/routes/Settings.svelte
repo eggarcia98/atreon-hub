@@ -194,4 +194,15 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
+
+  :global(html.phone) {
+    dl {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+
+    dd + dt {
+      margin-top: 8px;
+    }
+  }
 </style>
