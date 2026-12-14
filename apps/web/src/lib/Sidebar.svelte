@@ -12,9 +12,9 @@
     type Room,
   } from './api';
   import AgentIcon from './AgentIcon.svelte';
-  import { data, ensureRun, isOpen } from './data.svelte';
-  import Icon, { type IconName } from './Icon.svelte';
-  import { go, newRoom, openSession, openRoom, ui } from './router.svelte';
+  import { data, ensureRun, isOpen, roomOfRun } from './data.svelte';
+  import Icon from './Icon.svelte';
+  import { go, newRoom, openSession, openRoom, PLACES, ui } from './router.svelte';
   import PortsPanel from './PortsPanel.svelte';
   import { docsUrl, saveSettings, settings, showSessions as sessionsShown } from './settings.svelte';
   import StateBadge from './StateBadge.svelte';
@@ -80,15 +80,6 @@
     return [...new Set(t.members.flatMap((m) => (m.branch ? [m.branch] : [])))];
   }
 
-  const places: { kind: 'home' | 'repositories' | 'files' | 'agents' | 'integrations' | 'updates'; label: string; icon: IconName; path: string }[] = [
-    { kind: 'home', label: 'Overview', icon: 'home', path: '/' },
-    { kind: 'repositories', label: 'Repositories', icon: 'repos', path: '/repositories' },
-    { kind: 'files', label: 'Files', icon: 'files', path: '/files' },
-    { kind: 'agents', label: 'Agents', icon: 'agents', path: '/agents' },
-    { kind: 'integrations', label: 'Integrations', icon: 'plug', path: '/integrations' },
-    { kind: 'updates', label: 'Updates', icon: 'download', path: '/updates' },
-  ];
-
   const matches = $derived.by(() => {
     const q = filter.trim().toLowerCase().replace(/^#/, '');
     const all = [...data.rooms].sort((a, b) => b.id - a.id);
@@ -102,10 +93,7 @@
   // The room in view: the one inspected, else the one whose session is shown.
   const current = $derived.by(() => {
     if (ui.inspect !== null) return ui.inspect;
-    if (ui.view.kind === 'session') {
-      const run = ui.view.run;
-      return data.runs[run]?.room_id ?? data.rooms.find((t) => t.active_run === run || t.active_console === run)?.id;
-    }
+    if (ui.view.kind === 'session') return roomOfRun(ui.view.run);
     return undefined;
   });
 
@@ -207,7 +195,7 @@
   </header>
 
   <nav aria-label="Places">
-    {#each places as p (p.kind)}
+    {#each PLACES as p (p.kind)}
       <button
         class="place"
         class:active={ui.view.kind === p.kind}
@@ -792,6 +780,47 @@
     background: var(--surface);
     border-color: var(--line);
     color: var(--accent);
+  }
+
+  /* Phone: the sidebar is the navigation drawer (see App.svelte). Rows are
+     touch height, the room settings button is always shown (there is no
+     hover), and the keyboard shortcut hint is dropped. */
+  :global(html.phone) {
+    a.place {
+      min-height: 44px;
+    }
+
+    .search {
+      height: 44px;
+      margin: 4px 10px 8px;
+    }
+
+    .search input {
+      min-height: 0;
+      height: 40px;
+    }
+
+    kbd {
+      display: none;
+    }
+
+    .settings {
+      width: 44px;
+      opacity: 1;
+    }
+
+    .side {
+      padding: 0;
+    }
+
+    .room {
+      justify-content: center;
+      padding: 8px;
+    }
+
+    .sessions {
+      padding-bottom: 6px;
+    }
   }
 
   .disconnect {

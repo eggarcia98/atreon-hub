@@ -22,6 +22,8 @@ One binary, `atreon`. Its `serve` command runs everything in one process: the HT
 | `apps/web` | Svelte 5 UI with xterm.js and CodeMirror; design tokens in `src/app.css` |
 | `apps/desktop` | Tauri 2 shell: profiles, SSH tunnels, port forwards |
 
+**Phone layout.** The web UI has one component tree for every screen size. `apps/web/src/lib/layout.svelte.ts` holds the only breakpoint. It sets `layout.phone` for scripts and the `phone` class on `<html>` for styles. Each component keeps its phone rules in a `:global(html.phone) { … }` block next to its desktop styles, and shared rules (touch sizes, modals as bottom sheets, `table.stack`) are in `app.css`. Don't write width media queries.
+
 All API endpoints are under `/api/v1`, take a bearer token, and return errors as `{"error": {"code", "message"}}`. The terminal WebSocket authenticates with the token in its first message. `routes.rs` is the endpoint reference.
 
 Blocking work (Git, SQLite, process control) runs on the blocking pool, never on async threads. Workspace operations are serialized by one lock.

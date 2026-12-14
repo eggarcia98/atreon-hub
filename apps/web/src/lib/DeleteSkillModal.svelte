@@ -79,7 +79,7 @@
 
 <style>
   .modal {
-    width: min(520px, calc(100vw - 32px));
+    --modal-width: 520px;
   }
 
   ul {

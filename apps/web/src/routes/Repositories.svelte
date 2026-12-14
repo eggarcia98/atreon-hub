@@ -173,7 +173,7 @@
     <div class="panel">
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling) -->
       <div class="table-scroll" role="region" aria-label="Repositories table" tabindex="0">
-        <table>
+        <table class="stack">
           <thead><tr><th>Repository</th><th>Remote</th><th>Default branch</th><th>State</th><th></th></tr></thead>
           <tbody>
             {#each repos as repo (repo.id)}
@@ -182,13 +182,13 @@
                   <strong>{repo.id}</strong>
                   {#if repo.is_frontend}<span class="badge">Frontend</span>{/if}
                 </td>
-                <td class="mono remote" title={repo.remote_url}>{repo.remote_url}</td>
+                <td class="mono remote full" title={repo.remote_url}>{repo.remote_url}</td>
                 <td class="mono">{repo.default_base ?? ''}</td>
                 <td>
                   <StateBadge state={repo.state} />
                   {#if repo.last_error}<div class="error small">{repo.last_error}</div>{/if}
                 </td>
-                <td>
+                <td class="end">
                   <div class="repo-actions">
                     {#if repo.state === 'ready'}
                       <button class="icon" disabled={busy} title="Fetch from origin" aria-label="Fetch {repo.id}" onclick={() => fetchRepo(repo)}>
@@ -207,7 +207,7 @@
               </tr>
               {#if retrying === repo.id}
                 <tr>
-                  <td colspan="5">
+                  <td colspan="5" class="full">
                     <div class="fields">
                       <label class="url">
                         Remote URL, or another address for it (for example SSH)

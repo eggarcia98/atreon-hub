@@ -219,6 +219,17 @@
     width: 160px;
   }
 
+  :global(html.phone) {
+    .link-form .row {
+      flex-wrap: wrap;
+    }
+
+    .link-form input:not([type]) {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
   .check {
     display: flex;
     align-items: center;

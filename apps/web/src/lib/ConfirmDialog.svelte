@@ -41,7 +41,7 @@
 
   .modal.confirm-layer {
     z-index: 41;
-    width: min(440px, calc(100vw - 32px));
+    --modal-width: 440px;
   }
 
   p {
