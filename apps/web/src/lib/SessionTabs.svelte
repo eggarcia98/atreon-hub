@@ -21,6 +21,8 @@
     showSession,
   } from './roomTabs.svelte';
 
+  let { onrun }: { onrun?: () => void } = $props();
+
   const room = $derived.by(() => {
     if (ui.view.kind !== 'session') return undefined;
     const run = ui.view.run;
@@ -73,6 +75,7 @@
 
   function openRun(id: string) {
     if (room !== undefined) showSession(room);
+    onrun?.();
     openSession(id);
   }
 
@@ -284,6 +287,19 @@
   .tab.active .close,
   .close:focus-visible {
     opacity: 1;
+  }
+
+  :global(html.phone) {
+    .tab {
+      height: 44px;
+      min-width: auto;
+    }
+
+    .close {
+      width: 44px;
+      opacity: 1;
+      margin-right: 0;
+    }
   }
 
   .close:hover {

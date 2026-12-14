@@ -337,6 +337,29 @@
     display: flex;
   }
 
+  :global(html.phone) {
+    .quick {
+      position: static;
+      display: flex;
+      padding-inline-end: 4px;
+      background: transparent;
+    }
+
+    .file {
+      height: auto;
+      min-width: 0;
+    }
+
+    .name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mini {
+      width: 44px;
+    }
+  }
+
   .mini {
     width: 22px;
     height: 22px;

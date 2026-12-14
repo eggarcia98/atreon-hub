@@ -7,6 +7,7 @@
   import { onMount } from 'svelte';
   import { api, ApiError, errorMessage, newIdempotencyKey, type Room } from './api';
   import type { TerminalTheme } from './terminalTheme';
+  import { layout } from './layout.svelte';
   import TerminalView from './TerminalView.svelte';
 
   let {
@@ -14,6 +15,7 @@
     anchor,
     theme = 'dark',
     autostart = true,
+    active = true,
     onchange,
   }: {
     room: Room;
@@ -21,6 +23,7 @@
     theme?: TerminalTheme;
     /** Open a console when the pane is shown and none runs. */
     autostart?: boolean;
+    active?: boolean;
     onchange: () => Promise<void>;
   } = $props();
 
@@ -96,7 +99,7 @@
 <div class="pane">
   {#if runId && !ended}
     {#key runId}
-      <TerminalView {runId} onexit={exited} autofocus={false} edge="bottom" {theme} />
+      <TerminalView {runId} onexit={exited} autofocus={false} edge={layout.phone ? 'all' : 'bottom'} {theme} {active} />
     {/key}
     {#if runAnchor && runAnchor !== anchor}
       <div class="note {theme}">

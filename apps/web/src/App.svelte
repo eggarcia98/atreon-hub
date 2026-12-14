@@ -252,6 +252,10 @@
   }
 
   :global(html.phone) {
+    .connection-notch {
+      inset-block-start: var(--viewport-top, 0px);
+    }
+
     .app {
       grid-template-columns: minmax(0, 1fr);
     }

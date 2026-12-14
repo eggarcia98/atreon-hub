@@ -1,11 +1,10 @@
 <script lang="ts">
   // The phone layout's top bar, in place of the sidebar: the menu button
-  // opens the sidebar as a drawer; in a session, a Back button returns to
-  // where the session was opened from. Desktop never shows it.
+  // opens the sidebar as a drawer; in a session, a Back button opens Overview. Desktop never shows it.
   import { AGENT_LABELS } from './api';
   import { data, ensureRun, roomById, roomOfRun } from './data.svelte';
   import Icon from './Icon.svelte';
-  import { back, openRoom, PLACES, ui } from './router.svelte';
+  import { go, openRoom, PLACES, ui } from './router.svelte';
 
   /** Sessions finished and not looked at since: the menu button shows a dot. */
   const reviews = $derived(Object.values(data.activity).filter((a) => a === 'waiting').length);
@@ -18,7 +17,7 @@
 
 <header class="topbar">
   {#if session}
-    <button class="bar-button" aria-label="Back" onclick={back}>
+    <button class="bar-button" aria-label="Back" onclick={() => go('/')}>
       <Icon name="arrow-left" size={18} />
     </button>
   {:else}

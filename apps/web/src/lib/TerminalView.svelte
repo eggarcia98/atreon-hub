@@ -6,12 +6,13 @@
   // operator can type at once; taking it from another client stays explicit.
   // The view fills its parent, which sets the height. With `autofocus` off
   // (the console beside an agent) it takes the keyboard only when clicked.
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { FitAddon } from '@xterm/addon-fit';
   import { Terminal, type ILink } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { errorMessage, pasteImage, terminalAuthMessage, terminalUrl } from './api';
   import { reconnectingTerminals } from './data.svelte';
+  import { layout } from './layout.svelte';
   import Icon from './Icon.svelte';
   import { TERMINAL_THEMES, type TerminalTheme } from './terminalTheme';
 
@@ -25,6 +26,7 @@
     ongone,
     autofocus = true,
     agentInput = false,
+    active = true,
     edge = 'all',
     theme = 'dark',
   }: {
@@ -34,6 +36,7 @@
     ongone?: () => void;
     autofocus?: boolean;
     agentInput?: boolean;
+    active?: boolean;
     edge?: 'all' | 'top' | 'bottom';
     theme?: TerminalTheme;
   } = $props();
@@ -54,6 +57,29 @@
   let controller = $state<Controller>(null);
   let outcome = $state<Outcome | null>(null);
   let connected = $state(false);
+  let ctrl = $state(false);
+  let releasePending = $state(false);
+  let releasedOnPhone = false;
+  let fitFrame = 0;
+  let canType = $derived(connected && active && controller === 'me' && !releasePending && !outcome);
+
+  const phoneKeys = [
+    { label: 'Esc', data: '\x1b' },
+    { label: 'Tab', data: '\t' },
+    { label: '←', name: 'Left', arrow: 'D' },
+    { label: '↑', name: 'Up', arrow: 'A' },
+    { label: '↓', name: 'Down', arrow: 'B' },
+    { label: '→', name: 'Right', arrow: 'C' },
+    { label: 'Enter', data: '\r' },
+    { label: 'y', name: 'Type y', data: 'y' },
+    { label: 'n', name: 'Type n', data: 'n' },
+  ];
+
+  function phoneKey(key: (typeof phoneKeys)[number]) {
+    const prefix = term.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[';
+    const data = key.arrow ? (ctrl ? '\x1b[1;5' : prefix) + key.arrow : key.data;
+    if (data) term.input(data, true);
+  }
   let notice = $state('');
   /** Files being sent to the server, after a paste or drop. */
   let pasting = $state(0);
@@ -257,24 +283,48 @@
     send({ type: 'input', data: toBase64(encoder.encode(data)) });
   }
 
+  // A watching phone keeps the server's cell grid and fits its rendering
+  // locally. Only the controller sends a new PTY size.
+  function fitPhoneScreen() {
+    const root = term?.element;
+    if (!root) return;
+    const screen = root.querySelector<HTMLElement>('.xterm-screen');
+    const width = screen?.offsetWidth ?? 0;
+    const height = screen?.offsetHeight ?? 0;
+    if (!layout.phone || controller === 'me' || !width || !height || !container.clientWidth || !container.clientHeight) {
+      root.style.removeProperty('zoom');
+      return;
+    }
+    const availableWidth = container.clientWidth - 10;
+    const availableHeight = container.clientHeight - 16;
+    root.style.zoom = String(Math.max(0.01, Math.min(1, availableWidth / width, availableHeight / height)));
+  }
+
+  function queuePhoneFit() {
+    cancelAnimationFrame(fitFrame);
+    fitFrame = requestAnimationFrame(fitPhoneScreen);
+  }
+
   /** As controller, size the remote terminal to fit this window. */
   function sendFit() {
-    if (controller !== 'me') return;
+    if (!canType || document.hidden || !container.clientWidth || !container.clientHeight) return;
     const dims = fit.proposeDimensions();
     if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows)) return;
     const cols = Math.max(2, Math.floor(dims.cols));
     const rows = Math.max(2, Math.floor(dims.rows));
-    if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
+    if (cols === term.cols && rows === term.rows) return;
+    term.resize(cols, rows);
     send({ type: 'resize', rows, cols });
   }
 
   function connect() {
-    if (disposed) return;
+    if (disposed || (layout.phone && document.hidden)) return;
     const ws = new WebSocket(terminalUrl(runId));
     socket = ws;
     let attached = false;
     ws.onopen = () => ws.send(terminalAuthMessage());
     ws.onmessage = (event) => {
+      if (socket !== ws) return;
       const m = JSON.parse(event.data as string);
       switch (m.type) {
         case 'snapshot':
@@ -287,22 +337,33 @@
           term.write(fromBase64(m.data));
           controller = m.controller;
           outcome = m.outcome;
-          claimIfFree();
-          if (controller === 'me' && autofocus) term.focus();
+          if (!layout.phone) claimIfFree();
+          queuePhoneFit();
+          if (controller === 'me') {
+            sendFit();
+            if (!layout.phone && autofocus) term.focus();
+          }
           break;
         case 'output':
           term.write(fromBase64(m.data));
           break;
         case 'resized':
           if (controller !== 'me') term.resize(m.cols, m.rows);
+          queuePhoneFit();
           break;
         case 'control':
           controller = m.controller;
+          releasePending = false;
+          fitPhoneScreen();
           if (controller === 'me') {
-            sendFit();
-            if (autofocus) term.focus();
+            if (layout.phone && !active) releaseControl();
+            else if (layout.phone) void tick().then(sendFit);
+            else sendFit();
+            if (!layout.phone && autofocus) term.focus();
+          } else if (layout.phone) {
+            ctrl = false;
           }
-          claimIfFree();
+          if (!layout.phone) claimIfFree();
           break;
         case 'exited':
           outcome = m.outcome;
@@ -320,8 +381,12 @@
       }
     };
     ws.onclose = () => {
+      if (socket !== ws) return;
       connected = false;
       socket = null;
+      controller = null;
+      releasePending = false;
+      ctrl = false;
       // Reconnect for a fresh snapshot unless the run has ended. This also
       // recovers when the server dropped us for falling behind.
       if (!disposed && !outcome) {
@@ -331,7 +396,31 @@
     };
   }
 
+  function resumeAttachment() {
+    if (!layout.phone || outcome || document.hidden) return;
+    clearTimeout(reconnectTimer);
+    const previous = socket;
+    socket = null;
+    connected = false;
+    controller = null;
+    releasePending = false;
+    ctrl = false;
+    previous?.close();
+    reconnectingTerminals.add(connection);
+    connect();
+  }
+
+  function releaseControl(explicit = false) {
+    if (explicit) releasedOnPhone = true;
+    if (controller !== 'me' || releasePending || !connected) return;
+    releasePending = true;
+    ctrl = false;
+    term.blur();
+    send({ type: 'release_control' });
+  }
+
   function takeControl() {
+    releasedOnPhone = false;
     send({ type: 'take_control' });
   }
 
@@ -411,7 +500,7 @@
 
   /** Takes control when nobody has it and the run is still live. */
   function claimIfFree() {
-    if (controller === null && !outcome) takeControl();
+    if (connected && controller === null && !outcome && (!layout.phone || (active && !releasedOnPhone && !document.hidden))) takeControl();
   }
 
   // Touch scrolling. xterm 6 scrolls only on wheel events, so a one-finger
@@ -419,21 +508,37 @@
   // what it does for a mouse wheel: scroll back through the output, or send
   // the scroll to an agent that draws its own screen.
   let touchY: number | null = null;
+  let touchMoved = false;
+
+  function onTouchEnd(e: TouchEvent) {
+    if (touchMoved && e.cancelable) e.preventDefault();
+    touchY = null;
+  }
 
   function onTouchStart(e: TouchEvent) {
+    touchMoved = false;
     touchY = e.touches.length === 1 ? e.touches[0].clientY : null;
   }
 
   function onTouchMove(e: TouchEvent) {
-    if (touchY === null || e.touches.length !== 1) return;
+    if (touchY === null || e.touches.length !== 1 || !(e.target instanceof Element)) return;
     const { clientX, clientY } = e.touches[0];
     const deltaY = touchY - clientY;
+    if (!touchMoved && Math.abs(deltaY) < 5) return;
     touchY = clientY;
-    if (!deltaY || !(e.target instanceof Element)) return;
+    touchMoved = true;
     e.preventDefault();
+    if (layout.phone && (term.buffer.active.type === 'normal' || !canType)) {
+      if (deltaY) term.scrollLines(Math.sign(deltaY) * Math.max(1, Math.round(Math.abs(deltaY) / 16)));
+      return;
+    }
     e.target.dispatchEvent(
       new WheelEvent('wheel', { deltaY, deltaMode: WheelEvent.DOM_DELTA_PIXEL, clientX, clientY, bubbles: true, cancelable: true }),
     );
+  }
+
+  function onPageShow(event: PageTransitionEvent) {
+    if (event.persisted) resumeAttachment();
   }
 
   onMount(() => {
@@ -457,6 +562,7 @@
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container);
+    if (layout.phone && term.textarea) term.textarea.readOnly = true;
     term.attachCustomKeyEventHandler(onKey);
     term.parser.registerOscHandler(52, onOsc52);
     term.parser.registerOscHandler(7717, onOpenUrl);
@@ -465,15 +571,26 @@
     container.addEventListener('paste', onPaste, true);
     container.addEventListener('touchstart', onTouchStart, { passive: true });
     container.addEventListener('touchmove', onTouchMove, { passive: false });
+    container.addEventListener('touchend', onTouchEnd, { passive: false });
+    document.addEventListener('visibilitychange', resumeAttachment);
+    window.addEventListener('pageshow', onPageShow);
     term.onData((data) => {
-      if (controller === 'me') sendInput(data);
+      if (!canType) return;
+      if (ctrl) {
+        ctrl = false;
+        if (/^[a-z@\[\\\]\^_]$/i.test(data)) {
+          data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31);
+        }
+      }
+      sendInput(data);
     });
     term.onBinary((data) => {
-      if (controller !== 'me') return;
+      if (!canType) return;
       const bytes = Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff);
       send({ type: 'input', data: toBase64(bytes) });
     });
     observer = new ResizeObserver(() => {
+      queuePhoneFit();
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(sendFit, 150);
     });
@@ -485,16 +602,31 @@
     if (term) term.options.theme = TERMINAL_THEMES[theme];
   });
 
+  $effect(() => {
+    const phone = layout.phone;
+    const readOnly = phone && !canType;
+    const hidden = phone && !active;
+    if (!term) return;
+    if (term.textarea) term.textarea.readOnly = readOnly;
+    if (hidden && connected) releaseControl();
+    else if (phone) claimIfFree();
+    queuePhoneFit();
+  });
+
   onDestroy(() => {
     disposed = true;
     clearTimeout(reconnectTimer);
     reconnectingTerminals.delete(connection);
     clearTimeout(resizeTimer);
+    cancelAnimationFrame(fitFrame);
     observer?.disconnect();
     socket?.close();
     container?.removeEventListener('paste', onPaste, true);
     container?.removeEventListener('touchstart', onTouchStart);
     container?.removeEventListener('touchmove', onTouchMove);
+    container?.removeEventListener('touchend', onTouchEnd);
+    document.removeEventListener('visibilitychange', resumeAttachment);
+    window.removeEventListener('pageshow', onPageShow);
     term?.dispose();
   });
 </script>
@@ -503,12 +635,30 @@
 <div
   class="view"
   class:dropping
+  class:phone={layout.phone}
   role="presentation"
   ondragover={onDragOver}
   ondragleave={() => (dropping = false)}
   ondrop={onDrop}
 >
   <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
+  {#if layout.phone && connected && !outcome}
+    <div class="phone-controls {theme}">
+      {#if controller === 'me'}
+        <div class="phone-keys" role="group" aria-label="Terminal keys">
+          <button disabled={!canType} aria-pressed={ctrl} onpointerdown={(e) => e.preventDefault()} onclick={() => (ctrl = !ctrl)}>Ctrl</button>
+          {#each phoneKeys as key (key.label)}
+            <button disabled={!canType} aria-label={key.name ?? key.label} onpointerdown={(e) => e.preventDefault()} onclick={() => phoneKey(key)}>{key.label}</button>
+          {/each}
+        </div>
+        <button class="keyboard" aria-label="Keyboard" title="Keyboard" disabled={!canType} onclick={() => term.focus()}><Icon name="keyboard" size={17} /></button>
+        <button class="lease" aria-label="Release control" disabled={!canType} onclick={() => releaseControl(true)}>Release</button>
+      {:else}
+        <span class="viewing" role="status">{controller === 'other' ? 'Another window has control' : 'Watching'}</span>
+        <button class="lease" onclick={takeControl}>Take control</button>
+      {/if}
+    </div>
+  {/if}
   {#if pendingLink !== null}
     <div class="float link {theme}" role="status">
       <Icon name="info" size={13} />The agent wants to open
@@ -526,7 +676,7 @@
   {:else if copiedNote}
     <div class="float copy {theme}" role="status"><Icon name="check" size={13} />Copied</div>
   {/if}
-  {#if outcome || (connected && controller !== 'me') || notice || pasting}
+  {#if outcome || (!layout.phone && connected && controller !== 'me') || notice || pasting}
     <div class="float {theme}" role="status">
       {#if pasting}
         <span class="spinner"></span>Sending {pasting === 1 ? 'file' : `${pasting} files`} to the server…
@@ -550,6 +700,111 @@
     position: relative;
   }
 
+  .view.phone {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .view.phone .terminal {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    border-width: 0;
+    padding: 0;
+  }
+
+  .view.phone .terminal :global(.xterm) {
+    padding: 10px 4px 6px 5px;
+  }
+
+  .phone-controls {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+    border-radius: 0 0 var(--r-md) var(--r-md);
+    border-top: 1px solid var(--terminal-divider);
+    background: var(--terminal-surface);
+    color: var(--terminal-ink);
+  }
+
+  .phone-controls.dark,
+  .terminal.dark {
+    --terminal-surface: #1f2227;
+    --terminal-divider: #353a42;
+    --terminal-ink: #b9bfc8;
+    --terminal-active: #353a42;
+  }
+
+  .phone-controls.light,
+  .terminal.light {
+    --terminal-surface: #fdfdfb;
+    --terminal-divider: var(--line);
+    --terminal-ink: var(--ink-2);
+    --terminal-active: var(--chrome-hover);
+  }
+
+  .view.phone:has(.phone-controls) .terminal {
+    border-radius: var(--r-md) var(--r-md) 0 0;
+  }
+
+  .viewing {
+    flex: 1;
+    align-self: center;
+    padding-inline-start: 10px;
+    font-size: var(--fs-sm);
+  }
+
+  .phone-keys {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    gap: 1px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .phone-keys button {
+    flex: 0 0 auto;
+    min-width: 44px;
+    padding-inline: 6px;
+  }
+
+  .phone-keys button,
+  .keyboard,
+  .lease {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+  }
+
+  .phone-keys button[aria-pressed='true'],
+  .lease:active {
+    background: var(--terminal-active);
+  }
+
+  .keyboard,
+  .lease {
+    flex-shrink: 0;
+    min-width: 44px;
+    padding-inline: 8px;
+    border-inline-start: 1px solid var(--terminal-divider);
+  }
+
+  .view.phone .float:has(.take) {
+    height: auto;
+    min-height: 44px;
+    max-width: calc(100% - 24px);
+    border-radius: var(--r-md);
+  }
+
+  .view.phone:has(.phone-controls) .float.copy,
+  .view.phone:has(.phone-controls) .float.link {
+    bottom: 60px;
+  }
+
   .view.dropping::after {
     content: '';
     position: absolute;
@@ -570,12 +825,12 @@
   }
 
   .terminal.light {
-    background: #fdfdfb;
+    background: var(--terminal-surface);
   }
 
   .terminal.dark {
-    background: #1f2227;
-    border-color: #1f2227;
+    background: var(--terminal-surface);
+    border-color: var(--terminal-surface);
   }
 
   .terminal.edge-top {

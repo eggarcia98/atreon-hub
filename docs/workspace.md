@@ -41,7 +41,7 @@ A session shows the agent on top and the room's console below; drag the divider 
 - the console toggle and the light/dark terminal switch;
 - **Stop**, which ends the agent and the console.
 
-Closing a tab never stops anything.
+Closing a tab never stops anything. On a phone, **Agent**, **Console** and **Changes** switch between full-width panes. See [Phone](phone.md#get-around) for terminal keys and control handoff.
 
 Useful keys:
 
@@ -89,7 +89,8 @@ Credentials and the hub's own data are never shown.
 The bottom of the left panel lists the ports the room's processes listen on, such as a dev server an agent started.
 
 - In the desktop app, **Forward** opens the port on your computer.
-- In a browser, **Copy ssh** copies the tunnel command.
+- In a desktop browser, **Copy ssh** copies the tunnel command.
+- On a phone, the panel lists the listening ports.
 
 A warning mark means the port is open to the network, not only to the server itself.
 

@@ -10,7 +10,8 @@
   import { openFiles as openFilesView } from './router.svelte';
   import { activeFile, openFile, roomTabs, savePanel, togglePanel } from './roomTabs.svelte';
 
-  let { room }: { room: Room } = $props();
+  let { room, phone = false, onclose = togglePanel }: { room: Room; phone?: boolean; onclose?: () => void } = $props();
+  const view = $derived(phone ? 'files' : roomTabs.panel.view);
 
   // `<rooms>/<room folder>`: the folder holding the room's worktrees and .atreon.
   const root = $derived(room.members[0]?.path.replace(/\/[^/]+\/?$/, '') ?? '');
@@ -148,58 +149,65 @@
 
 <aside
   class="explorer"
+  class:phone
   bind:this={panel}
   style:width="{roomTabs.panel.width}px"
   aria-label="Room files"
 >
-  <!-- A focusable separator is the ARIA pattern for a resizable split. -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div
-    class="grip"
-    role="separator"
-    aria-orientation="vertical"
-    aria-label="Resize the panel"
-    aria-valuenow={roomTabs.panel.width}
-    aria-valuemin={200}
-    aria-valuemax={600}
-    tabindex="0"
-    title="Drag to resize"
-    onpointerdown={startResize}
-    onkeydown={resizeKey}
-  ></div>
+  {#if !phone}
+    <!-- A focusable separator is the ARIA pattern for a resizable split. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the panel"
+      aria-valuenow={roomTabs.panel.width}
+      aria-valuemin={200}
+      aria-valuemax={600}
+      tabindex="0"
+      title="Drag to resize"
+      onpointerdown={startResize}
+      onkeydown={resizeKey}
+    ></div>
+  {/if}
   <header>
-    <span class="views" role="tablist" aria-label="Panel">
-      {#each [['files', 'Explorer'], ['changes', 'Changes']] as [v, label] (v)}
-        <button
-          role="tab"
-          class="view"
-          class:on={roomTabs.panel.view === v}
-          aria-selected={roomTabs.panel.view === v}
-          onclick={() => {
-            roomTabs.panel.view = v as 'files' | 'changes';
-            savePanel();
-          }}>{label}</button
-        >
-      {/each}
-    </span>
-    {#if roomTabs.panel.view === 'files'}
-    <button class="ghost icon" title="Refresh" aria-label="Refresh" onclick={refresh}>
-      <Icon name="refresh" size={14} />
-    </button>
-    <button
-      class="ghost icon"
-      title="Open in Files (upload, download, search)"
-      aria-label="Open in Files"
-      onclick={() => openFilesView(root)}
-    >
-      <Icon name="external" size={14} />
-    </button>
+    {#if !phone}
+      <span class="views" role="tablist" aria-label="Panel">
+        {#each [['files', 'Explorer'], ['changes', 'Changes']] as [v, label] (v)}
+          <button
+            role="tab"
+            class="view"
+            class:on={roomTabs.panel.view === v}
+            aria-selected={roomTabs.panel.view === v}
+            onclick={() => {
+              roomTabs.panel.view = v as 'files' | 'changes';
+              savePanel();
+            }}>{label}</button
+          >
+        {/each}
+      </span>
+    {:else}
+      <span class="views">Explorer</span>
     {/if}
-    <button class="ghost icon" title="Hide the explorer" aria-label="Hide the explorer" onclick={togglePanel}>
+    {#if view === 'files'}
+      <button class="ghost icon" title="Refresh" aria-label="Refresh" onclick={refresh}>
+        <Icon name="refresh" size={14} />
+      </button>
+      <button
+        class="ghost icon"
+        title="Open in Files (upload, download, search)"
+        aria-label="Open in Files"
+        onclick={() => openFilesView(root)}
+      >
+        <Icon name="external" size={14} />
+      </button>
+    {/if}
+    <button class="ghost icon" title="Hide the explorer" aria-label="Hide the explorer" onclick={onclose}>
       <Icon name="x" size={14} />
     </button>
   </header>
-  {#if roomTabs.panel.view === 'files'}
+  {#if view === 'files'}
     <div class="create-actions">
       <button class="small" disabled={creating || !destination || folders[destination]?.writable === false} onclick={() => startCreation('file')}>
         <Icon name="plus" size={12} />New file
@@ -224,7 +232,7 @@
     {/if}
   {/if}
   <div class="nodes">
-    {#if roomTabs.panel.view === 'changes'}
+    {#if view === 'changes'}
       <ChangesPanel {room} />
     {:else if root}{@render tree(root, 0)}{/if}
   </div>
@@ -243,6 +251,11 @@
     border-radius: var(--r-md);
     background: var(--surface);
     overflow: hidden;
+  }
+
+  .explorer.phone {
+    flex: 1;
+    max-width: none;
   }
 
   .grip {
