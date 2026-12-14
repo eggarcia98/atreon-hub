@@ -139,15 +139,6 @@ export function go(path: string): void {
   sync();
 }
 
-/**
- * The app's Back button: the previous app entry, or the overview when the
- * app was opened right here (from a link or the home-screen icon).
- */
-export function back(): void {
-  if (entry().depth > 0) history.back();
-  else go('/');
-}
-
 export function openSession(run: string): void {
   go(`/runs/${run}`);
 }

@@ -13,12 +13,14 @@
     sshCommand,
     type Forward,
   } from './forwards';
+  import { layout } from './layout.svelte';
   import Icon from './Icon.svelte';
 
-  let { room }: { room: number | undefined } = $props();
+  let { room, standalone = false }: { room: number | undefined; standalone?: boolean } = $props();
 
   const OPEN_KEY = 'atreon.ports.open';
   let open = $state(localStorage.getItem(OPEN_KEY) !== 'false');
+  const expanded = $derived(standalone || open);
   let ports = $state<RoomPort[]>([]);
   let forwards = $state<Forward[]>([]);
   let error = $state('');
@@ -47,7 +49,7 @@
     const id = room;
     ports = [];
     error = '';
-    if (id === undefined || !open) return;
+    if (id === undefined || !expanded) return;
     void refresh(id);
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void refresh(id);
@@ -124,13 +126,15 @@
 {/snippet}
 
 {#if room !== undefined}
-  <section class="ports">
-    <button class="head" onclick={toggle} aria-expanded={open}>
-      <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} />
-      <span>Ports</span>
-      <span class="count">#{room}</span>
-    </button>
-    {#if open}
+  <section class="ports" class:standalone aria-label="Listening ports">
+    {#if !standalone}
+      <button class="head" onclick={toggle} aria-expanded={open}>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} />
+        <span>Ports</span>
+        <span class="count">#{room}</span>
+      </button>
+    {/if}
+    {#if expanded}
       <div class="body">
         {#if error}<p class="error small">{error}</p>{/if}
         {#each rows as p (p.port)}
@@ -150,7 +154,7 @@
                 <button class="mini text" disabled={busy !== null} onclick={() => forward(p.port)}>
                   {busy === p.port ? 'Forwarding…' : 'Forward'}
                 </button>
-              {:else}
+              {:else if !layout.phone}
                 <button class="mini text" title={sshCommand(p.port)} onclick={() => copy(p.port)}>
                   {copied === p.port ? 'Copied' : 'Copy ssh'}
                 </button>
@@ -180,6 +184,18 @@
     border-top: 1px solid var(--line);
     padding: 4px 8px 6px;
     flex-shrink: 0;
+  }
+
+  .ports.standalone {
+    border-top: none;
+  }
+
+  .standalone .body {
+    max-height: none;
+  }
+
+  .standalone .row {
+    min-height: 44px;
   }
 
   .head {

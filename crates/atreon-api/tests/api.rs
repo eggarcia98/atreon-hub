@@ -707,6 +707,54 @@ async fn terminal_reconnect_shows_the_same_session() {
     let cmd = "echo marker-$((40+2))\r";
     send(&mut ws, json!({"type": "input", "data": B64.encode(cmd)})).await;
     read_until(&mut ws, &mut screen, "marker-42").await;
+    async fn terminal_event(ws: &mut Ws, kind: &str) -> Value {
+        loop {
+            let msg = recv(ws).await.expect("terminal connection closed");
+            if msg["type"] == kind {
+                return msg;
+            }
+        }
+    }
+
+    // A second client can take the lease, resize, and return it while both
+    // sockets stay attached. A stale release cannot clear the new owner.
+    let mut phone = connect(&server, &run_id, &server.token).await;
+    assert_eq!(recv(&mut phone).await.unwrap()["controller"], "other");
+    send(&mut phone, json!({"type": "take_control"})).await;
+    assert_eq!(
+        terminal_event(&mut phone, "control").await["controller"],
+        "me"
+    );
+    assert_eq!(
+        terminal_event(&mut ws, "control").await["controller"],
+        "other"
+    );
+    send(
+        &mut phone,
+        json!({"type": "resize", "rows": 20, "cols": 40}),
+    )
+    .await;
+    assert_eq!(terminal_event(&mut ws, "resized").await["cols"], 40);
+    send(&mut ws, json!({"type": "release_control"})).await;
+    send(&mut ws, json!({"type": "resize", "rows": 30, "cols": 90})).await;
+    terminal_event(&mut ws, "error").await;
+    send(&mut phone, json!({"type": "release_control"})).await;
+    assert_eq!(
+        terminal_event(&mut ws, "control").await["controller"],
+        Value::Null
+    );
+    send(&mut ws, json!({"type": "take_control"})).await;
+    assert_eq!(
+        terminal_event(&mut phone, "control").await["controller"],
+        Value::Null
+    );
+    assert_eq!(
+        terminal_event(&mut phone, "control").await["controller"],
+        "other"
+    );
+    send(&mut ws, json!({"type": "resize", "rows": 30, "cols": 90})).await;
+    assert_eq!(terminal_event(&mut phone, "resized").await["cols"], 90);
+    drop(phone);
     drop(ws); // the browser closes
 
     tokio::time::sleep(Duration::from_millis(200)).await;
