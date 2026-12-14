@@ -640,9 +640,10 @@ body.dragging .xterm {
 /* ----- phone layout -----------------------------------------------------------
    `html.phone` is set by lib/layout.svelte.ts, the one place that knows the
    breakpoint; components add their own rules as `:global(html.phone) …`.
-   Touch comes first: 44 px targets, 16 px text in fields (smaller makes iOS
-   zoom in on focus), nothing shown on hover only, and room for the notch and
-   the home indicator (env(safe-area-inset-*), with viewport-fit=cover). */
+   Touch comes first: 44 px targets, nothing shown on hover only, and room
+   for the notch and the home indicator (env(safe-area-inset-*), with
+   viewport-fit=cover). Fields keep the design's text sizes: layout.svelte.ts
+   stops iOS zooming into them on focus. */
 
 html.phone {
   -webkit-text-size-adjust: 100%;
@@ -661,7 +662,6 @@ html.phone input:not([type='checkbox'], [type='radio']),
 html.phone select,
 html.phone textarea {
   min-height: 44px;
-  font-size: 16px;
 }
 
 html.phone input[type='checkbox'],

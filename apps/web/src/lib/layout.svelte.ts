@@ -25,6 +25,16 @@ function apply() {
 apply();
 query.addEventListener('change', apply);
 
+// iOS zooms the page into a text field whose text is under 16px when it
+// gets focus, and leaves it zoomed. maximum-scale=1 turns that off; iOS
+// still lets the user pinch to zoom. Only iOS gets it, because Android
+// would block pinch zoom with it. Fields keep the design's text sizes.
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1);
+if (ios) {
+  const meta = document.querySelector('meta[name="viewport"]');
+  meta?.setAttribute('content', `${meta.getAttribute('content')}, maximum-scale=1`);
+}
+
 // The on-screen keyboard covers the bottom of the page on iOS without
 // resizing it. `--keyboard` holds the covered height, so bottom sheets and
 // bars can sit above the keyboard: `bottom: var(--keyboard, 0px)`.
