@@ -818,6 +818,14 @@ impl Attachment {
         Ok(())
     }
 
+    /// Releases this client's lease. A stale release leaves the new controller alone.
+    pub fn release_control(&self) {
+        let mut live = self.run.lock();
+        if live.controller() == Some(self.client) {
+            live.set_controller(None);
+        }
+    }
+
     fn require_control(&self, live: &LiveTerminal) -> Result<(), RuntimeError> {
         if live.outcome.is_some() {
             return Err(RuntimeError::RunFinished(self.run.id));

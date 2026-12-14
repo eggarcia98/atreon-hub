@@ -5,9 +5,12 @@
   import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, errorMessage, newIdempotencyKey, type Run, type Room, type Session } from '../lib/api';
+  import ChangesPanel from '../lib/ChangesPanel.svelte';
+  import { layout as screen } from '../lib/layout.svelte';
   import ConsolePane from '../lib/ConsolePane.svelte';
   import { data, refreshRooms } from '../lib/data.svelte';
   import Icon from '../lib/Icon.svelte';
+  import PortsPanel from '../lib/PortsPanel.svelte';
   import { closeTab, go, openRoom, ui } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
   import {
@@ -20,7 +23,7 @@
   import TerminalView from '../lib/TerminalView.svelte';
   import RoomExplorer from '../lib/RoomExplorer.svelte';
   import { dragSplitter } from '../lib/drag';
-  import { activeFile, roomFiles, roomTabs, togglePanel } from '../lib/roomTabs.svelte';
+  import { activeFile, roomFiles, roomTabs, showSession, togglePanel } from '../lib/roomTabs.svelte';
 
   let { id }: { id: string } = $props();
 
@@ -129,7 +132,7 @@
     }
   }
   $effect(() => {
-    if (!hint || !switchable) return;
+    if (!hint || !switchable || screen.phone) return;
     const timer = setTimeout(() => (hint = false), 12000);
     return () => clearTimeout(timer);
   });
@@ -282,7 +285,23 @@
     void load();
   });
 
-  const withConsole = $derived(!!run && !run.console && !!room && layout.console);
+  type PhonePane = 'terminal' | 'console' | 'changes' | 'files' | 'ports';
+  let phonePane = $state<PhonePane>('terminal');
+  const visiblePane = $derived(screen.phone ? (shownFile ? 'editor' : phonePane) : null);
+  const withConsole = $derived(!!run && !run.console && !!room && !screen.phone && layout.console);
+  let visitedConsole = $state(false);
+
+  function selectPane(pane: PhonePane) {
+    if (!run) return;
+    showSession(run.room_id);
+    phonePane = pane;
+    if (pane === 'console') visitedConsole = true;
+  }
+
+  function toggleExplorer() {
+    if (screen.phone) selectPane(visiblePane === 'files' ? 'terminal' : 'files');
+    else togglePanel();
+  }
 </script>
 
 {#if run}
@@ -295,7 +314,7 @@
     onkeydowncapture={() => seen()}
   >
     <div class="bar">
-      <SessionTabs />
+      <SessionTabs onrun={() => { if (screen.phone) phonePane = 'terminal'; }} />
       {#if run.state !== 'running' && run.state !== 'starting'}<StateBadge state={run.state} />{/if}
       {#if session && run.state !== 'interrupted' && !room?.active_run}
         <button class="small" disabled={resuming} onclick={() => resume()} title="Continue this conversation">
@@ -309,16 +328,16 @@
         {#if room}
           <button
             class="icon"
-            class:on={roomTabs.panel.open}
-            aria-pressed={roomTabs.panel.open}
-            title={roomTabs.panel.open ? 'Hide the explorer' : 'Show the explorer'}
+            class:on={screen.phone ? visiblePane === 'files' : roomTabs.panel.open}
+            aria-pressed={screen.phone ? visiblePane === 'files' : roomTabs.panel.open}
+            title="Explorer"
             aria-label="Explorer"
-            onclick={togglePanel}
+            onclick={toggleExplorer}
           >
             <Icon name="panel-right" />
           </button>
         {/if}
-        {#if !run.console && room}
+        {#if !screen.phone && !run.console && room}
           <button
             class="icon"
             class:on={layout.console}
@@ -334,15 +353,15 @@
           <span class="anchor">
             <button
               class="icon"
-              class:pointed={hint}
+              class:pointed={hint && !screen.phone}
               title={theme === 'light' ? 'Dark terminal' : 'Light terminal'}
               aria-label="Switch terminal colours"
-              aria-describedby={hint ? 'theme-hint' : undefined}
+              aria-describedby={hint && !screen.phone ? 'theme-hint' : undefined}
               onclick={toggleTheme}
             >
               <Icon name={theme === 'light' ? 'moon' : 'sun'} />
             </button>
-            {#if hint}
+            {#if hint && !screen.phone}
               <div class="hint" id="theme-hint" role="note">
                 <p>
                   Switch the terminal between dark and light here. OpenCode always stays dark.
@@ -360,15 +379,28 @@
         {/if}
       </div>
     </div>
+    {#if screen.phone}
+      <nav class="pane-tabs" aria-label="Session panes">
+        <button aria-pressed={visiblePane === 'terminal'} onclick={() => selectPane('terminal')}>{run.console ? 'Console' : 'Agent'}</button>
+        {#if room && !run.console}
+          <button aria-pressed={visiblePane === 'console'} onclick={() => selectPane('console')}>Console</button>
+        {/if}
+        {#if room}
+          <button aria-pressed={visiblePane === 'changes' || (visiblePane === 'editor' && !!shownFile?.startsWith('diff:'))} onclick={() => selectPane('changes')}>Changes</button>
+          <button aria-pressed={visiblePane === 'ports'} onclick={() => selectPane('ports')}>Ports</button>
+        {/if}
+      </nav>
+    {/if}
     {#if error}<p class="error">{error}</p>{/if}
 
     <div class="work">
     <div
       class="split {theme}"
+      class:phone-hidden={visiblePane === 'changes' || visiblePane === 'files' || visiblePane === 'ports'}
       bind:this={split}
       style:grid-template-rows={withConsole ? `${layout.top}fr 9px ${1 - layout.top}fr` : '1fr'}
     >
-      <div class="pane top">
+      <div class="pane top" class:phone-hidden={visiblePane === 'console'}>
         {#if files.length}
           <!-- Loaded on first use: the editor is the largest part of the UI. -->
           {#await Promise.all([import('../lib/FileTab.svelte'), import('../lib/DiffTab.svelte')]) then [{ default: FileTab }, { default: DiffTab }]}
@@ -404,17 +436,20 @@
             {/if}
           </div>
         {:else}
-          <TerminalView runId={id} agentInput={!run.console} onexit={load} ongone={load} edge={withConsole ? 'top' : 'all'} {theme} />
+          <TerminalView runId={id} agentInput={!run.console} active={!screen.phone || visiblePane === 'terminal'} onexit={load} ongone={load} edge={withConsole ? 'top' : 'all'} {theme} />
         {/if}
         </div>
       </div>
-      {#if withConsole && room}
+      {#if withConsole}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="divider" title="Drag to resize" onpointerdown={drag}></div>
-        <div class="pane">
+      {/if}
+      {#if room && !run.console && (withConsole || (screen.phone && visitedConsole))}
+        <div class="pane" class:phone-hidden={screen.phone && visiblePane !== 'console'}>
           <ConsolePane
             {room}
             {anchor}
+            active={!screen.phone || visiblePane === 'console'}
             {theme}
             autostart={run.state === 'running' || run.state === 'starting'}
             onchange={loadRoom}
@@ -422,8 +457,14 @@
         </div>
       {/if}
     </div>
-    {#if room && roomTabs.panel.open}
-      <RoomExplorer {room} />
+    {#if room && visiblePane === 'changes'}
+      <section class="phone-panel" aria-label="Room changes"><ChangesPanel {room} /></section>
+    {/if}
+    {#if room && visiblePane === 'ports'}
+      <div class="phone-panel"><PortsPanel room={room.id} standalone /></div>
+    {/if}
+    {#if room && ((!screen.phone && roomTabs.panel.open) || visiblePane === 'files')}
+      <RoomExplorer {room} phone={screen.phone} onclose={toggleExplorer} />
     {/if}
     </div>
   </div>
@@ -623,6 +664,59 @@
 
   .gone p {
     max-width: 52ch;
+  }
+
+  .pane-tabs {
+    display: flex;
+    padding-inline: 2px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .pane-tabs button {
+    flex: 1;
+    padding-inline: 6px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+  }
+
+  .pane-tabs button[aria-pressed='true'] {
+    border-bottom-color: var(--accent);
+    color: var(--ink);
+  }
+
+  .phone-hidden {
+    display: none;
+  }
+
+  .phone-panel {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+  }
+
+  :global(html.phone) {
+    .session {
+      height: max(0px, calc(100% - var(--keyboard, 0px)));
+      padding: 0 6px 6px;
+    }
+
+    .bar {
+      height: auto;
+      min-height: 44px;
+      margin: 0 -6px 4px;
+      padding: 0 4px;
+      gap: 4px;
+    }
+
+    .divider-v {
+      display: none;
+    }
   }
 
   .pad {

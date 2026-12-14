@@ -70,6 +70,15 @@ const reviewTheme = EditorView.theme({
     color: 'var(--ink)',
     cursor: 'pointer',
   },
+  'html.phone & .cm-deletedLine': {
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+  },
+  'html.phone & .cm-deletedChunk .cm-chunkButtons button': {
+    minWidth: '44px',
+    minHeight: '44px',
+    fontSize: 'var(--fs-sm)',
+  },
   '.cm-deletedChunk .cm-chunkButtons button[name=accept]': {
     background: 'var(--accent)',
     borderColor: 'var(--accent)',
@@ -77,9 +86,19 @@ const reviewTheme = EditorView.theme({
   },
 });
 
+function touchMergeControl(type: 'accept' | 'reject', action: (event: MouseEvent) => void) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.name = type;
+  button.textContent = type === 'accept' ? 'Accept' : 'Reject';
+  button.onmousedown = (event) => event.preventDefault();
+  button.onclick = action;
+  return button;
+}
+
 export async function createDiff(
   parent: HTMLElement,
-  o: Common & { original: string; mode: 'split' | 'inline' },
+  o: Common & { original: string; mode: 'split' | 'inline'; wrap?: boolean },
 ): Promise<ReviewEditor> {
   const lang = await loadLanguage(o.language);
   const collapse = { margin: 3, minSize: 6 };
@@ -91,9 +110,10 @@ export async function createDiff(
         extensions: [
           base(o, lang),
           reviewTheme,
+          o.wrap ? EditorView.lineWrapping : [],
           unifiedMergeView({
             original: o.original,
-            mergeControls: o.editable,
+            mergeControls: o.editable && (o.wrap ? touchMergeControl : true),
             collapseUnchanged: collapse,
             syntaxHighlightDeletions: true,
           }),

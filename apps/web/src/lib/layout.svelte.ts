@@ -43,6 +43,7 @@ if (viewport) {
   const track = () => {
     const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
     document.documentElement.style.setProperty('--keyboard', `${Math.round(covered)}px`);
+    document.documentElement.style.setProperty('--viewport-top', `${Math.round(viewport.offsetTop)}px`);
   };
   viewport.addEventListener('resize', track);
   viewport.addEventListener('scroll', track);

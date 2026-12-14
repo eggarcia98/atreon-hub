@@ -3,7 +3,7 @@
   // the current one (or inline), editable, with Accept and Reject for the
   // whole file. A file with merge conflicts shows its blocks with buttons to
   // keep either side. Every action goes through Git on the server.
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import {
     api,
     ApiError,
@@ -16,6 +16,7 @@
   import { languageOf } from './codeEditor';
   import { ask } from './confirm.svelte';
   import type { ReviewEditor } from './diffEditor';
+  import { layout } from './layout.svelte';
   import Icon from './Icon.svelte';
   import { changed, isDirty, parseDiff, roomTabs } from './roomTabs.svelte';
 
@@ -33,6 +34,7 @@
   let original = $state<Original | null>(null);
   let current = $state<Pick<FileData, 'kind' | 'writable' | 'size'> | null>(null);
   let mode = $state<'split' | 'inline'>(localStorage.getItem(MODE_KEY) === 'inline' ? 'inline' : 'split');
+  const reviewMode = $derived(layout.phone ? 'inline' : mode);
   let error = $state('');
   let notice = $state('');
   let conflict = $state(false);
@@ -52,6 +54,8 @@
 
   async function build() {
     const ticket = ++building;
+    const mode = reviewMode;
+    const wrap = layout.phone;
     editor?.destroy();
     editor = null;
     await tick();
@@ -76,9 +80,16 @@
           ...common,
           original: original?.kind === 'text' ? original.content : '',
           mode,
+          wrap,
         });
-    if (ticket !== building) made.destroy();
-    else editor = made;
+    if (ticket !== building) {
+      made.destroy();
+    } else if (mode !== reviewMode || wrap !== layout.phone) {
+      made.destroy();
+      void build();
+    } else {
+      editor = made;
+    }
   }
 
   /** Loads the change; `fresh` drops unsaved edits. */
@@ -173,7 +184,6 @@
     if (mode === m) return;
     mode = m;
     localStorage.setItem(MODE_KEY, m);
-    void build();
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -184,7 +194,16 @@
   }
 
   $effect(() => {
-    if (active) editor?.focus();
+    if (active && !layout.phone) editor?.focus();
+  });
+
+  $effect(() => {
+    void reviewMode;
+    void layout.phone;
+    // The initial load builds the editor once it has the file and base text.
+    untrack(() => {
+      if (editor) void build();
+    });
   });
 
   onMount(() => void load(false));
@@ -222,7 +241,7 @@
     {#if dirty}<span class="dot" title="Unsaved changes" aria-label="Unsaved changes"></span>{/if}
     <span class="spacer"></span>
     <span class="scope muted small">{ref.scope === 'branch' ? 'Branch vs base' : 'Uncommitted'}</span>
-    {#if file && !isConflict && reviewable}
+    {#if file && !isConflict && reviewable && !layout.phone}
       <span class="seg" role="group" aria-label="Layout">
         <button class:on={mode === 'split'} onclick={() => setMode('split')} title="Side by side">Split</button>
         <button class:on={mode === 'inline'} onclick={() => setMode('inline')} title="Inline, with Accept and Reject per change">Inline</button>
@@ -289,6 +308,19 @@
     padding: 0 10px;
     border-bottom: 1px solid var(--line);
     flex-shrink: 0;
+  }
+
+  :global(html.phone) header {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px 6px;
+  }
+
+  :global(html.phone) .path {
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    direction: ltr;
   }
 
   .path {

@@ -14,6 +14,7 @@
 //! client → {"type":"input","data":"..."}
 //! client → {"type":"resize","rows":R,"cols":C}
 //! client → {"type":"take_control"}
+//! client → {"type":"release_control"}
 //! ```
 
 use std::time::Duration;
@@ -41,6 +42,7 @@ enum ClientMessage {
     Input { data: String },
     Resize { rows: u16, cols: u16 },
     TakeControl,
+    ReleaseControl,
 }
 
 #[derive(Serialize)]
@@ -231,6 +233,10 @@ fn apply(attachment: &Attachment, text: &str) -> Option<String> {
             .and_then(|size| attachment.resize(size))
             .map_err(|e| e.to_string()),
         Ok(ClientMessage::TakeControl) => attachment.take_control().map_err(|e| e.to_string()),
+        Ok(ClientMessage::ReleaseControl) => {
+            attachment.release_control();
+            Ok(())
+        }
         Ok(ClientMessage::Auth { .. }) => Err("already authenticated".into()),
         Err(e) => Err(format!("invalid message: {e}")),
     };
