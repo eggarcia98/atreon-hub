@@ -1,6 +1,8 @@
 <script lang="ts">
   // The room window: start or open its agent, its worktrees, findings,
   // handoff from the plan and lifecycle. Opened from the sidebar or the overview.
+  // On a phone it fills the screen, and its close button is a Back button:
+  // hiding the room never stops or closes anything.
   import { onMount } from 'svelte';
   import {
     AGENT_LABELS,
@@ -24,6 +26,7 @@
   import FindingsCard from './FindingsCard.svelte';
   import HandoffCard from './HandoffCard.svelte';
   import Icon from './Icon.svelte';
+  import { layout } from './layout.svelte';
   import { openFiles, openSession } from './router.svelte';
   import StateBadge from './StateBadge.svelte';
 
@@ -235,7 +238,9 @@
         <span title={new Date(room.created_at).toLocaleString()}>Created {ago(room.created_at)}</span>
       </div>
     {/if}
-    <button class="icon close" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
+    <button class="icon close" aria-label={layout.phone ? 'Back' : 'Close'} onclick={onclose}>
+      <Icon name={layout.phone ? 'arrow-left' : 'x'} size={layout.phone ? 18 : 16} />
+    </button>
   </header>
 
   <div class="tabs" role="tablist">
@@ -873,6 +878,103 @@
   .bad-icon {
     color: var(--danger);
     align-self: center;
+  }
+
+  /* Phone: a full screen under the notch, Back at the top left, tabs that
+     scroll sideways, rows that wrap, and the footer above the home indicator. */
+  :global(html.phone) {
+    .inspector {
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      max-height: none;
+      padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      animation: screen-in 240ms var(--ease-out);
+    }
+
+    header {
+      padding: calc(4px + env(safe-area-inset-top)) 14px 10px 54px;
+    }
+
+    .close {
+      top: calc(4px + env(safe-area-inset-top));
+      right: auto;
+      left: 6px;
+      color: var(--ink-2);
+    }
+
+    .heading {
+      min-height: 44px;
+    }
+
+    .facts {
+      padding-left: 0;
+    }
+
+    .tabs {
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding: 0 8px;
+    }
+
+    .tabs button {
+      flex: none;
+      padding: 0 12px;
+    }
+
+    .body {
+      padding: 16px 16px 24px;
+      overscroll-behavior: contain;
+    }
+
+    .start-row {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .segmented label {
+      min-height: 40px;
+    }
+
+    .options {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    label.inline {
+      justify-content: space-between;
+    }
+
+    .rows li {
+      flex-wrap: wrap;
+      row-gap: 2px;
+      padding-block: 6px;
+    }
+
+    .rows .grow-text {
+      flex-basis: 100%;
+      order: 1;
+    }
+
+    .convos .grow-text {
+      flex-basis: 0;
+      order: 0;
+    }
+
+    footer {
+      flex-wrap: wrap;
+      padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    }
+  }
+
+  @keyframes screen-in {
+    from {
+      opacity: 0;
+      transform: translateX(24px);
+    }
   }
 
   /* The findings and handoff panels sit flat inside the window. */

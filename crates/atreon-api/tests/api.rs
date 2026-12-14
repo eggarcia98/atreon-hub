@@ -431,6 +431,45 @@ async fn api_requires_the_instance_token() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn settings_override_the_room_docs_link() {
+    let server = start().await;
+
+    let (status, body) = server.get("/settings").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["show_sessions"], true);
+    assert!(body["docs_url"].is_null());
+    assert!(body["docs_default_url"].is_null());
+
+    let (status, body) = server
+        .put(
+            "/settings",
+            json!({"docs_url": "javascript:alert(1)", "show_sessions": true}),
+        )
+        .await;
+    assert_eq!(status, 422, "{body}");
+
+    let (status, body) = server
+        .put(
+            "/settings",
+            json!({"docs_url": " https://rooms.example.com/ ", "show_sessions": false}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["docs_url"], "https://rooms.example.com");
+    assert_eq!(body["show_sessions"], false);
+    let (_, instance) = server.get("/instance").await;
+    assert_eq!(instance["docs_url"], "https://rooms.example.com");
+
+    // Empty goes back to the config's address (none here).
+    let (status, _) = server
+        .put("/settings", json!({"docs_url": "", "show_sessions": true}))
+        .await;
+    assert_eq!(status, 200);
+    let (_, instance) = server.get("/instance").await;
+    assert!(instance["docs_url"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn room_lifecycle_over_http() {
     let server = start().await;
     let room = server.ready_room().await;

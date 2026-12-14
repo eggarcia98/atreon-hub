@@ -158,7 +158,7 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling) -->
       <div class="table-scroll" role="region" aria-label="Skills table" tabindex="0">
-        <table>
+        <table class="stack">
           <thead>
             <tr><th>Name</th><th>Agents</th><th>Description</th><th>Location</th><th></th></tr>
           </thead>
@@ -169,14 +169,14 @@
                 <td class="icons">
                   {#each s.tools as tool (tool)}<AgentIcon {tool} size={16} />{/each}
                 </td>
-                <td class="desc">
+                <td class="desc full">
                   {s.description ?? ''}
                   {#each s.problems as p, i (i)}<div class="warn-text small">{p}</div>{/each}
                 </td>
-                <td class="mono where">
+                <td class="mono where full">
                   {#each s.locations as l (l)}<div>{l}</div>{/each}
                 </td>
-                <td class="actions">
+                <td class="actions end">
                   <button class="icon" title="Edit {s.name}" aria-label="Edit {s.name}" onclick={() => (editing = s.name)}>
                     <Icon name="pencil" />
                   </button>
@@ -369,6 +369,47 @@
 
   td {
     vertical-align: middle;
+  }
+
+  /* Phone: the actions go under the agent's name, the details full width,
+     and the skill filter takes the whole line. */
+  :global(html.phone) {
+    .agent {
+      grid-template-columns: 24px minmax(0, 1fr) auto;
+      gap: 6px 12px;
+      padding: 12px 12px 12px 14px;
+    }
+
+    .row-actions {
+      grid-column: 2 / -1;
+      flex-wrap: wrap;
+    }
+
+    .details {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+      margin: 0 12px 12px;
+    }
+
+    dd + dt {
+      margin-top: 8px;
+    }
+
+    .tools,
+    .filter {
+      width: 100%;
+    }
+
+    .filter {
+      height: 44px;
+    }
+
+    .filter input {
+      flex: 1;
+      width: auto;
+      min-height: 0;
+      height: 40px;
+    }
   }
 
   .name {

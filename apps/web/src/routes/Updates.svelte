@@ -460,4 +460,36 @@ branch = "main"</pre>
   .badge .spinner {
     margin-right: 2px;
   }
+
+  /* Phone: each fact under its label, and a commit's date under its subject. */
+  :global(html.phone) {
+    dl {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+
+    dd {
+      flex-wrap: wrap;
+      overflow-wrap: anywhere;
+    }
+
+    dd + dt {
+      margin-top: 8px;
+    }
+
+    .commits li {
+      grid-template-columns: max-content minmax(0, 1fr);
+      gap: 0 10px;
+    }
+
+    .commits li > :nth-child(3) {
+      grid-column: 2;
+      color: var(--ink-3);
+      font-size: var(--fs-xs);
+    }
+
+    .buttons {
+      flex-wrap: wrap;
+    }
+  }
 </style>

@@ -109,6 +109,11 @@ export function roomById(id: number | undefined): Room | undefined {
   return id === undefined ? undefined : data.rooms.find((t) => t.id === id);
 }
 
+/** The ID of the room a run (agent or console) belongs to, once known. */
+export function roomOfRun(run: string): number | undefined {
+  return data.runs[run]?.room_id ?? data.rooms.find((t) => t.active_run === run || t.active_console === run)?.id;
+}
+
 /** "3 min ago", "2 h ago", "Mar 4". */
 export function ago(iso: string | null | undefined): string {
   if (!iso) return '';

@@ -22,6 +22,8 @@ One binary, `atreon`. Its `serve` command runs everything in one process: the HT
 | `apps/web` | Svelte 5 UI with xterm.js and CodeMirror; design tokens in `src/app.css` |
 | `apps/desktop` | Tauri 2 shell: profiles, SSH tunnels, port forwards |
 
+**Phone layout.** The web UI has one component tree for every screen size. `apps/web/src/lib/layout.svelte.ts` holds the only breakpoint. It sets `layout.phone` for scripts and the `phone` class on `<html>` for styles. Each component keeps its phone rules in a `:global(html.phone) { … }` block next to its desktop styles, and shared rules (touch sizes, modals as bottom sheets, `table.stack`) are in `app.css`. Don't write width media queries.
+
 All API endpoints are under `/api/v1`, take a bearer token, and return errors as `{"error": {"code", "message"}}`. The terminal WebSocket authenticates with the token in its first message. `routes.rs` is the endpoint reference.
 
 Blocking work (Git, SQLite, process control) runs on the blocking pool, never on async threads. Workspace operations are serialized by one lock.
@@ -32,6 +34,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 <managed-root>/
   data/manager.db                 # catalog, rooms, sessions, runs, operation journal
   data/integrations/*.json        # integration settings (0600)
+  data/settings.json              # settings changed in the UI (0600)
   repositories/<repo-id>/         # base checkouts: never pulled, switched or edited
   rooms/<room folder>/
     <repo-id>/                    # linked worktree
@@ -40,6 +43,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 ```
 
 - **The config file** (0600) holds the instance name, ID, root, excludes, port and token. The server never writes it.
+- **`data/settings.json`** holds what the Settings page changes (`GET`/`PUT /api/v1/settings`). A value there overrides the config only in what the UI shows, such as the Room docs link.
 - **SQLite** holds relationships and history.
 - **Git** is the truth for files, refs and worktrees.
 - **`.atreon/`** files are the truth for findings and the plan, with no copy in SQLite. They live outside every worktree, so they never get committed.

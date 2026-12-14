@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The sidebar's instance mark (accent tile, open door) on the chrome
+       background. The tile stays inside the maskable safe zone. -->
+  <rect width="512" height="512" fill="#f5f4f1"/>
+  <rect x="108" y="108" width="296" height="296" rx="80" fill="#017272"/>
+  <path d="M189 404V229a40 40 0 0 1 40-40h54a40 40 0 0 1 40 40v175Z" fill="#f5f4f1"/>
+</svg>

@@ -86,6 +86,13 @@
     transform: translateX(-50%);
   }
 
+  /* Phone: under the notch, edge to edge with a small margin. */
+  :global(html.phone) .popup {
+    top: calc(8px + env(safe-area-inset-top));
+    width: calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
   .head {
     display: flex;
     align-items: center;

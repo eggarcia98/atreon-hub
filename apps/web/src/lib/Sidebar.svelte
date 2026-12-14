@@ -5,16 +5,18 @@
   import {
     AGENT_LABELS,
     api,
+    errorMessage,
     type Activity,
     type Instance,
     type PullRequest,
     type Room,
   } from './api';
   import AgentIcon from './AgentIcon.svelte';
-  import { data, ensureRun, isOpen } from './data.svelte';
-  import Icon, { type IconName } from './Icon.svelte';
-  import { go, newRoom, openSession, openRoom, ui } from './router.svelte';
+  import { data, ensureRun, isOpen, roomOfRun } from './data.svelte';
+  import Icon from './Icon.svelte';
+  import { go, newRoom, openSession, openRoom, PLACES, ui } from './router.svelte';
   import PortsPanel from './PortsPanel.svelte';
+  import { docsUrl, saveSettings, settings, showSessions as sessionsShown } from './settings.svelte';
   import StateBadge from './StateBadge.svelte';
 
   let { instance, ondisconnect }: { instance: Instance; ondisconnect: () => void } = $props();
@@ -44,24 +46,17 @@
   }
   let showClosed = $state(false);
 
-  // Sessions under each room can be hidden; the choice is kept per browser.
-  const SESSIONS_KEY = 'atreon.sidebarSessions';
-  let showSessions = $state(readShowSessions());
-  function readShowSessions(): boolean {
+  // Sessions under each room can be hidden; the choice is a server setting.
+  const showSessions = $derived(sessionsShown());
+  async function toggleSessions() {
     try {
-      return localStorage.getItem(SESSIONS_KEY) !== 'hidden';
-    } catch {
-      return true;
+      await saveSettings({ show_sessions: !showSessions });
+    } catch (e) {
+      settings.error = errorMessage(e);
     }
   }
-  function toggleSessions() {
-    showSessions = !showSessions;
-    try {
-      localStorage.setItem(SESSIONS_KEY, showSessions ? 'shown' : 'hidden');
-    } catch {
-      // Lasts until reload.
-    }
-  }
+
+  const docs = $derived(docsUrl(instance.docs_url));
 
   const ACTIVITY: Record<Activity, { label: string; hint: string }> = {
     working: { label: 'Working', hint: 'Writing to its terminal now' },
@@ -85,15 +80,6 @@
     return [...new Set(t.members.flatMap((m) => (m.branch ? [m.branch] : [])))];
   }
 
-  const places: { kind: 'home' | 'repositories' | 'files' | 'agents' | 'integrations' | 'updates'; label: string; icon: IconName; path: string }[] = [
-    { kind: 'home', label: 'Overview', icon: 'home', path: '/' },
-    { kind: 'repositories', label: 'Repositories', icon: 'repos', path: '/repositories' },
-    { kind: 'files', label: 'Files', icon: 'files', path: '/files' },
-    { kind: 'agents', label: 'Agents', icon: 'agents', path: '/agents' },
-    { kind: 'integrations', label: 'Integrations', icon: 'plug', path: '/integrations' },
-    { kind: 'updates', label: 'Updates', icon: 'download', path: '/updates' },
-  ];
-
   const matches = $derived.by(() => {
     const q = filter.trim().toLowerCase().replace(/^#/, '');
     const all = [...data.rooms].sort((a, b) => b.id - a.id);
@@ -107,10 +93,7 @@
   // The room in view: the one inspected, else the one whose session is shown.
   const current = $derived.by(() => {
     if (ui.inspect !== null) return ui.inspect;
-    if (ui.view.kind === 'session') {
-      const run = ui.view.run;
-      return data.runs[run]?.room_id ?? data.rooms.find((t) => t.active_run === run || t.active_console === run)?.id;
-    }
+    if (ui.view.kind === 'session') return roomOfRun(ui.view.run);
     return undefined;
   });
 
@@ -212,7 +195,7 @@
   </header>
 
   <nav aria-label="Places">
-    {#each places as p (p.kind)}
+    {#each PLACES as p (p.kind)}
       <button
         class="place"
         class:active={ui.view.kind === p.kind}
@@ -223,13 +206,13 @@
         {p.label}
       </button>
     {/each}
-    {#if instance.docs_url}
+    {#if docs}
       <a
         class="place"
-        href={instance.docs_url}
+        href={docs}
         target="_blank"
         rel="noopener noreferrer"
-        title="Every room's plan and progress, read-only ({instance.docs_url})"
+        title="Every room's plan and progress, read-only ({docs})"
       >
         <Icon name="file-text" />
         Room docs
@@ -322,6 +305,16 @@
     <button class="ghost disconnect" onclick={ondisconnect} title="Forget this browser's token">
       <Icon name="log-out" size={15} />
       Disconnect
+    </button>
+    <button
+      class="icon gear"
+      class:active={ui.view.kind === 'settings'}
+      aria-current={ui.view.kind === 'settings' ? 'page' : undefined}
+      title="Settings"
+      aria-label="Settings"
+      onclick={() => go('/settings')}
+    >
+      <Icon name="sliders" size={15} />
     </button>
   </footer>
 </aside>
@@ -778,10 +771,61 @@
   footer {
     border-top: 1px solid var(--line);
     padding: 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .gear.active {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--accent);
+  }
+
+  /* Phone: the sidebar is the navigation drawer (see App.svelte). Rows are
+     touch height, the room settings button is always shown (there is no
+     hover), and the keyboard shortcut hint is dropped. */
+  :global(html.phone) {
+    a.place {
+      min-height: 44px;
+    }
+
+    .search {
+      height: 44px;
+      margin: 4px 10px 8px;
+    }
+
+    .search input {
+      min-height: 0;
+      height: 40px;
+    }
+
+    kbd {
+      display: none;
+    }
+
+    .settings {
+      width: 44px;
+      opacity: 1;
+    }
+
+    .side {
+      padding: 0;
+    }
+
+    .room {
+      justify-content: center;
+      padding: 8px;
+    }
+
+    .sessions {
+      padding-bottom: 6px;
+    }
   }
 
   .disconnect {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     justify-content: flex-start;
     gap: 10px;
     padding: 0 8px;

@@ -5,16 +5,20 @@
   import ConfirmDialog from './lib/ConfirmDialog.svelte';
   import NewRoomModal from './lib/NewRoomModal.svelte';
   import ProposalPopup from './lib/ProposalPopup.svelte';
-  import { closeNewRoom, ui } from './lib/router.svelte';
+  import { layout } from './lib/layout.svelte';
+  import { closeNewRoom, closeRoom, ui } from './lib/router.svelte';
   import Sidebar from './lib/Sidebar.svelte';
   import RoomInspector from './lib/RoomInspector.svelte';
+  import TopBar from './lib/TopBar.svelte';
   import Agents from './routes/Agents.svelte';
   import Home from './routes/Home.svelte';
   import Integrations from './routes/Integrations.svelte';
   import Login from './routes/Login.svelte';
   import Repositories from './routes/Repositories.svelte';
   import RunView from './routes/RunView.svelte';
+  import Settings from './routes/Settings.svelte';
   import Updates from './routes/Updates.svelte';
+  import { loadSettings } from './lib/settings.svelte';
   import { reloadNow, startUpdateChecks, update } from './lib/update.svelte';
 
   let instance = $state<Instance | null>(null);
@@ -50,8 +54,22 @@
   // which must not restart it.
   $effect(() => {
     if (!instance) return;
+    untrack(loadSettings);
     return untrack(() => startPolling(() => ui.tabs));
   });
+
+  // Phone layout: the sidebar is a drawer over the workspace. While it is
+  // open, the workspace takes no focus or taps; while it is closed, the
+  // drawer is off screen and takes none either.
+  const drawerOpen = $derived(layout.phone && ui.drawer);
+  let nav = $state<HTMLElement>();
+  $effect(() => {
+    if (drawerOpen) nav?.focus();
+  });
+
+  function onkey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && drawerOpen) ui.drawer = false;
+  }
 
   onMount(() => {
     if (getToken()) verify();
@@ -64,6 +82,8 @@
   <title>{instance ? `${reviews ? `(${reviews}) ` : ''}Atreon · ${instance.name}` : 'Atreon Hub'}</title>
 </svelte:head>
 
+<svelte:window onkeydown={onkey} />
+
 <div class="connection-status" role="status">
   {#if reconnecting}{reconnectMessage}{/if}
 </div>
@@ -75,8 +95,20 @@
   <Login onconnected={(i) => (instance = i)} initialError={error} />
 {:else}
   <div class="app">
-    <Sidebar {instance} ondisconnect={disconnect} />
-    <section class="workspace">
+    <div
+      class="nav"
+      class:open={drawerOpen}
+      bind:this={nav}
+      tabindex="-1"
+      inert={layout.phone && !ui.drawer}
+    >
+      <Sidebar {instance} ondisconnect={disconnect} />
+    </div>
+    {#if drawerOpen}
+      <div class="scrim" role="presentation" onclick={() => (ui.drawer = false)}></div>
+    {/if}
+    <section class="workspace" inert={drawerOpen}>
+      {#if layout.phone}<TopBar />{/if}
       <main>
         {#if ui.view.kind === 'session'}
           {#key ui.view.run}
@@ -90,6 +122,8 @@
           <Integrations />
         {:else if ui.view.kind === 'updates'}
           <Updates />
+        {:else if ui.view.kind === 'settings'}
+          <Settings {instance} />
         {:else if ui.view.kind === 'files'}
           <!-- Loaded on first use: the editor is the largest part of the UI. -->
           {#await import('./routes/Files.svelte')}
@@ -116,7 +150,7 @@
   {/if}
   {#if ui.inspect !== null}
     {#key ui.inspect}
-      <RoomInspector id={ui.inspect} onclose={() => (ui.inspect = null)} />
+      <RoomInspector id={ui.inspect} onclose={closeRoom} />
     {/key}
   {/if}
 {/if}
@@ -142,7 +176,7 @@
     inset-block-start: 0;
     inset-inline-start: 50%;
     z-index: 60;
-    padding: 8px 30px 10px;
+    padding: calc(8px + env(safe-area-inset-top)) 30px 10px;
     border-radius: 0 0 20px 20px;
     background: var(--danger);
     box-shadow: 0 4px 10px color-mix(in oklch, var(--danger) 18%, transparent);
@@ -172,7 +206,7 @@
   .updated {
     position: fixed;
     left: 50%;
-    bottom: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
     z-index: 50;
     display: flex;
     align-items: center;
@@ -205,6 +239,69 @@
     display: grid;
     grid-template-columns: 252px minmax(0, 1fr);
     height: 100vh;
+    height: 100dvh;
+  }
+
+  /* On the desktop the sidebar is the grid's first column. */
+  .nav {
+    display: contents;
+  }
+
+  .nav:focus {
+    outline: none;
+  }
+
+  :global(html.phone) {
+    .app {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* The sidebar slides in from the left, over the workspace. */
+    .nav {
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      width: min(320px, 86vw);
+      padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+      background: var(--chrome);
+      box-shadow: var(--shadow-modal);
+      transform: translateX(-100%);
+      visibility: hidden;
+      transition:
+        transform 260ms var(--ease-out),
+        visibility 0s 260ms;
+    }
+
+    .nav.open {
+      transform: none;
+      visibility: visible;
+      transition: transform 260ms var(--ease-out);
+    }
+
+    .nav > :global(aside) {
+      flex: 1;
+      border-right: none;
+    }
+
+    .scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 29;
+      background: oklch(0.24 0.012 255 / 26%);
+      animation: fade-in 160ms var(--ease-out);
+    }
+
+    main {
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    .updated {
+      right: 8px;
+      left: 8px;
+      transform: none;
+    }
   }
 
   .workspace {
@@ -223,6 +320,7 @@
 
   .connecting {
     height: 100vh;
+    height: 100dvh;
     display: grid;
     place-items: center;
     color: var(--ink-3);

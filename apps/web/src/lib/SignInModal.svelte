@@ -90,7 +90,7 @@
 
 <style>
   .modal {
-    width: min(900px, calc(100vw - 32px));
+    --modal-width: 900px;
     display: flex;
     flex-direction: column;
     gap: 10px;

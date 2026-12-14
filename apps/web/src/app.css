@@ -463,7 +463,8 @@ tr:last-child td {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: min(560px, calc(100vw - 32px));
+  /* Each modal sets --modal-width; the phone layout makes it a sheet. */
+  width: min(var(--modal-width, 560px), calc(100vw - 32px));
   max-height: calc(100vh - 64px);
   overflow: auto;
   z-index: 21;
@@ -635,3 +636,134 @@ body.dragging iframe,
 body.dragging .xterm {
   pointer-events: none;
 }
+
+/* ----- phone layout -----------------------------------------------------------
+   `html.phone` is set by lib/layout.svelte.ts, the one place that knows the
+   breakpoint; components add their own rules as `:global(html.phone) …`.
+   Touch comes first: 44 px targets, nothing shown on hover only, and room
+   for the notch and the home indicator (env(safe-area-inset-*), with
+   viewport-fit=cover). Fields keep the design's text sizes: layout.svelte.ts
+   stops iOS zooming into them on focus. */
+
+html.phone {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.phone button:not(.link) {
+  min-height: 44px;
+}
+
+html.phone button.icon {
+  min-width: 44px;
+}
+
+html.phone input:not([type='checkbox'], [type='radio']),
+html.phone select,
+html.phone textarea {
+  min-height: 44px;
+}
+
+html.phone input[type='checkbox'],
+html.phone input[type='radio'] {
+  width: 20px;
+  height: 20px;
+}
+
+html.phone label.check {
+  min-height: 44px;
+}
+
+html.phone .page {
+  padding: 16px max(14px, env(safe-area-inset-right)) 28px max(14px, env(safe-area-inset-left));
+}
+
+html.phone .page-head {
+  margin-bottom: 14px;
+}
+
+html.phone .card {
+  padding: 14px;
+}
+
+html.phone .panel-head {
+  padding: 10px 12px 6px;
+}
+
+html.phone .panel-body {
+  padding: 0 12px 12px;
+}
+
+/* Tables marked `stack` become wrapped rows: the header is hidden (each
+   cell explains itself), `td.full` takes a line of its own and `td.end`
+   goes to the end of its line. */
+html.phone table.stack,
+html.phone table.stack tbody {
+  display: block;
+}
+
+html.phone table.stack thead {
+  display: none;
+}
+
+html.phone table.stack tr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+html.phone table.stack tr:last-child {
+  border-bottom: none;
+}
+
+html.phone table.stack td {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+}
+
+html.phone table.stack td.full {
+  flex-basis: 100%;
+}
+
+html.phone table.stack td.end {
+  margin-left: auto;
+}
+
+/* Modals become bottom sheets: full width, as tall as their content, above
+   the on-screen keyboard, with their actions in thumb reach. */
+html.phone .modal {
+  top: auto;
+  right: 0;
+  bottom: var(--keyboard, 0px);
+  left: 0;
+  width: 100%;
+  max-height: calc(100dvh - var(--keyboard, 0px) - env(safe-area-inset-top) - 16px);
+  padding: 20px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+  transform: none;
+  overscroll-behavior: contain;
+  animation: sheet-in 260ms var(--ease-out);
+}
+
+html.phone .modal-actions {
+  flex-wrap: wrap-reverse;
+}
+
+html.phone .modal-actions > button {
+  flex: 1 1 auto;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+

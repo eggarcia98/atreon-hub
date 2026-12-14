@@ -96,7 +96,7 @@
   }
 
   .modal {
-    width: min(560px, calc(100vw - 32px));
+    --modal-width: 560px;
   }
 
   h3 {

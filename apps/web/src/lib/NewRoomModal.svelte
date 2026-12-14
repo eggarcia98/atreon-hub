@@ -301,7 +301,7 @@
 
 <style>
   .modal {
-    width: min(600px, calc(100vw - 32px));
+    --modal-width: 600px;
   }
 
   form {
@@ -413,6 +413,60 @@
 
   .member.bare {
     grid-template-columns: minmax(0, 1fr) 28px;
+  }
+
+  /* Phone: the repository on a line of its own, its base ref under it, and
+     the room kinds as a full-width segmented control. */
+  :global(html.phone) {
+    .member {
+      grid-template-columns: auto minmax(0, 1fr) 44px;
+      grid-template-areas: 'repo repo remove' 'from base base';
+      row-gap: 6px;
+    }
+
+    .member.bare {
+      grid-template-areas: 'repo repo remove';
+    }
+
+    .member select {
+      grid-area: repo;
+    }
+
+    .member .from {
+      grid-area: from;
+    }
+
+    .member input {
+      grid-area: base;
+    }
+
+    .member button {
+      grid-area: remove;
+    }
+
+    .member + .member {
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+
+    .pair {
+      flex-wrap: wrap;
+    }
+
+    .pair > fieldset {
+      flex: 1 1 100%;
+    }
+
+    .segmented {
+      display: flex;
+    }
+
+    .segmented label {
+      flex: 1;
+      justify-content: center;
+      height: 40px;
+      padding: 0 6px;
+    }
   }
 
   .field {

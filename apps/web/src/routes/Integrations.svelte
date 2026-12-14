@@ -229,4 +229,29 @@
     align-items: center;
     gap: 4px;
   }
+
+  /* Phone: one field per line, and each fact under its label. */
+  :global(html.phone) {
+    .form,
+    dl {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    dl {
+      gap: 2px;
+    }
+
+    dd {
+      flex-wrap: wrap;
+      overflow-wrap: anywhere;
+    }
+
+    dd + dt {
+      margin-top: 8px;
+    }
+
+    .buttons {
+      flex-wrap: wrap;
+    }
+  }
 </style>
