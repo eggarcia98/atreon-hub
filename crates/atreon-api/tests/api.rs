@@ -1782,6 +1782,8 @@ async fn a_console_runs_beside_the_agent() {
     let console =
         |key: &str| json!({"anchor": "frontend", "idempotency_key": key, "rows": 24, "cols": 80});
     let console_url = format!("/rooms/{room}/console");
+    let (_, dto) = server.get(&format!("/rooms/{room}")).await;
+    assert_eq!(dto["last_run_state"], Value::Null);
 
     let (s, agent) = server.launch(room, "a1").await;
     assert_eq!(s, 201, "{agent}");
@@ -1802,6 +1804,7 @@ async fn a_console_runs_beside_the_agent() {
     let (_, dto) = server.get(&format!("/rooms/{room}")).await;
     assert_eq!(dto["active_run"], agent["id"]);
     assert_eq!(dto["active_console"].as_str(), Some(shell_id.as_str()));
+    assert_eq!(dto["last_run_state"], "running");
 
     // The console counts as a run: the room cannot close while it runs.
     let (s, _) = server
@@ -1811,6 +1814,9 @@ async fn a_console_runs_beside_the_agent() {
         )
         .await;
     assert_eq!(s, 200);
+    // The agent's state is reported, not the running console's.
+    let (_, dto) = server.get(&format!("/rooms/{room}")).await;
+    assert_eq!(dto["last_run_state"], "stopped");
     let (s, b) = server
         .post(&format!("/rooms/{room}/close"), json!({}))
         .await;

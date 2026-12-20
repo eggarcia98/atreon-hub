@@ -417,6 +417,20 @@ impl Store {
         self.active(room, "AND console = 1")
     }
 
+    /// State of the room's newest agent run, if it ever had one.
+    pub fn last_run_state(&self, room: RoomId) -> Result<Option<RunState>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT state FROM runs WHERE room_id = ?1 AND console = 0 \
+                 ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                [room_param(room)],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .map(parse)
+            .transpose()
+    }
+
     /// Any unfinished run of the room, agent or console. Closing or
     /// deleting a room waits for every one of them.
     pub fn any_active_run(&self, room: RoomId) -> Result<Option<RunId>, StoreError> {

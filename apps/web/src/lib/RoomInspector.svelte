@@ -28,6 +28,7 @@
   import Icon from './Icon.svelte';
   import { layout } from './layout.svelte';
   import { openFiles, openSession } from './router.svelte';
+  import RoomIndicator from './RoomIndicator.svelte';
   import StateBadge from './StateBadge.svelte';
 
   let { id, onclose }: { id: number; onclose: () => void } = $props();
@@ -225,7 +226,7 @@
 <div class="modal inspector" role="dialog" aria-modal="true" aria-labelledby="room-title">
   <header>
     <div class="heading">
-      {#if room}<StateBadge state={room.state} dot />{/if}
+      {#if room}<RoomIndicator {room} />{/if}
       <h2 id="room-title">{room?.title ?? 'Room'}</h2>
       <span class="number">#{id}</span>
     </div>

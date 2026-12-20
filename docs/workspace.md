@@ -4,8 +4,20 @@
 
 The **left panel** has the main pages (Overview, Repositories, Files, Agents, Integrations, Updates) and every room. Open rooms come first and closed ones are folded away. Each room shows:
 
+- a status light for its session (see below);
 - its branch and its newest pull request;
 - its running agent, marked **Working** while the agent writes, or **Review** (amber) when it finished something you have not looked at yet.
+
+Rooms and pre-rooms use the same colours:
+
+| Light | Session | Meaning |
+|---|---|---|
+| Green | Active | The agent or the console is running, even if no tab shows it. |
+| Blue | Suspended | It ended without **Stop**: the agent exited or the server restarted. |
+| Grey | Stopped | You stopped it, no agent has run yet, or the room is closed or being set up. |
+| Red | Error | The room's setup failed. |
+
+With sessions hidden under rooms, an amber dot on the right marks the ones to review.
 
 If the connection drops, a notch at the top of the window shows **Lost connection to the server. Reconnecting…** and disappears when the connection recovers.
 

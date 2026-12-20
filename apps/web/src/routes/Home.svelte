@@ -7,6 +7,7 @@
   import { ago, data, ensureRun, isOpen } from '../lib/data.svelte';
   import Icon from '../lib/Icon.svelte';
   import { go, openSession, openRoom, ui } from '../lib/router.svelte';
+  import RoomIndicator from '../lib/RoomIndicator.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
 
   let { instance }: { instance: Instance } = $props();
@@ -100,7 +101,7 @@
             {#each recent as t (t.id)}
               <li>
                 <button class="row-button" onclick={() => openRoom(t.id)}>
-                  <StateBadge state={t.state} dot />
+                  <RoomIndicator room={t} />
                   <span class="main">
                     <span class="title">{t.title}</span>
                     <span class="meta mono">{t.members.map((m) => m.repo_id).join(' · ')}</span>
