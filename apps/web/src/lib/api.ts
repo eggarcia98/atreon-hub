@@ -80,6 +80,8 @@ export type Room = {
   active_run: string | null;
   /** The unfinished console (manual shell beside the agent), if any. */
   active_console: string | null;
+  /** State of the newest agent run; `null` before the first session. */
+  last_run_state: RunState | null;
   /** A pre-room's proposal, once its agent wrote one. Agent text: show as text. */
   proposal?: Proposal | null;
   /** Why a pre-room's proposal file could not be read. */

@@ -117,6 +117,8 @@ pub(crate) struct RoomDto {
     pub active_run: Option<String>,
     /// The unfinished console (manual shell beside the agent), if any.
     pub active_console: Option<String>,
+    /// State of the newest agent run; `null` before the first session.
+    pub last_run_state: Option<String>,
     /// A pre-room's proposal (verdict, feedback, rooms to open), once its
     /// agent has written one. The web UI polls the room list, so a new
     /// proposal reaches open tabs within one refresh. Text in it is the
@@ -132,6 +134,7 @@ impl RoomDto {
     pub fn new(ws: &Workspace, t: RoomRecord) -> Result<Self, atreon_store::StoreError> {
         let active_run = ws.store().active_run(t.id)?.map(|r| r.to_string());
         let active_console = ws.store().active_console(t.id)?.map(|r| r.to_string());
+        let last_run_state = ws.store().last_run_state(t.id)?.map(|s| s.to_string());
         let (proposal, proposal_error) = if t.pre_room {
             match ws.room_files(t.id).proposal() {
                 Ok(p) => (p.filter(|p| !p.is_blank()), None),
@@ -165,6 +168,7 @@ impl RoomDto {
             members,
             active_run,
             active_console,
+            last_run_state,
             proposal,
             proposal_error,
         })
