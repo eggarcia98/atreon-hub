@@ -8,12 +8,12 @@ The **left panel** has the main pages (Overview, Repositories, Files, Agents, In
 - its branch and its newest pull request;
 - its running agent, marked **Working** while the agent writes, or **Review** (amber) when it finished something you have not looked at yet.
 
-Rooms and pre-rooms use the same colours:
+Rooms and pre-rooms use the same colours. Open tabs belong to each browser, so another browser can show the same room in another colour:
 
 | Light | Session | Meaning |
 |---|---|---|
-| Green | Active | The agent or the console is running, even if no tab shows it. |
-| Blue | Suspended | It ended without **Stop**: the agent exited or the server restarted. |
+| Green | Active | The agent or the console is running and you have a tab of the room open: a session, the console or a file. |
+| Blue | Suspended | You closed its tabs without **Stop**, so it keeps running on the server, or it ended without **Stop**: the agent exited or the server restarted. |
 | Grey | Stopped | You stopped it, no agent has run yet, or the room is closed or being set up. |
 | Red | Error | The room's setup failed. |
 
