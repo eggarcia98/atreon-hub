@@ -16,8 +16,8 @@
   import Icon from './Icon.svelte';
   import { go, newRoom, openSession, openRoom, PLACES, ui } from './router.svelte';
   import PortsPanel from './PortsPanel.svelte';
+  import RoomIndicator from './RoomIndicator.svelte';
   import { docsUrl, saveSettings, settings, showSessions as sessionsShown } from './settings.svelte';
-  import StateBadge from './StateBadge.svelte';
 
   let { instance, ondisconnect }: { instance: Instance; ondisconnect: () => void } = $props();
 
@@ -125,11 +125,10 @@
   <li class:current={t.id === current} class:dim={!isOpen(t)}>
     <button class="room" onclick={() => enterRoom(t)} title={t.active_run ? `Open the running session of room #${t.id}` : `Open room #${t.id}`}>
       <span class="line1">
-        <StateBadge state={t.state} dot />
+        <RoomIndicator room={t} />
         <span class="title">{t.title}</span>
-        {#if live && !showSessions}
-          {@const act = t.active_run ? data.activity[t.active_run] : undefined}
-          <span class="act {act ?? 'idle'}" title={act ? ACTIVITY[act].label : 'Session open'}>
+        {#if live && !showSessions && data.activity[t.active_run!] === 'waiting'}
+          <span class="act waiting" role="img" aria-label={ACTIVITY.waiting.label} title={ACTIVITY.waiting.hint}>
             <span class="adot" aria-hidden="true"></span>
           </span>
         {/if}
@@ -550,7 +549,7 @@
   }
 
   .line2 {
-    padding-left: 15px;
+    padding-left: 20px;
     gap: 5px;
     color: var(--ink-3);
   }
@@ -654,7 +653,7 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    padding: 0 4px 5px 19px;
+    padding: 0 4px 5px 24px;
   }
 
   .session {
