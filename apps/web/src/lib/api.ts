@@ -211,6 +211,8 @@ export type Run = {
 /** From terminal timing only: output now, output since your last input, or neither. */
 export type Activity = 'working' | 'waiting' | 'idle';
 
+export type RunAttention = { activity: Activity; bells: number };
+
 export type PullRequest = {
   repo_id: string;
   branch: string;
@@ -697,6 +699,7 @@ export const api = {
     }),
   /** What each live run appears to be doing, by run ID. */
   activity: () => request<Record<string, Activity>>('GET', '/activity'),
+  attention: () => request<Record<string, RunAttention>>('GET', '/attention', undefined, QUICK_TIMEOUT_MS),
   /** The newest pull request of each room branch, read with gh. */
   pullRequests: () => request<PullRequests>('GET', '/pull-requests'),
   /** Titles the agents gave their conversations, by session ID. */
@@ -758,7 +761,7 @@ export const api = {
       resume_session?: string;
     },
   ) => request<HandoffPreview>('POST', `/rooms/${room}/handoff/preview`, options),
-  run: (id: string) => request<Run>('GET', `/runs/${id}`),
+  run: (id: string) => request<Run>('GET', `/runs/${id}`, undefined, QUICK_TIMEOUT_MS),
   /** Starts the agent's native sign-in, or returns the running one. */
   startSignIn: (tool: string, rows: number, cols: number) =>
     request<SignIn>('POST', `/tools/${encodeURIComponent(tool)}/sign-in`, { rows, cols }),

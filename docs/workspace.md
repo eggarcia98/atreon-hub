@@ -22,7 +22,7 @@ Below the rooms, **Pre-rooms** lists your pre-rooms; its **+** button starts one
 
 Clicking a room opens its running session. If nothing is running, it opens the room window, where you start or resume a conversation. The gear button always opens the room window.
 
-The gear button at the bottom, beside **Disconnect**, opens **Settings**. Settings are saved on the server, so every browser and the desktop app share them:
+The gear button at the bottom, beside **Disconnect**, opens **Settings**. These instance settings are shared across browsers and the desktop app. The sound preference is saved separately in the current browser or desktop app.
 
 - **Room docs link:** the target URL of the *Room docs* link (see [Room docs](room-docs.md)).
 - **Left panel:** show or hide running sessions under rooms. The list button next to *Rooms* changes the same setting.
@@ -40,6 +40,12 @@ Close, release and delete are in its footer.
 A pre-room's window has only **Overview** and **Proposal**. The Proposal tab shows the agent's verdict, feedback and suggested rooms, each with **Create room**. Its footer has **Discard pre-room**, which lists what will be deleted first.
 
 When a pre-room's agent records or changes its proposal, a pop-up shows it at the top. Dismissing hides that version in this browser; the next change shows again.
+
+## Session sounds
+
+By default, the hub plays a short sound when a session in any room needs attention, even if you are working in a different room. Click, tap or press a key in the workspace after opening it to allow audio. To mute it, open **Settings → Notifications** and clear **Play a sound when a session needs attention**.
+
+The sound uses terminal bells when available, such as Codex and Claude Code alerts, and the same Review signal displayed in the room list. Review is inferred when terminal output pauses, so some prompts and approvals may be missed or a pause may sound like finished work. The hub also sounds when it sees a running agent exit on its own. Sounds need a connected workspace. Browsers and phones can pause playback or activity checks in the background.
 
 ## Sessions
 

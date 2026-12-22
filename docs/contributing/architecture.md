@@ -114,6 +114,7 @@ Never build shell strings from names, refs, paths or prompts.
 | Resume | `--resume <id>` | `codex resume <id>` | `--session <id>` |
 | Instructions | `--append-system-prompt` | `-c developer_instructions=…` | `atreon-plan` skill |
 | Subagent depth | `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` | `-c agents.max_depth=1` | Default `subagent_depth` (1) |
+| Session notifications | `--settings` sets `preferredNotifChannel` to `terminal_bell` | `-c` enables TUI notifications and selects `bel` even when focused | Review detection |
 | Other | `DISABLE_AUTOUPDATER=1` | `--no-daemon`, no update check | — |
 
 **Subagents and orchestrators** (`atreon-adapters/src/agents.rs`) are files in each agent's own folders. The hub writes only its own orchestrator file or marked block, never replaces a file it did not write, and turns a subagent off by moving its file unchanged to `data/agents/disabled/<agent>/`. `data/agents.json` (0600) records which agents got their defaults and each orchestrator's switch and text. On startup, defaults are installed once, and each orchestrator file is brought in line with that record.

@@ -158,7 +158,10 @@ impl ClaudeCode {
         if let Some(text) = &prompts.append_system {
             check_prompt("system prompt text", text)?;
         }
-        let mut args: Vec<OsString> = Vec::new();
+        let mut args: Vec<OsString> = vec![
+            "--settings".into(),
+            r#"{"preferredNotifChannel":"terminal_bell"}"#.into(),
+        ];
         // `--add-dir` takes several values; give each its own flag so no
         // later argument is read as another directory.
         for dir in extra_dirs {
@@ -356,6 +359,8 @@ mod tests {
         assert_eq!(
             args,
             [
+                "--settings",
+                r#"{"preferredNotifChannel":"terminal_bell"}"#,
                 "--add-dir",
                 "/r/rooms/room-1/backend",
                 "--add-dir",
@@ -388,7 +393,15 @@ mod tests {
             )
             .unwrap();
         let args: Vec<_> = resume.args.iter().map(|a| a.to_str().unwrap()).collect();
-        assert_eq!(args, ["--resume", id.as_str()]);
+        assert_eq!(
+            args,
+            [
+                "--settings",
+                r#"{"preferredNotifChannel":"terminal_bell"}"#,
+                "--resume",
+                id.as_str()
+            ]
+        );
     }
 
     #[test]
@@ -410,6 +423,8 @@ mod tests {
         assert_eq!(
             args,
             [
+                "--settings",
+                r#"{"preferredNotifChannel":"terminal_bell"}"#,
                 "--add-dir",
                 "/r/b",
                 "--session-id",
@@ -430,7 +445,7 @@ mod tests {
             ..prompts.clone()
         };
         let args = claude.command(&resume, &[], &only_system).unwrap().args;
-        assert_eq!(args.len(), 4);
+        assert_eq!(args.len(), 6);
         let args: Vec<_> = claude
             .command(&resume, &[], &prompts)
             .unwrap()
@@ -438,7 +453,7 @@ mod tests {
             .iter()
             .map(|a| a.to_str().unwrap().to_owned())
             .collect();
-        assert_eq!(args[..2], ["--resume", "id"]);
+        assert_eq!(args[2..4], ["--resume", "id"]);
         assert_eq!(args.last().unwrap(), "Handoff for room-1: x\n- item");
 
         for bad in ["--dangerously-skip-permissions", "  ", "a\0b"] {
