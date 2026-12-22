@@ -286,6 +286,62 @@ export const INSTALLERS: Record<string, { url: string; target: string }> = {
   opencode: { url: 'https://opencode.ai/install', target: '~/.opencode/bin/opencode' },
 };
 
+/** A subagent file of one agent, on or off. */
+export type Subagent = {
+  name: string;
+  description: string | null;
+  model: string | null;
+  effort: string | null;
+  /** A Claude Code color name or an OpenCode hex value, as in the file. */
+  color: string | null;
+  /** Off: the file is kept by the hub where no agent reads it. */
+  enabled: boolean;
+  /** Installed by the hub as one of its defaults. */
+  default: boolean;
+  location: string;
+  /** A link or an unreadable file: shown, never changed. */
+  read_only: boolean;
+  problems: string[];
+};
+
+/** A subagent opened for editing. */
+export type SubagentDetail = Subagent & { instructions: string; version: string };
+
+/** The main conversation's instructions for one agent. */
+export type Orchestrator = {
+  enabled: boolean;
+  /** The hub's file or block is on disk. */
+  installed: boolean;
+  location: string;
+  instructions: string;
+  /** The text is the hub's suggestion. */
+  default_text: boolean;
+  problems: string[];
+};
+
+/** One agent's orchestrator and subagents. */
+export type AgentConfig = {
+  tool: string;
+  agents_dir: string;
+  /** Effort values accepted; empty when the agent takes a free-form variant. */
+  efforts: string[];
+  orchestrator: Orchestrator;
+  subagents: Subagent[];
+};
+
+export type AgentsConfig = {
+  agents: AgentConfig[];
+  default_orchestrators: Record<string, string>;
+};
+
+/** What the operator writes for a subagent. */
+export type SubagentInput = {
+  description: string;
+  model: string;
+  effort: string;
+  instructions: string;
+};
+
 /** Skill directories written and removed by a save or delete. */
 export type SkillChange = { written: string[]; removed: string[] };
 
@@ -715,6 +771,53 @@ export const api = {
   install: (tool: string) => request<SignIn>('GET', `/tools/${encodeURIComponent(tool)}/install`),
   stopInstall: (tool: string) =>
     request<SignIn>('POST', `/tools/${encodeURIComponent(tool)}/install/stop`),
+  /** Every agent's orchestrator and subagents. */
+  agentsConfig: () => request<AgentsConfig>('GET', '/agents'),
+  /** Writes a new subagent, turned on; never replaces one. */
+  createSubagent: (tool: string, name: string, input: SubagentInput) =>
+    request<{ location: string }>('POST', `/agents/${encodeURIComponent(tool)}/subagents`, { name, ...input }),
+  subagent: (tool: string, name: string) =>
+    request<SubagentDetail>(
+      'GET',
+      `/agents/${encodeURIComponent(tool)}/subagents/${encodeURIComponent(name)}`,
+    ),
+  /** Saves a subagent; `version` is from `subagent()`. */
+  updateSubagent: (tool: string, name: string, input: SubagentInput, version: string) =>
+    request<{ location: string }>(
+      'PUT',
+      `/agents/${encodeURIComponent(tool)}/subagents/${encodeURIComponent(name)}`,
+      { ...input, version },
+    ),
+  deleteSubagent: (tool: string, name: string, version: string) =>
+    request<{ location: string }>(
+      'DELETE',
+      `/agents/${encodeURIComponent(tool)}/subagents/${encodeURIComponent(name)}`,
+      { version },
+    ),
+  /** Turns a subagent on or off (its file moves; nothing in it changes). */
+  setSubagentEnabled: (tool: string, name: string, enabled: boolean) =>
+    request<{ location: string }>(
+      'PUT',
+      `/agents/${encodeURIComponent(tool)}/subagents/${encodeURIComponent(name)}/enabled`,
+      { enabled },
+    ),
+  /** Installs the default subagents that are missing. */
+  installDefaultSubagents: (tool: string) =>
+    request<{ installed: string[]; skipped: string[] }>(
+      'POST',
+      `/agents/${encodeURIComponent(tool)}/defaults`,
+      {},
+    ),
+  /**
+   * Turns an orchestrator on or off. `instructions` absent keeps the text,
+   * `null` goes back to the hub's default text.
+   */
+  setOrchestrator: (tool: string, enabled: boolean, instructions?: string | null) =>
+    request<AgentsConfig>(
+      'PUT',
+      `/agents/${encodeURIComponent(tool)}/orchestrator`,
+      instructions === undefined ? { enabled } : { enabled, instructions },
+    ),
   skills: () => request<Skills>('GET', '/skills'),
   /** Writes a new skill for the chosen agents; never replaces one. */
   createSkill: (skill: { name: string; description: string; body: string; tools: string[] }) =>

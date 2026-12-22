@@ -1,12 +1,13 @@
 <script lang="ts">
-  // Agents at a glance: which are installed and signed in, and the global
-  // skills each one can see.
+  // Agents at a glance: which are installed and signed in, their
+  // orchestrators and subagents, and the global skills each one can see.
   import { onMount } from 'svelte';
   import { AGENT_LABELS, AGENTS, INSTALLERS, api, errorMessage, type Skills, type Tool } from '../lib/api';
   import AddSkillModal from '../lib/AddSkillModal.svelte';
   import DeleteSkillModal from '../lib/DeleteSkillModal.svelte';
   import InstallModal from '../lib/InstallModal.svelte';
   import SignInModal from '../lib/SignInModal.svelte';
+  import SubagentsPanel from '../lib/SubagentsPanel.svelte';
   import AgentIcon from '../lib/AgentIcon.svelte';
   import Icon from '../lib/Icon.svelte';
 
@@ -22,6 +23,14 @@
   let deleting = $state<string | null>(null);
   let signingIn = $state<string | null>(null);
   let installing = $state<string | null>(null);
+  // The second panel's tab, remembered between visits.
+  let tab = $state<'subagents' | 'skills'>(
+    localStorage.getItem('atreon.agents.tab') === 'skills' ? 'skills' : 'subagents',
+  );
+  function showTab(next: 'subagents' | 'skills') {
+    tab = next;
+    localStorage.setItem('atreon.agents.tab', next);
+  }
 
   const agents = $derived(
     AGENTS.map((name) => tools.find((t) => t.name === name)).filter((t): t is Tool => !!t),
@@ -54,7 +63,7 @@
   <div class="page-head">
     <div>
       <h1>Agents</h1>
-      <p>The coding agents installed for the service user, and the skills they share.</p>
+      <p>The coding agents installed for the service user, their subagents and the skills they share.</p>
     </div>
     <div class="actions">
       <button disabled={loading} onclick={load}>
@@ -140,9 +149,26 @@
   </div>
 
   <div class="panel">
+    <div class="tabs" role="tablist" aria-label="Agent configuration">
+      <button role="tab" aria-selected={tab === 'subagents'} class:on={tab === 'subagents'} onclick={() => showTab('subagents')}>
+        Subagents
+      </button>
+      <button role="tab" aria-selected={tab === 'skills'} class:on={tab === 'skills'} onclick={() => showTab('skills')}>
+        Skills
+      </button>
+    </div>
+    {#if tab === 'subagents'}
+      <div class="panel-head">
+        <div>
+          <p class="muted small">
+            Each agent's orchestrator and the subagents it may delegate to. Turn either off and nothing is lost.
+          </p>
+        </div>
+      </div>
+      <SubagentsPanel {tools} />
+    {:else}
     <div class="panel-head">
       <div>
-        <h2>Skills</h2>
         <p class="muted small">Global skills in the service user's home, and the agents that read each one.</p>
       </div>
       <div class="tools">
@@ -191,6 +217,7 @@
           </tbody>
         </table>
       </div>
+    {/if}
     {/if}
   </div>
 </div>
@@ -243,6 +270,40 @@
 {/if}
 
 <style>
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .tabs button {
+    height: 40px;
+    padding: 0 12px;
+    margin-bottom: -1px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+
+  .tabs button:hover {
+    color: var(--ink);
+    background: transparent;
+  }
+
+  .tabs button.on {
+    color: var(--ink);
+    border-bottom-color: var(--accent);
+  }
+
+  .tabs + .panel-head {
+    padding-top: 12px;
+  }
+
   .agents {
     list-style: none;
     margin: 0;

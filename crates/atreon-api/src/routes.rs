@@ -23,8 +23,8 @@ use crate::dto::{
 };
 use crate::state::{AgentCli, StateInner};
 use crate::{
-    ApiError, AppState, auth, changes, files, findings, integrations, pastes, ports, settings,
-    terminal, update,
+    ApiError, AppState, agents, auth, changes, files, findings, integrations, pastes, ports,
+    settings, terminal, update,
 };
 
 /// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
@@ -111,6 +111,21 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             get(get_install).post(start_install),
         )
         .route("/tools/{name}/install/stop", post(stop_install))
+        .route("/agents", get(agents::list))
+        .route("/agents/{tool}/subagents", post(agents::create))
+        .route("/agents/{tool}/defaults", post(agents::install_defaults))
+        .route(
+            "/agents/{tool}/subagents/{name}",
+            get(agents::get).put(agents::update).delete(agents::delete),
+        )
+        .route(
+            "/agents/{tool}/subagents/{name}/enabled",
+            axum::routing::put(agents::set_enabled),
+        )
+        .route(
+            "/agents/{tool}/orchestrator",
+            axum::routing::put(agents::set_orchestrator),
+        )
         .route("/skills", get(list_skills).post(create_skill))
         .route(
             "/skills/{name}",
