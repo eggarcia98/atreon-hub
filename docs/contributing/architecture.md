@@ -35,6 +35,8 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
   data/manager.db                 # catalog, rooms, sessions, runs, operation journal
   data/integrations/*.json        # integration settings (0600)
   data/settings.json              # settings changed in the UI (0600)
+  data/agents.json                # orchestrator switches and text, defaults installed (0600)
+  data/agents/disabled/<agent>/   # subagent files that are turned off
   repositories/<repo-id>/         # base checkouts: never pulled, switched or edited
   rooms/<room folder>/
     <repo-id>/                    # linked worktree
@@ -111,7 +113,10 @@ Never build shell strings from names, refs, paths or prompts.
 | New session ID | `--session-id <uuid>` (pre-assigned) | Linked later from `~/.codex/sessions/**/rollout-*.jsonl` | Linked later from `opencode session list` |
 | Resume | `--resume <id>` | `codex resume <id>` | `--session <id>` |
 | Instructions | `--append-system-prompt` | `-c developer_instructions=…` | `atreon-plan` skill |
+| Subagent depth | `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` | `-c agents.max_depth=1` | Default `subagent_depth` (1) |
 | Other | `DISABLE_AUTOUPDATER=1` | `--no-daemon`, no update check | — |
+
+**Subagents and orchestrators** (`atreon-adapters/src/agents.rs`) are files in each agent's own folders. The hub writes only its own orchestrator file or marked block, never replaces a file it did not write, and turns a subagent off by moving its file unchanged to `data/agents/disabled/<agent>/`. `data/agents.json` (0600) records which agents got their defaults and each orchestrator's switch and text. On startup, defaults are installed once, and each orchestrator file is brought in line with that record.
 
 Native IDs come only from a supported mechanism, never from terminal output. Resume targets the exact ID, never "latest". Unsupported modes are refused before launch, never narrowed silently. The tested version patterns are in `crates/atreon-adapters`. Verify a new minor version before adding it.
 

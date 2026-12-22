@@ -18,6 +18,9 @@
 //! - Manager instructions go through `-c developer_instructions=<TOML
 //!   string>`; this replaces a `developer_instructions` value in the service
 //!   user's own Codex config for that run.
+//! - `-c agents.max_depth=1` keeps subagents from starting subagents of
+//!   their own (verified with 0.174.0, where multi-agent v1 is on by
+//!   default; v2 ignores the key).
 //! - A confirmed handoff is the positional prompt, last.
 //! - Native resume: Codex cannot be given a session ID at launch, so the
 //!   server learns it afterwards from Codex's own session files
@@ -188,6 +191,10 @@ impl Codex {
             "--no-daemon".into(),
             "-c".into(),
             "check_for_update_on_startup=false".into(),
+            // Subagents cannot start subagents of their own (multi-agent v1,
+            // the default in 0.174; v2 ignores the key).
+            "-c".into(),
+            "agents.max_depth=1".into(),
         ]);
         if let Some(text) = &prompts.append_system {
             args.push("-c".into());
@@ -514,6 +521,8 @@ mod tests {
                 "-c",
                 "check_for_update_on_startup=false",
                 "-c",
+                "agents.max_depth=1",
+                "-c",
                 "developer_instructions=\"Use \\\"atreon\\\".\\nThanks\\u0001\\\\\"",
                 "--sandbox",
                 "workspace-write",
@@ -525,7 +534,7 @@ mod tests {
             ]
         );
         // The value parses back to the exact text.
-        let parsed: toml::Table = args[4].parse().unwrap();
+        let parsed: toml::Table = args[6].parse().unwrap();
         assert_eq!(
             parsed["developer_instructions"].as_str(),
             Some("Use \"atreon\".\nThanks\u{1}\\")
@@ -534,7 +543,7 @@ mod tests {
 
         // Anchor only: no sandbox option, Codex keeps its own default.
         let plain = codex.command(&new, &[], &Prompts::default()).unwrap();
-        assert_eq!(plain.args.len(), 3);
+        assert_eq!(plain.args.len(), 5);
         assert!(!plain.args.iter().any(|a| a == "--sandbox"));
 
         // Resume: the subcommand first, the exact ID after the options,

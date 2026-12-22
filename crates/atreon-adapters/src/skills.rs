@@ -379,7 +379,7 @@ fn split_skill(text: &str) -> Option<(Vec<String>, String)> {
 }
 
 /// FNV-1a, a stable hash for detecting changes between opening and saving.
-fn fingerprint<'a>(parts: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+pub(crate) fn fingerprint<'a>(parts: impl Iterator<Item = (&'a str, &'a str)>) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for (a, b) in parts {
         for byte in a.bytes().chain([0]).chain(b.bytes()).chain([0]) {
@@ -799,7 +799,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), SkillError> {
     })
 }
 
-fn display(home: &Path, path: &Path) -> String {
+pub(crate) fn display(home: &Path, path: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),
@@ -874,7 +874,7 @@ fn parse_front_matter(text: &str) -> Option<FrontMatter> {
     Some(front)
 }
 
-fn unquote(value: &str) -> String {
+pub(crate) fn unquote(value: &str) -> String {
     let v = value.trim();
     if v.len() >= 2
         && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))

@@ -5,6 +5,7 @@
 //! environment to launch it in an anchor worktree. It never runs the tool's
 //! conversation itself and never calls a model. See `docs/contributing/architecture.md` ("Adapters").
 
+mod agents;
 mod claude;
 mod codex;
 mod install;
@@ -16,6 +17,14 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub use agents::{
+    AGENT_TOOLS, AgentError, AgentLayout, AgentSettings, DefaultSubagent, DefaultsResult,
+    OrchestratorFile, OrchestratorSetting, Subagent, SubagentDetail, SubagentInput, add_subagent,
+    default_orchestrator, default_subagents, delete_subagent, effort_levels,
+    install_default_subagents, list_subagents, load_settings as load_agent_settings,
+    orchestrator_file, read_subagent, remove_orchestrator, set_orchestrator, set_subagent_enabled,
+    sync_at_start as sync_agents_at_start, update_subagent, write_orchestrator,
+};
 pub use claude::{ClaudeCode, TESTED_CLAUDE_VERSIONS};
 pub use codex::{Codex, CodexSession, TESTED_CODEX_VERSIONS};
 pub use install::Installer;
