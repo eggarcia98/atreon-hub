@@ -50,6 +50,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/repositories/{id}/retry", post(retry_clone))
         .route("/rooms", get(list_rooms).post(create_room))
         .route("/activity", get(activity))
+        .route("/attention", get(attention))
         .route("/pull-requests", get(pull_requests))
         .route("/rooms/{id}", get(get_room).delete(delete_room))
         .route("/rooms/{id}/delete-plan", get(delete_plan))
@@ -358,6 +359,37 @@ async fn activity(
             sup.live_runs()
                 .into_iter()
                 .filter_map(|id| Some((id.to_string(), sup.activity(id)?.as_str())))
+                .collect(),
+        ))
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+struct Attention {
+    activity: &'static str,
+    bells: u64,
+}
+
+/// One snapshot for the sidebar and sound notifications across all rooms.
+async fn attention(
+    State(state): State<AppState>,
+) -> Result<Json<std::collections::BTreeMap<String, Attention>>, ApiError> {
+    blocking(&state, |inner| {
+        let sup = &inner.supervisor;
+        Ok(Json(
+            sup.live_runs()
+                .into_iter()
+                .filter_map(|id| {
+                    let (activity, bells) = sup.attention(id)?;
+                    Some((
+                        id.to_string(),
+                        Attention {
+                            activity: activity.as_str(),
+                            bells,
+                        },
+                    ))
+                })
                 .collect(),
         ))
     })

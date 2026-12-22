@@ -6,7 +6,7 @@
   import { errorMessage, type Instance } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { go } from '../lib/router.svelte';
-  import { loadSettings, saveSettings, settings } from '../lib/settings.svelte';
+  import { loadSettings, saveSettings, sessionSound, setSessionSound, settings } from '../lib/settings.svelte';
 
   let { instance }: { instance: Instance } = $props();
 
@@ -65,7 +65,7 @@
   <div class="page-head">
     <div>
       <h1>Settings</h1>
-      <p>Saved on this instance, so every browser and the desktop app use the same values.</p>
+      <p>Instance settings are shared across browsers and the desktop app.</p>
     </div>
   </div>
 
@@ -128,6 +128,18 @@
   {:else if !settings.error}
     <p class="muted">Loading…</p>
   {/if}
+
+  <div class="panel">
+    <div class="panel-head"><h2>Notifications</h2></div>
+    <div class="panel-body">
+      <label class="check">
+        <input type="checkbox" checked={sessionSound.enabled}
+          onchange={(event) => setSessionSound(event.currentTarget.checked)} />
+        Play a sound when a session needs attention
+      </label>
+      <p class="hint after">Applies to every room. This preference is saved on this device.</p>
+    </div>
+  </div>
 
   <div class="panel">
     <div class="panel-head"><h2>This instance</h2></div>

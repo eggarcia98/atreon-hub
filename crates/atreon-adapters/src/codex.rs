@@ -195,6 +195,12 @@ impl Codex {
             // the default in 0.174; v2 ignores the key).
             "-c".into(),
             "agents.max_depth=1".into(),
+            "-c".into(),
+            "tui.notifications=true".into(),
+            "-c".into(),
+            r#"tui.notification_method="bel""#.into(),
+            "-c".into(),
+            r#"tui.notification_condition="always""#.into(),
         ]);
         if let Some(text) = &prompts.append_system {
             args.push("-c".into());
@@ -523,6 +529,12 @@ mod tests {
                 "-c",
                 "agents.max_depth=1",
                 "-c",
+                "tui.notifications=true",
+                "-c",
+                r#"tui.notification_method="bel""#,
+                "-c",
+                r#"tui.notification_condition="always""#,
+                "-c",
                 "developer_instructions=\"Use \\\"atreon\\\".\\nThanks\\u0001\\\\\"",
                 "--sandbox",
                 "workspace-write",
@@ -534,7 +546,7 @@ mod tests {
             ]
         );
         // The value parses back to the exact text.
-        let parsed: toml::Table = args[6].parse().unwrap();
+        let parsed: toml::Table = args[12].parse().unwrap();
         assert_eq!(
             parsed["developer_instructions"].as_str(),
             Some("Use \"atreon\".\nThanks\u{1}\\")
@@ -543,7 +555,7 @@ mod tests {
 
         // Anchor only: no sandbox option, Codex keeps its own default.
         let plain = codex.command(&new, &[], &Prompts::default()).unwrap();
-        assert_eq!(plain.args.len(), 5);
+        assert_eq!(plain.args.len(), 11);
         assert!(!plain.args.iter().any(|a| a == "--sandbox"));
 
         // Resume: the subcommand first, the exact ID after the options,

@@ -704,9 +704,13 @@ async fn terminal_reconnect_shows_the_same_session() {
             break;
         }
     }
-    let cmd = "echo marker-$((40+2))\r";
+    let cmd = "printf '\\007'; echo marker-$((40+2))\r";
     send(&mut ws, json!({"type": "input", "data": B64.encode(cmd)})).await;
     read_until(&mut ws, &mut screen, "marker-42").await;
+    let (status, attention) = server.get("/attention").await;
+    assert_eq!(status, 200);
+    assert_eq!(attention[&run_id]["bells"], 1);
+    assert!(attention[&run_id]["activity"].is_string());
     async fn terminal_event(ws: &mut Ws, kind: &str) -> Value {
         loop {
             let msg = recv(ws).await.expect("terminal connection closed");
