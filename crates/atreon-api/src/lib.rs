@@ -11,6 +11,7 @@
 //!
 //! See `docs/ARCHITECTURE.md` ("Connection and trust").
 
+mod agents;
 mod archive;
 mod auth;
 mod changes;

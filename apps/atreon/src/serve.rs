@@ -92,6 +92,15 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
             }
         }
     }
+    // Default subagents and orchestrators, installed once; then each
+    // orchestrator file follows its saved setting.
+    for line in atreon_adapters::sync_agents_at_start(&atreon_adapters::AgentLayout {
+        home: &tools.home,
+        config_home: tools.config_home.as_deref(),
+        data_dir: &workspace.root().data_dir(),
+    }) {
+        eprintln!("{line}");
+    }
     match &tools.claude {
         Ok(claude) => {
             let status = claude.status();

@@ -1926,6 +1926,136 @@ async fn skills_can_be_edited() {
 }
 
 #[tokio::test]
+async fn subagents_are_added_edited_turned_off_and_deleted() {
+    let server = start().await;
+    let (s, body) = server.get("/agents").await;
+    assert_eq!(s, 200, "{body}");
+    let agents = body["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 3);
+    assert_eq!(agents[0]["tool"], "claude-code");
+    assert_eq!(agents[0]["agents_dir"], "~/.claude/agents");
+    assert_eq!(agents[0]["orchestrator"]["enabled"], false);
+    assert_eq!(agents[0]["orchestrator"]["default_text"], true);
+
+    let new = json!({"name": "reviewer", "description": "Reviews code", "model": "claude-opus-5-6",
+                     "effort": "high", "instructions": "Review.\n"});
+    let (s, body) = server
+        .post("/agents/claude-code/subagents", new.clone())
+        .await;
+    assert_eq!(s, 201, "{body}");
+    assert_eq!(body["location"], "~/.claude/agents/reviewer.md");
+    let (s, _) = server.post("/agents/claude-code/subagents", new).await;
+    assert_eq!(s, 409, "an existing subagent is never replaced");
+    let (s, _) = server
+        .post(
+            "/agents/codex/subagents",
+            json!({"name": "x", "description": "d", "effort": "turbo", "instructions": "i"}),
+        )
+        .await;
+    assert_eq!(s, 422);
+
+    let (s, detail) = server.get("/agents/claude-code/subagents/reviewer").await;
+    assert_eq!(s, 200, "{detail}");
+    assert_eq!(detail["instructions"], "Review.");
+    assert_eq!(detail["effort"], "high");
+    let save = json!({"description": "Reviews diffs", "model": "claude-sonnet-5-6", "effort": "",
+                      "instructions": "Review the diff.", "version": detail["version"]});
+    let (s, body) = server
+        .put("/agents/claude-code/subagents/reviewer", save.clone())
+        .await;
+    assert_eq!(s, 200, "{body}");
+    let (s, _) = server
+        .put("/agents/claude-code/subagents/reviewer", save)
+        .await;
+    assert_eq!(s, 409, "a stale version is refused");
+
+    let (s, body) = server
+        .put(
+            "/agents/claude-code/subagents/reviewer/enabled",
+            json!({"enabled": false}),
+        )
+        .await;
+    assert_eq!(s, 200, "{body}");
+    let home = server.tmp.path().join("skills-home");
+    assert!(!home.join(".claude/agents/reviewer.md").exists());
+    let (_, list) = server.get("/agents").await;
+    assert_eq!(list["agents"][0]["subagents"][0]["enabled"], false);
+
+    let (_, detail) = server.get("/agents/claude-code/subagents/reviewer").await;
+    let (s, _) = server
+        .delete(
+            "/agents/claude-code/subagents/reviewer",
+            json!({"version": detail["version"]}),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(
+        server.get("/agents/claude-code/subagents/reviewer").await.0,
+        404
+    );
+
+    let (s, body) = server.post("/agents/opencode/defaults", json!({})).await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(body["installed"].as_array().unwrap().len(), 3);
+    assert_eq!(server.get("/agents/nope/subagents/x").await.0, 422);
+}
+
+#[tokio::test]
+async fn orchestrators_are_turned_on_and_off() {
+    let server = start().await;
+    let home = server.tmp.path().join("skills-home");
+    let agents_md = home.join(".codex/AGENTS.md");
+    fs::create_dir_all(agents_md.parent().unwrap()).unwrap();
+    fs::write(&agents_md, "# Mine\n").unwrap();
+
+    let (s, body) = server
+        .put("/agents/codex/orchestrator", json!({"enabled": true}))
+        .await;
+    assert_eq!(s, 200, "{body}");
+    let codex = &body["agents"][1];
+    assert_eq!(codex["orchestrator"]["enabled"], true);
+    assert_eq!(codex["orchestrator"]["installed"], true);
+    let text = fs::read_to_string(&agents_md).unwrap();
+    assert!(
+        text.starts_with("# Mine\n\n<!-- BEGIN Atreon Hub orchestrator"),
+        "{text}"
+    );
+
+    let (s, body) = server
+        .put(
+            "/agents/codex/orchestrator",
+            json!({"enabled": true, "instructions": "Work alone."}),
+        )
+        .await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(body["agents"][1]["orchestrator"]["default_text"], false);
+    assert!(
+        fs::read_to_string(&agents_md)
+            .unwrap()
+            .contains("Work alone.")
+    );
+
+    let (s, _) = server
+        .put("/agents/codex/orchestrator", json!({"enabled": false}))
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(fs::read_to_string(&agents_md).unwrap(), "# Mine\n");
+    // The text is kept while it is off; null goes back to the default.
+    let (_, body) = server.get("/agents").await;
+    assert_eq!(
+        body["agents"][1]["orchestrator"]["instructions"],
+        "Work alone."
+    );
+    let (_, body) = server
+        .put(
+            "/agents/codex/orchestrator",
+            json!({"enabled": false, "instructions": null}),
+        )
+        .await;
+    assert_eq!(body["agents"][1]["orchestrator"]["default_text"], true);
+}
+
+#[tokio::test]
 async fn skills_can_be_deleted() {
     let server = start().await;
     let (s, _) = server

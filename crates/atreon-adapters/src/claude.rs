@@ -14,6 +14,8 @@
 //! - `DISABLE_AUTOUPDATER=1` keeps the version stable between launches, and
 //!   `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` makes Claude read the
 //!   `CLAUDE.md` files of the added worktrees.
+//! - `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` keeps subagents from starting
+//!   subagents of their own (verified with 2.1.353).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -188,6 +190,8 @@ impl ClaudeCode {
             "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD".into(),
             "1".into(),
         ));
+        // Subagents cannot start subagents of their own.
+        env.push(("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH".into(), "1".into()));
         Ok(LaunchCommand {
             program: self.program.clone(),
             args,
@@ -368,6 +372,7 @@ mod tests {
             .collect();
         assert!(env.contains(&("DISABLE_AUTOUPDATER", "1")));
         assert!(env.contains(&("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1")));
+        assert!(env.contains(&("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "1")));
         assert!(
             env.iter().all(|(k, _)| !k.starts_with("ANTHROPIC")),
             "no credentials in env"

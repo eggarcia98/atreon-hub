@@ -66,8 +66,55 @@ The hub keeps two skills of its own:
 
 The hub marks these skills as its own and rewrites them when it needs to. It never replaces a skill you wrote, even one with the same name.
 
+## Orchestrators and subagents
+
+The Agents page's **Subagents** tab sets up, per agent, an orchestrator and the subagents it may delegate to. The goal is a lighter main conversation: simple tasks stay there, and only heavy or risky work goes to a subagent, which reports back in a few lines.
+
+**Orchestrator.** These are the standing instructions the main conversation always reads. They say when to work alone and when to delegate. The switch turns them on or off, and **Edit** changes the text (*Use the suggested text* restores the hub's).
+
+| Agent | Where the hub writes it |
+|---|---|
+| Claude Code | `~/.claude/rules/atreon-orchestrator.md`, a file of its own |
+| Codex | A marked block in `~/.codex/AGENTS.md` |
+| OpenCode | A marked block in `~/.config/opencode/AGENTS.md` |
+
+Text outside the block is never changed. A file the hub did not write is never replaced. Turning the orchestrator off removes only the hub's file or block and keeps its text for later.
+
+**Subagents.** Each is one file in the agent's folder: `~/.claude/agents/<name>.md`, `~/.codex/agents/<name>.toml` or `~/.config/opencode/agents/<name>.md`. You can add, edit, turn off and delete them, and set a model and reasoning effort for each.
+
+- Turning a subagent off moves its file, unchanged, to the instance's `data/agents/disabled/<agent>/`, where no agent reads it. Turning it on moves it back.
+- Editing keeps the file's other fields.
+- A subagent with the same name is never replaced.
+
+**Defaults.** On first start, each agent gets three subagents and its orchestrator turned on. A deleted default does not come back; use **Restore defaults** to add the missing ones.
+
+| Subagent | Role | Claude Code | Codex | OpenCode |
+|---|---|---|---|---|
+| `planner` | Plans ambiguous or wide changes; changes no code | Claude Opus 5.6 (`claude-opus-5-6`), high | GPT-6.3 Astra (`gpt-6.3-astra`), medium | SubQ Savant 1.4 Free (`opencode/subq-savant-1.4-free`) |
+| `implementer` | Makes a planned, large change and tests it | Claude Sonnet 5.6 (`claude-sonnet-5-6`), medium | GPT-6.2 Sol (`gpt-6.2-sol`), low | Muse Ember 1.1 Free (`opencode/muse-ember-1.1-free`) |
+| `verifier` | Reviews a risky change independently; changes no code | Claude Opus 5.6 (`claude-opus-5-6`), high | GPT-6.3 Astra (`gpt-6.3-astra`), medium | SubQ Savant 1.4 Free (`opencode/subq-savant-1.4-free`) |
+
+Each default has a color, shown as a dot next to its name: planner blue, implementer green and verifier purple. Claude Code gets the color name (`color: "blue"`) and OpenCode a hex value (`color: "#3B82F6"`). Codex agent files take no color, and Codex drops a file that has one, so Codex subagents have none. Editing a subagent keeps its color.
+
+Each subagent uses one model version, chosen by name from the list. A subagent file that holds a Claude Code alias (`opus`, `sonnet`, `haiku`, `fable`) is shown as today's version of it, and saving writes that version. When a new version comes out, edit the subagent to use it. Which models you can use depends on your account and plan.
+
+**One level only.** Subagents cannot start subagents of their own. Sessions launched by the hub enforce this:
+
+- Claude Code: `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`;
+- Codex: `-c agents.max_depth=1`;
+- OpenCode: its default depth of 1.
+
+The default subagents also have that tool removed (`disallowedTools: Agent` for Claude Code, `permission: task: deny` for OpenCode).
+
+**Planner and verifier cannot edit files.** Claude Code's get `disallowedTools: Agent, Edit, Write, NotebookEdit`, and OpenCode's `edit: deny`. They keep shell commands, to explore and run checks; their instructions forbid changing files through the shell too. Codex has no confirmed way to restrict one agent, so its planner and verifier rely on their instructions. Editing a subagent in the page keeps these lines; remove them from the file to lift the restriction.
+
 ## Limitations
 
 - OpenCode works in one worktree at a time.
+- Only files directly in each subagent folder are listed. Claude Code also reads subfolders, and OpenCode also reads `~/.config/opencode/agent/`.
+- Codex reads `~/.codex/AGENTS.override.md` instead of `AGENTS.md` when it exists, and then ignores the orchestrator. The page warns about this.
+- While `~/.config/opencode/AGENTS.md` exists, OpenCode stops reading `~/.claude/CLAUDE.md` as its global rules.
+- Editing a Codex subagent rewrites its TOML file, so comments in it are lost.
+- The limit of one subagent level applies to sessions the hub launches. Other sessions follow each agent's own settings.
 - Agent processes run as the instance's user and can read that user's files. Use each agent's own permission settings to limit what it does.
 - Conversation titles shown in the room window come from each agent's own files. They are display only.
