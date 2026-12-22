@@ -1,41 +1,24 @@
 <script lang="ts" module>
   import type { Room } from './api';
-  import { isOpen, roomOfRun } from './data.svelte';
-  import { ui } from './router.svelte';
-  import { roomFiles } from './roomTabs.svelte';
   import { stateLabel } from './StateBadge.svelte';
 
-  export type RoomStatus = 'active' | 'suspended' | 'stopped' | 'error';
-
-  /** Whether this browser has a tab of the room open: a session, the console or a file. */
-  function inUse(room: number): boolean {
-    return roomFiles(room).length > 0 || ui.tabs.some((run) => roomOfRun(run) === room);
-  }
+  export type RoomStatus = 'stopped' | 'error' | 'other';
 
   /**
-   * What a room's indicator shows: its setup or closing first, then its
-   * session. Active means running with a tab of the room open here; a
-   * session left running with its tabs closed, or ended without Stop, is
-   * suspended.
+   * Grey for a stopped session, a room with no session yet and a closed
+   * room; red for a failed setup; blue for every other state. The label
+   * says which one.
    */
   export function roomStatus(t: Room): { status: RoomStatus; label: string } {
     if (t.state === 'provision_failed') return { status: 'error', label: stateLabel(t.state) };
-    if (!isOpen(t)) return { status: 'stopped', label: `Room ${t.state}` };
-    if (t.active_run || t.active_console) {
-      return inUse(t.id)
-        ? { status: 'active', label: t.active_run ? 'Active session' : 'Active console' }
-        : { status: 'suspended', label: 'Session suspended: still running, with its tabs closed' };
-    }
-    if (t.state !== 'ready') return { status: 'stopped', label: stateLabel(t.state) };
+    if (t.state === 'closed' || t.state === 'released') return { status: 'stopped', label: `Room ${t.state}` };
+    if (t.active_run) return { status: 'other', label: 'Session running' };
+    if (t.active_console) return { status: 'other', label: 'Console running' };
+    if (t.state !== 'ready') return { status: 'other', label: stateLabel(t.state) };
     if (!t.last_run_state) return { status: 'stopped', label: 'No session yet' };
     if (t.last_run_state === 'stopped') return { status: 'stopped', label: 'Session stopped' };
-    return {
-      status: 'suspended',
-      label:
-        t.last_run_state === 'interrupted'
-          ? 'Session suspended: the server cut it off'
-          : 'Session suspended: the agent exited',
-    };
+    if (t.last_run_state === 'interrupted') return { status: 'other', label: 'Session cut off by a server restart' };
+    return { status: 'other', label: 'Session ended without Stop' };
   }
 </script>
 
@@ -62,12 +45,8 @@
     box-shadow: 0 0 0 2.5px color-mix(in oklch, var(--c) 20%, transparent);
   }
 
-  .active {
-    --c: var(--accent);
-  }
-
-  .suspended {
-    --c: var(--suspended);
+  .other {
+    --c: var(--session);
   }
 
   .error {
