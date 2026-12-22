@@ -91,9 +91,19 @@ struct Subscriber {
     tx: mpsc::Sender<Event>,
 }
 
+// Let the parser distinguish a bell from a BEL terminating an OSC string.
+#[derive(Default)]
+struct Notifications(u64);
+
+impl vt100::Callbacks for Notifications {
+    fn audible_bell(&mut self, _: &mut vt100::Screen) {
+        self.0 += 1;
+    }
+}
+
 /// Mutable state of one run.
 pub(crate) struct LiveTerminal {
-    parser: vt100::Parser,
+    parser: vt100::Parser<Notifications>,
     seq: u64,
     size: TermSize,
     subscribers: Vec<Subscriber>,
@@ -117,7 +127,12 @@ impl LiveTerminal {
     ) -> Self {
         let (rows, cols) = size.non_zero();
         Self {
-            parser: vt100::Parser::new(rows, cols, scrollback),
+            parser: vt100::Parser::new_with_callbacks(
+                rows,
+                cols,
+                scrollback,
+                Notifications::default(),
+            ),
             seq: 0,
             size,
             subscribers: Vec::new(),
@@ -142,6 +157,10 @@ impl LiveTerminal {
             data: Arc::from(data),
         };
         self.broadcast(&event);
+    }
+
+    pub(crate) fn bells(&self) -> u64 {
+        self.parser.callbacks().0
     }
 
     fn append_log(&mut self, data: &[u8]) {
@@ -235,4 +254,14 @@ impl LiveTerminal {
         self.broadcast(&Event::Exited(outcome));
         self.subscribers.clear();
     }
+}
+
+#[test]
+fn counts_bells_but_ignores_split_title_terminators() {
+    let mut terminal = LiveTerminal::new(TermSize::new(24, 80).unwrap(), 0, None, 0);
+    terminal.output(b"\x1b]0;working");
+    terminal.output(b"\x07");
+    assert_eq!(terminal.bells(), 0);
+    terminal.output(b"\x07done\x07");
+    assert_eq!(terminal.bells(), 2);
 }

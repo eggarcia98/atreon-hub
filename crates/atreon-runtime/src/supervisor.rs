@@ -679,12 +679,21 @@ impl Supervisor {
 
     /// What a live run appears to be doing; `None` once it has ended.
     pub fn activity(&self, run: RunId) -> Option<Activity> {
+        self.attention(run).map(|(activity, _)| activity)
+    }
+
+    /// Current activity and cumulative terminal bells for a live run.
+    pub fn attention(&self, run: RunId) -> Option<(Activity, u64)> {
         let run = self.inner.live_run(run).ok()?;
-        if run.lock().outcome.is_some() {
-            return None;
-        }
+        let bells = {
+            let terminal = run.lock();
+            if terminal.outcome.is_some() {
+                return None;
+            }
+            terminal.bells()
+        };
         let clock = run.activity.lock().unwrap_or_else(|p| p.into_inner());
-        Some(clock.activity(Instant::now()))
+        Some((clock.activity(Instant::now()), bells))
     }
 
     /// Records that the operator opened or interacted with a live run's view,

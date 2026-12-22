@@ -9,6 +9,27 @@ export const settings = $state({
   error: '',
 });
 
+const SESSION_SOUND_KEY = 'atreon.session-sound';
+
+function readSessionSound(): boolean {
+  try {
+    return localStorage.getItem(SESSION_SOUND_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export const sessionSound = $state({ enabled: readSessionSound() });
+
+export function setSessionSound(enabled: boolean) {
+  sessionSound.enabled = enabled;
+  try {
+    localStorage.setItem(SESSION_SOUND_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // The setting still applies until this page closes.
+  }
+}
+
 /** The address the Room docs link opens: the saved one, else the config's. */
 export function docsUrl(fallback: string | null): string | null {
   const s = settings.value;

@@ -62,7 +62,7 @@ The app opens full screen with its own icon. Each address keeps its own token, s
 ## Limitations
 
 - **Background:** iOS suspends a home-screen app that is in the background, and its terminal connections with it. When you come back, the app reconnects and restores the current screen before showing new output. The reconnect notice stays at the top until the screen arrives. If another client has taken control, tap **Take control** when you are ready to type again.
-- **No notifications:** the app can't tell you that an agent is waiting for you.
+- **Session sounds:** tap the workspace after opening it to allow a sound when a session needs attention. The app needs to stay open and connected. Your phone can suspend it in the background. See [Session sounds](workspace.md#session-sounds) to mute it.
 - **Swipe back:** a home-screen app on iPhone has no swipe-back gesture. Use the **Back** button. In Safari and on Android, the browser's back gesture follows browser history.
 - **The token stays on the phone** in the browser's storage, until **Disconnect**. There are no per-device tokens. If you lose the phone, treat the token as leaked. Put a new one (64 lowercase hex characters, for example from `openssl rand -hex 32`) in `auth.token` in the configuration file, then restart the service (`sudo systemctl restart atreon@prod`).
 - **Offline:** nothing is cached for offline use. The app needs the connection to the server.

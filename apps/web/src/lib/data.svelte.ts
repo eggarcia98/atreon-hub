@@ -3,6 +3,8 @@
 // runs behind open tabs.
 import { SvelteSet } from 'svelte/reactivity';
 import { api, errorMessage, isConnectionError, type Activity, type PullRequests, type Run, type Room } from './api';
+import { isAgentExitForReview, sessionChime, trackAttention } from './sessionSound';
+import { sessionSound } from './settings.svelte';
 
 export const reconnectingTerminals = new SvelteSet<symbol>();
 
@@ -18,14 +20,6 @@ export const data = $state({
   /** Pull requests of room branches; `null` until first read. */
   pulls: null as PullRequests | null,
 });
-
-async function refreshActivity(): Promise<void> {
-  try {
-    data.activity = await api.activity();
-  } catch {
-    // Rows show no activity until the next poll.
-  }
-}
 
 /** Pull requests change slowly and cost a `gh` call each: read every minute. */
 export async function refreshPulls(): Promise<void> {
@@ -81,13 +75,45 @@ export function ensureRun(id: string | null | undefined): Run | undefined {
 
 export function startPolling(tabs: () => string[]): () => void {
   let pollingRooms = false;
+  let pollingActivity = false;
+  let connected = true;
+  const attention = trackAttention();
+  const chime = sessionChime(() => sessionSound.enabled);
+
+  async function refreshActivity() {
+    if (pollingActivity) return;
+    pollingActivity = true;
+    try {
+      const runs = await api.attention();
+      if (!connected) return;
+      const changes = attention.update(runs);
+      // The session view may clear a Review locally after user input. Keep
+      // the server snapshot separate so that this cannot cause a repeat.
+      data.activity = Object.fromEntries(Object.entries(runs).map(([id, run]) => [id, run.activity]));
+      if (!sessionSound.enabled) return;
+      if (changes.notify) {
+        chime.play();
+      } else if (changes.ended.length) {
+        const ended = await Promise.all(changes.ended.map((id) => api.run(id).catch(() => null)));
+        if (connected && ended.some((run) => run && isAgentExitForReview(run))) chime.play();
+      }
+    } catch {
+      // Establish a new sound baseline when activity polling recovers.
+      attention.reset();
+    } finally {
+      pollingActivity = false;
+    }
+  }
+
   const tick = () => {
-    if (document.visibilityState !== 'visible') return;
+    const visible = document.visibilityState === 'visible';
+    if (visible || sessionSound.enabled) void refreshActivity();
+    else attention.reset();
+    if (!visible) return;
     if (!pollingRooms) {
       pollingRooms = true;
       void refreshRooms().finally(() => (pollingRooms = false));
     }
-    void refreshActivity();
     for (const id of tabs()) void refreshRun(id);
     if (++ticks % 12 === 1) void refreshPulls();
   };
@@ -97,6 +123,8 @@ export function startPolling(tabs: () => string[]): () => void {
   document.addEventListener('visibilitychange', tick);
   window.addEventListener('online', tick);
   return () => {
+    connected = false;
+    chime.stop();
     clearInterval(timer);
     document.removeEventListener('visibilitychange', tick);
     window.removeEventListener('online', tick);
