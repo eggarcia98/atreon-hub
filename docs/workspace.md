@@ -70,7 +70,7 @@ Useful keys:
 | Close the current tab | Alt+W / Option+W (also Cmd+W in the browser on macOS, Ctrl+Shift+W elsewhere) |
 | Save a file | Ctrl+S / Cmd+S |
 
-**Copy and paste text.** On a touchscreen, open **Clipboard** to select text from the current terminal view or paste text into the editable field. Only the controlling client can paste. On a computer, select output and use your usual copy shortcut.
+**Copy and paste text.** On a touchscreen, open **Clipboard** to select text from the current terminal view or tap **Paste** to insert clipboard text or a PNG screenshot directly. Only the controlling client can paste. On a computer, select output and use your usual copy shortcut.
 
 **Paste images or files** into a terminal, or drop them on it. They are saved in the room on the server, and their paths are typed for the agent. When an agent copies text, it goes to your clipboard. If the browser blocks that, a *Copy to clipboard* button appears.
 

@@ -65,7 +65,7 @@
 
   let clipboard: HTMLDialogElement;
   let screenText = $state('');
-  let draft = $state('');
+  let readingClipboard = $state(false);
 
   function openClipboard() {
     // Freeze the viewport so new output cannot move a native touch selection.
@@ -81,11 +81,40 @@
     clipboard.showModal();
   }
 
-  function pasteDraft() {
-    if (!canType || !draft) return;
-    ctrl = false;
-    term.paste(draft);
-    clipboard.close();
+  async function pasteClipboard() {
+    if (!canType || readingClipboard || pasting) return;
+    const sourceSocket = socket;
+    const stillActive = () => !disposed && canType && socket === sourceSocket;
+    readingClipboard = true;
+    try {
+      // Read inside the tap gesture. Never poll the device clipboard.
+      const items = navigator.clipboard?.read ? await navigator.clipboard.read() : null;
+      const textItem = items?.find((item) => item.types.includes('text/plain'));
+      const image = items?.find((item) => item.types.includes('image/png'));
+      if (!textItem && image) {
+        const blob = await image.getType('image/png');
+        if (stillActive()) await sendFiles([{ file: new File([blob], 'clipboard.png', { type: blob.type }) }]);
+        return;
+      }
+      const text = textItem ? await (await textItem.getType('text/plain')).text()
+        : items ? '' : await navigator.clipboard.readText();
+      if (!stillActive()) return;
+      if (text) {
+        ctrl = false;
+        term.paste(text);
+        return;
+      }
+      notice = 'No text or image to paste.';
+    } catch {
+      if (!stillActive()) return;
+      notice = 'Allow clipboard access to paste.';
+    } finally {
+      readingClipboard = false;
+    }
+    const message = notice;
+    setTimeout(() => {
+      if (notice === message) notice = '';
+    }, 4000);
   }
 
   $effect(() => {
@@ -472,8 +501,10 @@
     pasting = files.length;
     notice = '';
     try {
+      const sourceSocket = socket;
       const paths: string[] = [];
       for (const f of files) paths.push(await pasteImage(runId, f.file, f.name));
+      if (!canType || disposed || sourceSocket !== socket) return;
       term.paste(paths.join(' '));
       term.focus();
     } catch (err) {
@@ -744,31 +775,29 @@
   ondrop={onDrop}
 >
   <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
-  <dialog bind:this={clipboard} aria-label="Terminal clipboard" onclose={() => { screenText = ''; draft = ''; }}>
+  <dialog bind:this={clipboard} aria-label="Terminal clipboard" onclose={() => (screenText = '')}>
     <label>Press and hold to copy output
       <textarea readonly rows="6" value={screenText} spellcheck="false"></textarea>
     </label>
-    {#if canType}
-      <label>Paste or type text
-        <textarea rows="3" bind:value={draft} autocapitalize="off" spellcheck="false"></textarea>
-      </label>
-    {:else}
-      <p>Take control to paste text.</p>
-    {/if}
     <div class="modal-actions">
       <button onclick={() => clipboard.close()}>Close</button>
-      {#if canType}
-        <button class="primary" disabled={!draft} onclick={pasteDraft}>Paste into terminal</button>
-      {/if}
     </div>
   </dialog>
+  {#snippet pasteButton()}
+    <button class:keyboard={layout.phone} disabled={!canType || readingClipboard || !!pasting}
+      onpointerdown={(e) => e.preventDefault()} onclick={pasteClipboard}>Paste</button>
+  {/snippet}
   {#if !layout.phone && connected && !outcome}
-    <button class="touch-clipboard" aria-label="Clipboard" title="Clipboard" onclick={openClipboard}><Icon name="clipboard" size={17} /></button>
+    <div class="touch-clipboard">
+      <button aria-label="Clipboard" title="Clipboard" onclick={openClipboard}><Icon name="clipboard" size={17} /></button>
+      {#if controller === 'me'}{@render pasteButton()}{/if}
+    </div>
   {/if}
   {#if layout.phone && connected && !outcome}
     <div class="phone-controls {theme}">
       <button class="keyboard" aria-label="Clipboard" title="Clipboard" onclick={openClipboard}><Icon name="clipboard" size={17} /></button>
       {#if controller === 'me'}
+        {@render pasteButton()}
         <div class="phone-keys" role="group" aria-label="Terminal keys">
           <button disabled={!canType} aria-pressed={ctrl} onpointerdown={(e) => e.preventDefault()} onclick={() => (ctrl = !ctrl)}>Ctrl</button>
           {#each phoneKeys as key (key.label)}
@@ -855,13 +884,20 @@
     }
 
     .touch-clipboard {
-      display: grid;
-      place-items: center;
+      display: flex;
+      gap: 4px;
       position: absolute;
       top: 6px;
       right: 6px;
-      z-index: 5;
-      width: 44px;
+      z-index: 1;
+    }
+
+    .view:has(.float:not(.copy, .link)) .touch-clipboard {
+      top: 48px;
+    }
+
+    .touch-clipboard button {
+      min-width: 44px;
       height: 44px;
     }
   }
