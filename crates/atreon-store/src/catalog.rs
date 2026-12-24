@@ -347,6 +347,79 @@ impl Store {
         })
     }
 
+    /// Preferred origin branch for new rooms. None follows origin/HEAD.
+    pub fn preferred_base(&self, id: &RepoId) -> Result<Option<String>, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT preferred_base FROM repositories WHERE id = ?1",
+            [id.as_str()],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn begin_repository_edit(
+        &self,
+        old: &RepoId,
+        new: &RepoId,
+        change_origin: bool,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO repository_edit VALUES (1, ?1, ?2, ?3)",
+            params![old.as_str(), new.as_str(), change_origin],
+        )?;
+        Ok(())
+    }
+
+    pub fn pending_repository_edit(&self) -> Result<Option<(RepoId, RepoId, bool)>, StoreError> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT old_id, new_id, change_origin FROM repository_edit",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(|(old, new, origin)| Ok((parse(old)?, parse(new)?, origin)))
+            .transpose()
+    }
+
+    pub fn cancel_repository_edit(&self) -> Result<(), StoreError> {
+        self.conn.execute("DELETE FROM repository_edit", [])?;
+        Ok(())
+    }
+
+    /// Publish the catalog and every dependent key in one transaction.
+    pub fn commit_repository_edit(
+        &mut self,
+        old: &RepoId,
+        new: &RepoId,
+        url: &str,
+        base: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
+        if old != new {
+            for sql in [
+                "UPDATE room_repositories SET repo_id = ?2 WHERE repo_id = ?1",
+                "UPDATE sessions SET anchor_repo = ?2 WHERE anchor_repo = ?1",
+                "UPDATE operations SET repo_id = ?2 WHERE repo_id = ?1",
+            ] {
+                tx.execute(sql, params![old.as_str(), new.as_str()])?;
+            }
+        }
+        if tx.execute(&format!("UPDATE repositories SET id = ?2, remote_url = ?3, preferred_base = ?4, updated_at = {NOW} WHERE id = ?1"),
+            params![old.as_str(), new.as_str(), url, base])? != 1 {
+            return Err(StoreError::RepositoryNotFound(old.to_string()));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     // ----- rooms ----------------------------------------------------------
 
     /// Creates a room in state `provisioning` with its members in state

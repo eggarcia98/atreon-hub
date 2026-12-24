@@ -56,6 +56,73 @@
     try {
       await api.fetchRepository(repo.id);
       notice = `Fetched ${repo.id}.`;
+      await load();
+      if (editing === repo.id) await loadBranches(repo);
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  let editing = $state<string | null>(null);
+  let editId = $state('');
+  let base = $state('');
+  let githubUrl = $state<string | null>(null);
+  let remoteBases = $state<string[]>([]);
+
+  async function loadBranches(repo: Repository) {
+    remoteBases = (await api.branches(repo.id))
+      .filter((b) => b.remote)
+      .map((b) => 'origin/' + b.name);
+  }
+
+  async function startEdit(repo: Repository) {
+    editing = repo.id;
+    editId = repo.id;
+    base = repo.preferred_base ?? '';
+    githubUrl = null;
+    remoteBases = [];
+    busy = true;
+    error = notice = '';
+    try {
+      await loadBranches(repo);
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function readGitHub(repo: Repository) {
+    busy = true;
+    error = notice = '';
+    try {
+      const preview = await api.githubRepository(repo.id);
+      githubUrl = preview.url;
+      editId = preview.id;
+      base = preview.base ?? '';
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function saveEdit(event: SubmitEvent, repo: Repository) {
+    event.preventDefault();
+    const nextId = editId.trim();
+    if (nextId !== repo.id && !(await ask(
+      `Rename ${repo.id} to ${nextId} and move its checkout and worktrees in all rooms and pre-rooms? Stop agents and consoles in these rooms first. Some agents may need a new session after the path changes.`,
+      { confirmLabel: 'Rename repository' },
+    ))) return;
+    busy = true;
+    error = notice = '';
+    try {
+      const updated = await api.editRepository(repo.id, nextId, base || null, githubUrl);
+      editing = null;
+      notice = `Saved ${updated.id}.`;
+      await load();
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -191,6 +258,7 @@
                 <td class="end">
                   <div class="repo-actions">
                     {#if repo.state === 'ready'}
+                      <button class="small" disabled={busy} aria-label="Edit {repo.id}" onclick={() => startEdit(repo)}>Edit</button>
                       <button class="icon" disabled={busy} title="Fetch from origin" aria-label="Fetch {repo.id}" onclick={() => fetchRepo(repo)}>
                         <Icon name="download" />
                       </button>
@@ -205,6 +273,41 @@
                   </div>
                 </td>
               </tr>
+              {#if editing === repo.id}
+                <tr>
+                  <td colspan="5" class="full">
+                    <form onsubmit={(event) => saveEdit(event, repo)}>
+                      <div class="fields">
+                        <label>
+                          Repository ID
+                          <input bind:value={editId} required maxlength="64" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" disabled={busy} />
+                        </label>
+                        <label class="url">
+                          Base branch for new rooms
+                          <select bind:value={base} disabled={busy}>
+                            <option value="">Use origin/HEAD</option>
+                            {#if base && !remoteBases.includes(base)}
+                              <option value={base}>{base} (fetch first)</option>
+                            {/if}
+                            {#each remoteBases as branch}
+                              <option value={branch}>{branch}</option>
+                            {/each}
+                          </select>
+                        </label>
+                        <button type="button" disabled={busy} onclick={() => fetchRepo(repo)}>Fetch branches</button>
+                        <button type="button" disabled={busy} onclick={() => readGitHub(repo)}>Read from GitHub</button>
+                      </div>
+                      {#if githubUrl}
+                        <p class="hint">Saving will set origin to <code>{githubUrl}</code>.</p>
+                      {/if}
+                      <div class="actions edit-actions">
+                        <button class="primary" disabled={busy || !editId.trim() || (!!base && !remoteBases.includes(base))}>Save</button>
+                        <button type="button" disabled={busy} onclick={() => (editing = null)}>Cancel</button>
+                      </div>
+                    </form>
+                  </td>
+                </tr>
+              {/if}
               {#if retrying === repo.id}
                 <tr>
                   <td colspan="5" class="full">
@@ -240,6 +343,14 @@
   .url {
     flex: 1;
     min-width: min(280px, 100%);
+  }
+
+  .edit-actions {
+    margin-top: 12px;
+  }
+
+  .url select {
+    width: 100%;
   }
 
   .clone label.check {

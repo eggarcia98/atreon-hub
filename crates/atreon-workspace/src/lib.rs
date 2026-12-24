@@ -6,6 +6,7 @@
 //! truthfully after an interruption.
 
 pub mod changes;
+mod edit;
 mod error;
 mod fsops;
 mod git;

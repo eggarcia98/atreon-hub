@@ -35,8 +35,8 @@ pub(crate) struct RepositoryDto {
     pub state: String,
     pub last_error: Option<String>,
     pub created_at: String,
-    /// The remote's default branch (`origin/HEAD`), used as a new room's
-    /// default base ref.
+    /// Preferred branch or the clone's origin/HEAD for new rooms.
+    pub preferred_base: Option<String>,
     pub default_base: Option<String>,
 }
 
@@ -48,6 +48,7 @@ impl RepositoryDto {
             None
         };
         Self {
+            preferred_base: ws.store().preferred_base(&r.id).unwrap_or(None),
             default_base,
             ..r.into()
         }
@@ -84,6 +85,7 @@ impl From<RepositoryRecord> for RepositoryDto {
             last_error: r.last_error,
             created_at: r.created_at,
             default_base: None,
+            preferred_base: None,
         }
     }
 }

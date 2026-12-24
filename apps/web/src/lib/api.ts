@@ -36,7 +36,9 @@ export type Repository = {
   state: 'cloning' | 'ready' | 'clone_failed';
   last_error: string | null;
   created_at: string;
-  /** The remote's default branch, for example `origin/main`. */
+  /** A user-selected branch, or null to follow the clone's origin/HEAD. */
+  preferred_base?: string | null;
+  /** Effective starting point for new rooms. */
   default_base: string | null;
 };
 
@@ -638,6 +640,14 @@ export const api = {
   /** `id` is optional: when blank, the server derives it from the URL. */
   cloneRepository: (id: string, url: string, frontend: boolean) =>
     request<Repository>('POST', '/repositories', id ? { id, url, frontend } : { url, frontend }),
+  githubRepository: (id: string) =>
+    request<{ id: string; url: string; base: string | null }>(
+      'GET', `/repositories/${encodeURIComponent(id)}/github`,
+    ),
+  editRepository: (id: string, name: string, base: string | null, githubUrl: string | null) =>
+    request<Repository>('PUT', `/repositories/${encodeURIComponent(id)}`, {
+      id: name, base, github_url: githubUrl,
+    }),
   fetchRepository: (id: string) =>
     request<void>('POST', `/repositories/${encodeURIComponent(id)}/fetch`),
   branches: (id: string) =>

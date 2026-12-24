@@ -44,7 +44,11 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             "/repositories",
             get(list_repositories).post(create_repository),
         )
-        .route("/repositories/{id}", delete(remove_repository))
+        .route(
+            "/repositories/{id}",
+            delete(remove_repository).put(edit_repository),
+        )
+        .route("/repositories/{id}/github", get(github_repository))
         .route("/repositories/{id}/fetch", post(fetch_repository))
         .route("/repositories/{id}/branches", get(list_branches))
         .route("/repositories/{id}/retry", post(retry_clone))
@@ -297,6 +301,60 @@ async fn retry_clone(
         let mut ws = inner.workspace();
         let rec = ws.retry_clone(&id, url)?;
         Ok(Json(RepositoryDto::new(rec, &ws)))
+    })
+    .await
+}
+
+fn github_preview(
+    inner: &StateInner,
+    id: &RepoId,
+) -> Result<crate::github::RepositoryPreview, ApiError> {
+    let repo = inner
+        .workspace()
+        .store()
+        .repository(id)?
+        .ok_or_else(|| ApiError::not_found(format!("Repository {id} does not exist")))?;
+    crate::github::repository_preview(&inner.tools.home, &repo.remote_url)
+        .map_err(ApiError::invalid)
+}
+
+async fn github_repository(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<crate::github::RepositoryPreview>, ApiError> {
+    blocking(&state, move |inner| {
+        github_preview(inner, &repo_id(&id)?).map(Json)
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditRepository {
+    id: String,
+    base: Option<String>,
+    github_url: Option<String>,
+}
+
+async fn edit_repository(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<EditRepository>,
+) -> Result<Json<RepositoryDto>, ApiError> {
+    blocking(&state, move |inner| {
+        let old = repo_id(&id)?;
+        let new = repo_id(&body.id)?;
+        // The updater uses a configured ID and keeps the path while building.
+        if old != new && matches!(&inner.instance.update, crate::state::UpdateChannel::Developer { repository, .. } if repository == &old) {
+            return Err(ApiError::conflict("Change the instance's update source before renaming its repository.".into()));
+        }
+        if let Some(url) = &body.github_url
+            && github_preview(inner, &old)?.url != *url {
+            return Err(ApiError::conflict("GitHub changed since the preview. Read from GitHub again.".into()));
+        }
+        let mut ws = inner.workspace();
+        let record = ws.edit_repository(&old, &new, body.base.as_deref(), body.github_url.as_deref())?;
+        Ok(Json(RepositoryDto::new(record, &ws)))
     })
     .await
 }
