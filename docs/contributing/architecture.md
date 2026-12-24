@@ -37,7 +37,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
   data/settings.json              # settings changed in the UI (0600)
   data/agents.json                # orchestrator switches and text, defaults installed (0600)
   data/agents/disabled/<agent>/   # subagent files that are turned off
-  repositories/<repo-id>/         # base checkouts: never pulled, switched or edited
+  repositories/<repo-id>/         # base checkouts: never pulled or switched
   rooms/<room folder>/
     <repo-id>/                    # linked worktree
     .atreon/                      # plan.json, findings/, sessions/<session>/<run>/output.log,
@@ -64,6 +64,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
   4. Verify every worktree, then mark the room `ready`.
 
   An existing branch or path stops the room; nothing is forced or reused. A failure leaves `provision_failed`, which can be retried.
+- **Repository edits** journal the previous and next IDs before moving linked checkouts with Git. The manager renames the base checkout, repairs the links, then commits the catalog and dependent keys atomically. While the old ID is still in the catalog, startup reverses interrupted moves. After commit it completes structured plan, proposal and finding references under the new ID. The parent room folder stays fixed.
 - **Release** removes worktrees with `git worktree remove`, never `--force`. It is blocked by any of:
   - an active run or console;
   - a lock or an unregistered path;

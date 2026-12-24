@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_schema.sql"),
     include_str!("../migrations/0002_room_dir.sql"),
     include_str!("../migrations/0003_pre_rooms.sql"),
+    include_str!("../migrations/0004_repository_edit.sql"),
 ];
 
 /// Errors raised by the store.

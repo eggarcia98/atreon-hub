@@ -233,6 +233,7 @@ dependencies = [
  "atreon-instance",
  "atreon-store",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
