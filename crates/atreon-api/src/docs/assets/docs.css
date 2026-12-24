@@ -131,7 +131,7 @@ strong{font-weight:600}
 .rail .empty{color:var(--ink-3);padding:0 var(--s-3)}
 
 main{min-width:0;padding:var(--s-7) var(--s-8) 96px}
-.doc{max-width:880px}
+.doc{max-width:880px;padding-bottom:calc(var(--s-6) + env(safe-area-inset-bottom))}
 .lede{font-size:var(--t-lg);line-height:1.55;color:var(--ink-2);max-width:var(--measure);margin:var(--s-3) 0 var(--s-6)}
 .crumbs{display:flex;flex-wrap:wrap;gap:var(--s-2);font-size:var(--t-sm);color:var(--ink-3);margin-bottom:var(--s-3)}
 .crumbs a{color:var(--ink-3);text-decoration:none}
@@ -163,6 +163,13 @@ main{min-width:0;padding:var(--s-7) var(--s-8) 96px}
 .meta dd{margin:0;min-width:0;overflow-wrap:anywhere;font-family:var(--mono);font-size:var(--t-sm);color:var(--ink)}
 .progress,.iprog{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-4);font-size:var(--t-md);line-height:1.45;color:var(--ink-2)}
 .progress{margin:var(--s-5) 0 0}
+.active-work{margin-top:var(--s-4);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg)}
+.active-work summary{padding:var(--s-3) var(--s-4);cursor:pointer;font-weight:600;color:var(--heading)}
+.active-work ul{list-style:none;padding:0 var(--s-4);max-height:45vh;overflow:auto}
+.active-work li{display:grid;grid-template-columns:7rem minmax(0,1fr);align-items:baseline;gap:var(--s-2);border-top:1px solid var(--line)}
+.active-work a{padding:var(--s-3) 0;overflow-wrap:anywhere}
+.back-top{position:fixed;right:var(--s-4);bottom:calc(var(--s-4) + env(safe-area-inset-bottom));padding:var(--s-3) var(--s-4);border:1px solid var(--line-2);border-radius:999px;background:var(--surface);text-decoration:none;font-weight:600;font-size:var(--t-md)}
+.back-top:hover{background:var(--hover)}
 .iprog{margin:0 0 var(--s-4);font-size:var(--t-sm)}
 .bar{display:flex;flex:0 0 220px;height:4px;border-radius:999px;overflow:hidden;background:var(--line)}
 .iprog .bar{flex-basis:140px;height:3px}
@@ -327,5 +334,5 @@ td.num{font-family:var(--mono)}
   .rooms .prog{white-space:normal}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
-@media print{.rail,.mast,.toc,.navt{display:none}.shell{display:block}main{padding:0}}
+@media (prefers-reduced-motion:no-preference){html:not(:has(#main:target)){scroll-behavior:smooth}}
+@media print{.rail,.mast,.toc,.navt,.active-work,.back-top{display:none}.shell{display:block}main{padding:0}}

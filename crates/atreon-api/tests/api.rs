@@ -586,6 +586,47 @@ async fn room_docs_site_is_read_only_and_safe() {
     assert!(page.contains("feat/fix-login"), "{page}");
     assert!(!page.contains("<script"), "{page}");
     assert!(!page.contains("href=\"javascript"), "{page}");
+    assert!(!page.contains("Jump to active work"));
+    assert!(page.contains("class=\"back-top\" href=\"#main\""));
+
+    // T2 inherits its displayed status from its children. The jump list
+    // includes both nested steps and leaves out the blocked T1.
+    let add = |id: &str, parent: Option<&str>, status: ItemStatus| {
+        PlanOp::AddItem(Item {
+            id: id.into(),
+            parent: parent.map(str::to_owned),
+            title: format!("Check <{id}>"),
+            status,
+            estimate_hours: None,
+            labels: vec![],
+            files: vec![],
+            body: String::new(),
+            checks: vec![],
+        })
+    };
+    files
+        .apply_plan(
+            vec![
+                add("T2", None, ItemStatus::Todo),
+                add("T2.1", Some("T2"), ItemStatus::Doing),
+                add("T2.2", Some("T2"), ItemStatus::Todo),
+                add("T2.3", Some("T2"), ItemStatus::Done),
+                add("T2.4", Some("T2"), ItemStatus::Dropped),
+            ],
+            "agent:claude",
+        )
+        .unwrap();
+    let updated = get("/rooms/fix-login").await.unwrap().text().await.unwrap();
+    let (_, list) = updated.split_once("Jump to active work").unwrap();
+    let (list, _) = list.split_once("</details>").unwrap();
+    assert_eq!(list.matches("In progress").count(), 2);
+    assert_eq!(list.matches("To do").count(), 1);
+    assert_eq!(list.matches("href=").count(), 3);
+    for id in ["T2", "T2.1", "T2.2"] {
+        assert!(list.contains(&format!("href=\"#i-{id}\"")));
+        assert!(list.contains(&format!("Check &lt;{id}&gt;")));
+        assert!(updated.contains(&format!("id=\"i-{id}\"")));
+    }
 
     assert_eq!(get("/rooms/nope").await.unwrap().status(), 404);
     // Only GET pages: the API and anything that changes state are not here.
@@ -1099,6 +1140,8 @@ async fn findings_and_confirmed_handoff() {
         "{screen}"
     );
     assert!(screen.contains("plan show"), "{screen}");
+    assert!(screen.contains("Ports → Forward"), "{screen}");
+    assert!(screen.contains("Never add Co-Authored-By"), "{screen}");
     assert!(
         screen.contains("/opt/aim/bin/atreon finding add"),
         "{screen}"
@@ -1124,6 +1167,8 @@ async fn findings_and_confirmed_handoff() {
     let plain_id = plain["id"].as_str().unwrap().to_owned();
     let screen = output_until(&server, &plain_id, "AIMCONFIG:").await;
     assert!(!screen.contains("--append-system-prompt"), "{screen}");
+    assert!(!screen.contains("Ports → Forward"), "{screen}");
+    assert!(!screen.contains("Co-Authored-By"), "{screen}");
     server
         .post(&format!("/runs/{plain_id}/stop"), json!({}))
         .await;
@@ -1238,6 +1283,8 @@ async fn codex_starts_new_sessions_with_dirs_instructions_and_handoff() {
         "ARG[check_for_update_on_startup=false]".to_owned(),
         "ARG[--sandbox]\r\nARG[workspace-write]".to_owned(),
         "ARG[developer_instructions=\"This session runs inside Atreon Hub".to_owned(),
+        "Ports → Forward".to_owned(),
+        "Never add Co-Authored-By".to_owned(),
         format!("ARG[--add-dir]\r\nARG[{}", server_path(&run, "backend")),
         format!("ARG[Handoff for room-{room}: Both"),
         format!("CWD:{}|", server_path(&run, "frontend")),
