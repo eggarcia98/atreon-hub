@@ -63,6 +63,35 @@
   let fitFrame = 0;
   let canType = $derived(connected && active && controller === 'me' && !releasePending && !outcome);
 
+  let clipboard: HTMLDialogElement;
+  let screenText = $state('');
+  let draft = $state('');
+
+  function openClipboard() {
+    // Freeze the viewport so new output cannot move a native touch selection.
+    const buffer = term.buffer.active;
+    let text = '';
+    for (let row = 0; row < term.rows; row++) {
+      const line = buffer.getLine(buffer.viewportY + row);
+      if (!line) break;
+      if (row && !line.isWrapped) text += '\n';
+      text += line.translateToString(true);
+    }
+    screenText = term.getSelection() || text.trimEnd();
+    clipboard.showModal();
+  }
+
+  function pasteDraft() {
+    if (!canType || !draft) return;
+    ctrl = false;
+    term.paste(draft);
+    clipboard.close();
+  }
+
+  $effect(() => {
+    if (!active) clipboard?.close();
+  });
+
   const phoneKeys = [
     { label: 'Esc', data: '\x1b' },
     { label: 'Tab', data: '\t' },
@@ -145,9 +174,12 @@
       term.input(prefix + (e.key === 'ArrowLeft' ? 'H' : 'F'), true);
       return false;
     }
+    if (!combo) return true;
+    // Let the browser dispatch paste once, without xterm also sending Ctrl+V.
+    const key = e.key.toLowerCase();
+    if (key === 'v' || (key === 'c' && hasTouchSelection())) return false;
     // Copy a selection with the client shortcut. Without one, Ctrl+C can interrupt.
-    if (e.key.toLowerCase() !== 'c') return true;
-    if (!combo || !term.hasSelection()) return true;
+    if (key !== 'c' || !term.hasSelection()) return true;
     e.preventDefault();
     const text = term.getSelection();
     void writeClipboard(text).then((ok) => {
@@ -510,20 +542,85 @@
   let touchY: number | null = null;
   let touchMoved = false;
 
-  function onTouchEnd(e: TouchEvent) {
-    if (touchMoved && e.cancelable) e.preventDefault();
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let touchX = 0;
+  let selectedByHold = false;
+
+  function hasTouchSelection() {
+    const selection = window.getSelection();
+    return selection && !selection.isCollapsed && container.contains(selection.anchorNode);
+  }
+
+  function cancelHold() {
+    clearTimeout(holdTimer);
     touchY = null;
+  }
+
+  function touchCaret(x: number, y: number) {
+    const caret = document.caretPositionFromPoint?.(x, y);
+    const range = caret ? new Range() : document.caretRangeFromPoint?.(x, y);
+    if (!range) return;
+    if (caret) range.setStart(caret.offsetNode, caret.offset);
+    const node = range.startContainer;
+    if (node.nodeType !== Node.TEXT_NODE || !container.querySelector('.xterm-rows')?.contains(node)) return;
+    return { node, offset: range.startOffset };
+  }
+
+  // Leave native long presses alone. Some browsers only synthesize a
+  // mouse click on release, which would focus xterm and lose the selection.
+  function selectTouchedWord(x: number, y: number) {
+    if (!active || hasTouchSelection()) return;
+    const selection = window.getSelection();
+    const position = touchCaret(x, y);
+    if (!selection || !position) return;
+    const { node, offset } = position;
+    const text = node.textContent ?? '';
+    // The caret can land immediately before the first letter.
+    const atStart = offset === 0 || /\s/.test(text[offset - 1]);
+    selection.collapse(node, atStart && offset < text.length ? offset + 1 : offset);
+    selection.modify('move', 'backward', 'word');
+    selection.modify('extend', 'forward', 'word');
+    selectedByHold = !!hasTouchSelection();
+  }
+
+  // xterm moves its hidden input under a right click. On a long press
+  // leave the native selection and its Copy menu on the rendered text.
+  function keepTouchMenu(e: MouseEvent) {
+    if (touchY !== null || (e instanceof PointerEvent && e.pointerType === 'touch')) {
+      e.stopPropagation();
+    }
+  }
+
+  function onTouchEnd(e: TouchEvent) {
+    if ((touchMoved || selectedByHold) && e.cancelable) e.preventDefault();
+    cancelHold();
   }
 
   function onTouchStart(e: TouchEvent) {
     touchMoved = false;
-    touchY = e.touches.length === 1 ? e.touches[0].clientY : null;
+    selectedByHold = false;
+    cancelHold();
+    if (e.touches.length !== 1) return;
+    const { clientX, clientY } = e.touches[0];
+    touchX = clientX;
+    touchY = clientY;
+    if (e.target instanceof Element && e.target.closest('.xterm-rows')) {
+      holdTimer = setTimeout(() => selectTouchedWord(clientX, clientY), 650);
+    }
   }
 
   function onTouchMove(e: TouchEvent) {
     if (touchY === null || e.touches.length !== 1 || !(e.target instanceof Element)) return;
     const { clientX, clientY } = e.touches[0];
+    if (selectedByHold) {
+      const position = touchCaret(clientX, clientY);
+      if (position) window.getSelection()?.extend(position.node, position.offset);
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+    if (hasTouchSelection()) return;
     const deltaY = touchY - clientY;
+    if (Math.abs(touchX - clientX) >= 5 || Math.abs(deltaY) >= 5) clearTimeout(holdTimer);
     if (!touchMoved && Math.abs(deltaY) < 5) return;
     touchY = clientY;
     touchMoved = true;
@@ -569,8 +666,10 @@
     term.registerLinkProvider({ provideLinks });
     // Captured before the terminal's own handler, so an image is not lost.
     container.addEventListener('paste', onPaste, true);
+    container.addEventListener('contextmenu', keepTouchMenu, true);
     container.addEventListener('touchstart', onTouchStart, { passive: true });
     container.addEventListener('touchmove', onTouchMove, { passive: false });
+    container.addEventListener('touchcancel', cancelHold);
     container.addEventListener('touchend', onTouchEnd, { passive: false });
     document.addEventListener('visibilitychange', resumeAttachment);
     window.addEventListener('pageshow', onPageShow);
@@ -622,8 +721,11 @@
     observer?.disconnect();
     socket?.close();
     container?.removeEventListener('paste', onPaste, true);
+    container?.removeEventListener('contextmenu', keepTouchMenu, true);
     container?.removeEventListener('touchstart', onTouchStart);
     container?.removeEventListener('touchmove', onTouchMove);
+    cancelHold();
+    container?.removeEventListener('touchcancel', cancelHold);
     container?.removeEventListener('touchend', onTouchEnd);
     document.removeEventListener('visibilitychange', resumeAttachment);
     window.removeEventListener('pageshow', onPageShow);
@@ -642,8 +744,30 @@
   ondrop={onDrop}
 >
   <div class="terminal edge-{edge} {theme}" bind:this={container}></div>
+  <dialog bind:this={clipboard} aria-label="Terminal clipboard" onclose={() => { screenText = ''; draft = ''; }}>
+    <label>Press and hold to copy output
+      <textarea readonly rows="6" value={screenText} spellcheck="false"></textarea>
+    </label>
+    {#if canType}
+      <label>Paste or type text
+        <textarea rows="3" bind:value={draft} autocapitalize="off" spellcheck="false"></textarea>
+      </label>
+    {:else}
+      <p>Take control to paste text.</p>
+    {/if}
+    <div class="modal-actions">
+      <button onclick={() => clipboard.close()}>Close</button>
+      {#if canType}
+        <button class="primary" disabled={!draft} onclick={pasteDraft}>Paste into terminal</button>
+      {/if}
+    </div>
+  </dialog>
+  {#if !layout.phone && connected && !outcome}
+    <button class="touch-clipboard" aria-label="Clipboard" title="Clipboard" onclick={openClipboard}><Icon name="clipboard" size={17} /></button>
+  {/if}
   {#if layout.phone && connected && !outcome}
     <div class="phone-controls {theme}">
+      <button class="keyboard" aria-label="Clipboard" title="Clipboard" onclick={openClipboard}><Icon name="clipboard" size={17} /></button>
       {#if controller === 'me'}
         <div class="phone-keys" role="group" aria-label="Terminal keys">
           <button disabled={!canType} aria-pressed={ctrl} onpointerdown={(e) => e.preventDefault()} onclick={() => (ctrl = !ctrl)}>Ctrl</button>
@@ -715,6 +839,60 @@
 
   .view.phone .terminal :global(.xterm) {
     padding: 10px 4px 6px 5px;
+  }
+
+  .touch-clipboard {
+    display: none;
+  }
+
+  @media (any-pointer: coarse) {
+    /* xterm disables hit testing on the DOM rows for mouse selection. */
+    .terminal :global(.xterm .xterm-rows) {
+      pointer-events: auto;
+      -webkit-user-select: text;
+      user-select: text;
+      -webkit-touch-callout: default;
+    }
+
+    .touch-clipboard {
+      display: grid;
+      place-items: center;
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 5;
+      width: 44px;
+      height: 44px;
+    }
+  }
+
+  dialog {
+    width: min(440px, 94vw);
+    max-height: calc(94dvh - var(--keyboard, 0px));
+    bottom: var(--keyboard, 0px);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-modal);
+    overflow: auto;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 40%);
+  }
+
+  dialog label {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  dialog textarea {
+    width: 100%;
+    font-size: 16px;
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   .phone-controls {

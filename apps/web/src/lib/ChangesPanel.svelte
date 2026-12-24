@@ -117,6 +117,9 @@
     {@const pending = r.uncommitted.filter((f) => f.kind !== 'conflict')}
     <section>
       <div class="repo">
+        {#if repos && repos.length > 1}
+          <strong>{r.repo_id}</strong>
+        {/if}
         <Icon name="branch" size={13} />
         <span class="branch" title="{r.repo_id} · {r.branch ?? 'detached'}">{r.branch ?? 'detached'}</span>
         <span class="counts" title="Commits ahead of and behind {r.base}">
@@ -160,17 +163,22 @@
   }
 
   .repo {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 6px;
+    gap: 2px 6px;
     padding: 4px 10px;
     color: var(--ink-2);
     font-size: var(--fs-sm);
   }
 
+  .repo strong {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+  }
+
   .branch {
-    flex: 1;
-    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
