@@ -47,7 +47,7 @@ For OpenCode, which cannot be granted other folders, you can instead describe th
 
 ## What Atreon tells the agent
 
-With *Atreon instructions* on (the default), Claude Code and Codex receive a short note at launch. It covers the room's repositories, how to keep the room plan, and how to record a finding. OpenCode learns the same through the `atreon-plan` skill.
+With *Atreon instructions* on (the default), Claude Code and Codex receive a short note at launch. It covers the room's repositories, how to keep the room plan, and how to record a finding. It also asks them to keep development servers on loopback, tell you which port to forward and omit `Co-Authored-By` trailers from commits. OpenCode learns about the plan through the `atreon-plan` skill.
 
 You can also ask an agent directly. The explorer's *Ask the agent* sheet has ready-made requests to copy, such as "update the room plan" or "record a finding".
 

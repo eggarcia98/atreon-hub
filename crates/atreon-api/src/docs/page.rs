@@ -356,6 +356,33 @@ fn item_anchor(id: &str) -> String {
     format!("i-{id}")
 }
 
+fn item_link(item: &Item) -> String {
+    format!(
+        "<a class=\"lref\" href=\"#{}\"><span class=\"mono\">{}</span> {}</a>",
+        esc(&item_anchor(&item.id)),
+        esc(&item.id),
+        esc(&item.title)
+    )
+}
+
+fn active_work(out: &mut String, plan: &Plan) {
+    let mut links = String::new();
+    let mut count = 0;
+    for item in &plan.items {
+        let status = plan.shown_status(item);
+        if matches!(status, ItemStatus::Todo | ItemStatus::Doing) {
+            let _ = write!(links, "<li>{}{}</li>", status_pill(status), item_link(item));
+            count += 1;
+        }
+    }
+    if count > 0 {
+        let _ = write!(
+            out,
+            "<details class=\"active-work\"><summary>Jump to active work <span class=\"count\">{count}</span></summary><ul>{links}</ul></details>"
+        );
+    }
+}
+
 /// A status change the plan logged itself, as `old → new`.
 fn transition(title: &str) -> Option<(ItemStatus, ItemStatus)> {
     let (from, to) = title.split_once(" → ")?;
@@ -376,14 +403,6 @@ fn log_entries(
     out.push_str("<ol class=\"log\">");
     for e in entries {
         let item = e.item.as_deref().and_then(|id| plan.item(id));
-        let item_link = |i: &Item| {
-            format!(
-                "<a class=\"lref\" href=\"#{}\"><span class=\"mono\">{}</span> {}</a>",
-                esc(&item_anchor(&i.id)),
-                esc(&i.id),
-                esc(&i.title)
-            )
-        };
         let (head, from) = match (transition(&e.title), item) {
             (Some((from, to)), Some(i)) if show_item => {
                 (format!("{} {}", status_pill(to), item_link(i)), Some(from))
@@ -591,6 +610,7 @@ pub(crate) fn room(
                 esc(&progress_sentence(&p, plan.budget_hours))
             );
         }
+        active_work(&mut m, plan);
         if plan.is_blank() {
             m.push_str("<div class=\"callout\" role=\"note\"><p class=\"ct\">No plan yet</p><p>Agents in this room write it with <code>atreon plan</code> as soon as the work has more than one step. You can ask one to: “write the plan for this room”.</p></div>");
         }
@@ -820,7 +840,9 @@ pub(crate) fn room(
             m.push_str("</section>");
         }
     }
-    m.push_str("</article>");
+    m.push_str(
+        "</article><a class=\"back-top\" href=\"#main\" aria-label=\"Back to top\">↑ Top</a>",
+    );
     shell(instance, &r.title, rooms, Some(&r.dir), &m, &toc.0)
 }
 

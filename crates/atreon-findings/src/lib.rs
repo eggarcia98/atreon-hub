@@ -572,6 +572,11 @@ pub fn agent_instructions(program: &Path, room_dir: &str, repositories: &[RepoId
     format!(
         "This session runs inside Atreon Hub, {room_dir}, with repositories: {repos}.\n\
          \n\
+         Keep development servers on loopback (127.0.0.1) by default. Tell the operator the \
+         port so they can use Ports → Forward in the desktop app or Copy ssh in a desktop \
+         browser. Do not expose a service to the network just to let the operator preview it.\n\
+         Never add Co-Authored-By trailers to commit messages.\n\
+         \n\
          {plan}\n\
          \n\
          When the operator asks you to record a finding (a bug, security, performance, \
@@ -761,6 +766,9 @@ mod tests {
             &[repo("frontend"), repo("backend")],
         );
         assert!(text.contains("fix-login, with repositories: frontend, backend"));
+        assert!(text.contains("loopback (127.0.0.1)"));
+        assert!(text.contains("Ports → Forward"));
+        assert!(text.contains("Never add Co-Authored-By"));
         assert!(text.contains("/home/svc/.local/bin/atreon finding add --type"));
         assert!(text.contains("Run `/home/svc/.local/bin/atreon plan show`"));
         assert!(text.contains("plan next --step"));
