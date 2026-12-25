@@ -8,6 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
+use crate::devices::{self, DeviceSimulatorDto};
 use crate::routes::{blocking, room_id};
 use crate::state::StateInner;
 use crate::{ApiError, AppState};
@@ -35,6 +36,7 @@ impl From<AzureError> for ApiError {
 pub(crate) struct IntegrationsDto {
     /// `None` when Azure DevOps is not set up.
     azure_devops: Option<AzureDto>,
+    device_simulator: DeviceSimulatorDto,
 }
 
 #[derive(Serialize)]
@@ -125,6 +127,7 @@ fn settings_from(inner: &StateInner, body: AzureSettingsBody) -> Result<Settings
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Json<IntegrationsDto>, ApiError> {
     blocking(&state, |inner| {
         Ok(Json(IntegrationsDto {
+            device_simulator: devices::status(inner),
             azure_devops: Settings::load(&data_dir(inner))?.map(|s| AzureDto {
                 status: s.status(),
                 skill_locations: skill_locations(inner),

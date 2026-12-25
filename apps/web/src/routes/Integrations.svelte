@@ -1,9 +1,10 @@
 <script lang="ts">
-  // Connections to outside services. Azure DevOps is the first: its token is
-  // sent once and never shown back.
+  // Connections to outside services, and what the instance can install and
+  // switch on. Azure DevOps' token is sent once and never shown back.
   import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, errorMessage, type AzureSettings } from '../lib/api';
+  import DeviceSimulatorCard from '../lib/DeviceSimulatorCard.svelte';
   import Icon from '../lib/Icon.svelte';
 
   let azure = $state<AzureSettings | null>(null);
@@ -90,7 +91,10 @@
   <div class="page-head">
     <div>
       <h1>Integrations</h1>
-      <p>Connections this instance uses on your behalf. Agents reach them through the <code>atreon</code> command, never with the token itself.</p>
+      <p>
+        Services and tools this instance uses on your behalf. Agents reach outside services through the
+        <code>atreon</code> command, never with the token itself.
+      </p>
     </div>
   </div>
 
@@ -168,6 +172,7 @@
         {/if}
       </div>
     </div>
+    <DeviceSimulatorCard />
   {/if}
 </div>
 

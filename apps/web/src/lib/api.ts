@@ -459,7 +459,21 @@ export type AzureSettings = {
   skill_error?: string;
 };
 
-export type Integrations = { azure_devops: AzureSettings | null };
+/** A room holding simulated devices; see `devices.svelte.ts`. */
+export type DeviceRoom = { id: number; name: string; devices: number };
+
+export type DeviceSimulator = {
+  /** amd64 Linux with apt-get and sudo. */
+  supported: boolean;
+  unsupported_reason: string | null;
+  installed: boolean;
+  version: string | null;
+  enabled: boolean;
+  limit: number;
+  rooms: DeviceRoom[];
+};
+
+export type Integrations = { azure_devops: AzureSettings | null; device_simulator?: DeviceSimulator };
 
 /** Every work item linked to a room, in the order they were linked. */
 export type AzureLinks = { links: AzureSnapshot[] };
@@ -856,6 +870,9 @@ export const api = {
   saveAzure: (organization: string, project: string, pat?: string) =>
     request<AzureSettings>('PUT', '/integrations/azure-devops', { organization, project, pat }),
   removeAzure: () => request<void>('DELETE', '/integrations/azure-devops'),
+  /** Turning it off closes every device, and with them their sign-ins. */
+  setDeviceSimulator: (enabled: boolean) =>
+    request<DeviceSimulator>('PUT', '/integrations/device-simulator', { enabled }),
   /** Tests the values without saving them; returns the project's work item types. */
   testAzure: (organization: string, project: string, pat?: string) =>
     request<{ work_item_types: string[] }>('POST', '/integrations/azure-devops/test', {
@@ -1016,6 +1033,15 @@ export function terminalUrl(runId: string): string {
 
 export function terminalAuthMessage(): string {
   return JSON.stringify({ type: 'auth', token: currentToken() });
+}
+
+export function devicesUrl(roomId: number): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${location.host}/api/v1/rooms/${roomId}/devices/stream`;
+}
+
+export function devicesAuthMessage(): string {
+  return JSON.stringify({ t: 'auth', token: currentToken() });
 }
 
 export function errorMessage(e: unknown): string {

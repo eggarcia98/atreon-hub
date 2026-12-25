@@ -23,6 +23,7 @@
   let {
     runId,
     onexit,
+    onover,
     ongone,
     autofocus = true,
     agentInput = false,
@@ -32,6 +33,8 @@
   }: {
     runId: string;
     onexit?: () => void;
+    /** The run had already ended when the terminal attached. */
+    onover?: () => void;
     /** The server no longer has the run, such as after it restarted. */
     ongone?: () => void;
     autofocus?: boolean;
@@ -398,6 +401,7 @@
           term.write(fromBase64(m.data));
           controller = m.controller;
           outcome = m.outcome;
+          if (outcome) onover?.();
           if (!layout.phone) claimIfFree();
           queuePhoneFit();
           if (controller === 'me') {

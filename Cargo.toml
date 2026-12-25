@@ -5,6 +5,7 @@ members = [
     "crates/atreon-azure",
     "crates/atreon-api",
     "crates/atreon-core",
+    "crates/atreon-devices",
     "crates/atreon-findings",
     "crates/atreon-instance",
     "crates/atreon-runtime",
@@ -25,6 +26,7 @@ atreon-adapters = { path = "crates/atreon-adapters" }
 atreon-api = { path = "crates/atreon-api" }
 atreon-azure = { path = "crates/atreon-azure" }
 atreon-core = { path = "crates/atreon-core" }
+atreon-devices = { path = "crates/atreon-devices" }
 atreon-findings = { path = "crates/atreon-findings" }
 atreon-instance = { path = "crates/atreon-instance" }
 atreon-runtime = { path = "crates/atreon-runtime" }
@@ -51,6 +53,7 @@ tokio = { version = "1.54.1", features = ["sync"] }
 tokio-tungstenite = "0.30.0"
 toml = "1.2.3"
 tower-http = { version = "0.7.1", features = ["fs", "set-header"] }
+url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 vt100 = "0.18.1"
 

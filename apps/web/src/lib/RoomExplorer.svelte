@@ -2,16 +2,38 @@
   // The room's files as a tree, in a panel beside the session. A click on
   // a file opens it in a tab of the room. Uploads, downloads and search
   // stay in the Files view, which "Open in Files" reaches.
+  import { onMount } from 'svelte';
   import { api, errorMessage, type Folder, type Room } from './api';
   import ChangesPanel from './ChangesPanel.svelte';
   import CheatSheet from './CheatSheet.svelte';
+  import DeviceView from './DeviceView.svelte';
+  import { refreshSimulator, simulator } from './devices.svelte';
   import { dragSplitter } from './drag';
   import Icon from './Icon.svelte';
   import { openFiles as openFilesView } from './router.svelte';
-  import { activeFile, openFile, roomTabs, savePanel, togglePanel } from './roomTabs.svelte';
+  import { activeFile, openFile, roomTabs, savePanel, togglePanel, type PanelView } from './roomTabs.svelte';
 
   let { room, phone = false, onclose = togglePanel }: { room: Room; phone?: boolean; onclose?: () => void } = $props();
-  const view = $derived(phone ? 'files' : roomTabs.panel.view);
+  // Devices are offered only while the simulator is on.
+  const view = $derived<PanelView>(
+    phone ? 'files' : roomTabs.panel.view === 'devices' && !simulator.enabled ? 'files' : roomTabs.panel.view,
+  );
+  const views = $derived<[PanelView, string][]>([
+    ['files', 'Explorer'],
+    ['changes', 'Changes'],
+    ...(simulator.enabled ? [['devices', 'Devices'] as [PanelView, string]] : []),
+  ]);
+  onMount(() => void refreshSimulator());
+
+  /** A phone needs more room than a file tree: widen when there is room. */
+  function showView(next: PanelView) {
+    if (next === 'devices' && panel?.parentElement) {
+      const width = Math.min(440, Math.floor(panel.parentElement.clientWidth / 2));
+      if (width > roomTabs.panel.width) roomTabs.panel.width = width;
+    }
+    roomTabs.panel.view = next;
+    savePanel();
+  }
 
   // `<rooms>/<room folder>`: the folder holding the room's worktrees and .atreon.
   const root = $derived(room.members[0]?.path.replace(/\/[^/]+\/?$/, '') ?? '');
@@ -174,17 +196,8 @@
   <header>
     {#if !phone}
       <span class="views" role="tablist" aria-label="Panel">
-        {#each [['files', 'Explorer'], ['changes', 'Changes']] as [v, label] (v)}
-          <button
-            role="tab"
-            class="view"
-            class:on={roomTabs.panel.view === v}
-            aria-selected={roomTabs.panel.view === v}
-            onclick={() => {
-              roomTabs.panel.view = v as 'files' | 'changes';
-              savePanel();
-            }}>{label}</button
-          >
+        {#each views as [v, label] (v)}
+          <button role="tab" class="view" class:on={view === v} aria-selected={view === v} onclick={() => showView(v)}>{label}</button>
         {/each}
       </span>
     {:else}
@@ -231,12 +244,16 @@
       </form>
     {/if}
   {/if}
-  <div class="nodes">
-    {#if view === 'changes'}
-      <ChangesPanel {room} />
-    {:else if root}{@render tree(root, 0)}{/if}
-  </div>
-  <CheatSheet />
+  {#if view === 'devices'}
+    {#key room.id}<DeviceView room={room.id} />{/key}
+  {:else}
+    <div class="nodes">
+      {#if view === 'changes'}
+        <ChangesPanel {room} />
+      {:else if root}{@render tree(root, 0)}{/if}
+    </div>
+    <CheatSheet />
+  {/if}
 </aside>
 
 <style>
@@ -305,6 +322,7 @@
   .views {
     flex: 1;
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
   }
 

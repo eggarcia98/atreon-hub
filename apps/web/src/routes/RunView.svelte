@@ -8,10 +8,12 @@
   import ChangesPanel from '../lib/ChangesPanel.svelte';
   import { layout as screen } from '../lib/layout.svelte';
   import ConsolePane from '../lib/ConsolePane.svelte';
+  import DeviceView from '../lib/DeviceView.svelte';
+  import { refreshSimulator, simulator } from '../lib/devices.svelte';
   import { data, refreshRooms } from '../lib/data.svelte';
   import Icon from '../lib/Icon.svelte';
   import PortsPanel from '../lib/PortsPanel.svelte';
-  import { closeTab, go, openRoom, ui } from '../lib/router.svelte';
+  import { closeDevices, closeTab, go, openDevices, openRoom, ui } from '../lib/router.svelte';
   import StateBadge from '../lib/StateBadge.svelte';
   import {
     canBeLight,
@@ -283,11 +285,15 @@
   onMount(() => {
     seen(true);
     void load();
+    void refreshSimulator();
   });
 
   type PhonePane = 'terminal' | 'console' | 'changes' | 'files' | 'ports';
   let phonePane = $state<PhonePane>('terminal');
   const visiblePane = $derived(screen.phone ? (shownFile ? 'editor' : phonePane) : null);
+  // A phone's simulated device covers the screen, over the pane shown, which
+  // is there again on leaving.
+  const devicesOpen = $derived(screen.phone && ui.devices && simulator.enabled && !!room);
   const withConsole = $derived(!!run && !run.console && !!room && !screen.phone && layout.console);
   let visitedConsole = $state(false);
 
@@ -308,6 +314,7 @@
   <div
     class="session"
     role="presentation"
+    inert={devicesOpen}
     onpointermovecapture={() => seen()}
     onpointerdowncapture={() => seen()}
     onwheelcapture={() => seen()}
@@ -388,6 +395,9 @@
         {#if room}
           <button aria-pressed={visiblePane === 'changes' || (visiblePane === 'editor' && !!shownFile?.startsWith('diff:'))} onclick={() => selectPane('changes')}>Changes</button>
           <button aria-pressed={visiblePane === 'ports'} onclick={() => selectPane('ports')}>Ports</button>
+          {#if simulator.enabled}
+            <button aria-pressed={devicesOpen} onclick={openDevices}>Devices</button>
+          {/if}
         {/if}
       </nav>
     {/if}
@@ -436,7 +446,7 @@
             {/if}
           </div>
         {:else}
-          <TerminalView runId={id} agentInput={!run.console} active={!screen.phone || visiblePane === 'terminal'} onexit={load} ongone={load} edge={withConsole ? 'top' : 'all'} {theme} />
+          <TerminalView runId={id} agentInput={!run.console} active={!screen.phone || (visiblePane === 'terminal' && !devicesOpen)} onexit={load} ongone={load} edge={withConsole ? 'top' : 'all'} {theme} />
         {/if}
         </div>
       </div>
@@ -449,7 +459,7 @@
           <ConsolePane
             {room}
             {anchor}
-            active={!screen.phone || visiblePane === 'console'}
+            active={!screen.phone || (visiblePane === 'console' && !devicesOpen)}
             {theme}
             autostart={run.state === 'running' || run.state === 'starting'}
             onchange={loadRoom}
@@ -468,6 +478,9 @@
     {/if}
     </div>
   </div>
+  {#if devicesOpen && room}
+    {#key room.id}<DeviceView room={room.id} phone onleave={closeDevices} />{/key}
+  {/if}
 {:else if error}
   <p class="error pad">{error}</p>
 {:else}

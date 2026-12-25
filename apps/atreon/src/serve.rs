@@ -241,10 +241,15 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
             waiting.restart_requested().await;
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         };
-        tokio::select! {
-            result = server => result.context("server failed")?,
-            () = deadline => eprintln!("Restart: closing the remaining connections."),
-        }
+        let result = tokio::select! {
+            result = server => result.context("server failed"),
+            () = deadline => {
+                eprintln!("Restart: closing the remaining connections.");
+                Ok(())
+            }
+        };
+        state.shutdown_devices().await;
+        result?;
         Ok::<_, anyhow::Error>(state.exit_code())
     })?
     .map_or_else(

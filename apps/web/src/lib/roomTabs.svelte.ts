@@ -37,13 +37,21 @@ function write(key: string, value: unknown) {
   }
 }
 
-type Panel = { open: boolean; width: number; view: 'files' | 'changes' };
+export type PanelView = 'files' | 'changes' | 'devices';
+type Panel = { open: boolean; width: number; view: PanelView };
+
+/** The saved panel, with a view another version saved replaced. */
+function readPanel(): Panel {
+  const panel: Panel = { open: true, width: 280, view: 'files', ...read<Partial<Panel>>(PANEL_KEY, {}) };
+  if (!['files', 'changes', 'devices'].includes(panel.view)) panel.view = 'files';
+  return panel;
+}
 
 export const roomTabs = $state({
   rooms: read<Record<string, RoomFiles>>(FILES_KEY, {}),
   /** Unsaved edits by tab key (a file path, or a diff key). */
   drafts: {} as Record<string, Draft>,
-  panel: { open: true, width: 280, view: 'files', ...read<Partial<Panel>>(PANEL_KEY, {}) } as Panel,
+  panel: readPanel(),
   /** Bumped after a change is saved, accepted or rejected, so lists refresh. */
   changesTick: 0,
 });
