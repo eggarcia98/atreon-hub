@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ask } from '../lib/confirm.svelte';
+  import { ask, confirmation } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, deriveRepoId, errorMessage, type Repository } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
@@ -66,6 +66,14 @@
   }
 
   let editing = $state<string | null>(null);
+  const selectedRepo = $derived(repos.find((repo) => repo.id === editing));
+
+  function cancelEdit() {
+    if (busy || confirmation.pending) return;
+    editing = null;
+    error = notice = '';
+  }
+
   let editId = $state('');
   let base = $state('');
   let githubUrl = $state<string | null>(null);
@@ -182,7 +190,9 @@
   onMount(load);
 </script>
 
-<div class="page">
+<svelte:window onkeydown={(event) => editing && event.key === 'Escape' && !event.defaultPrevented && cancelEdit()} />
+
+<div class="page" inert={!!selectedRepo}>
   <div class="page-head">
     <div>
       <h1>Repositories</h1>
@@ -195,8 +205,8 @@
     </div>
   </div>
 
-  {#if error}<p class="notice bad">{error}</p>{/if}
-  {#if notice}<p class="notice"><Icon name="check-circle" size={15} />{notice}</p>{/if}
+  {#if error && !editing}<p class="notice bad">{error}</p>{/if}
+  {#if notice && !editing}<p class="notice"><Icon name="check-circle" size={15} />{notice}</p>{/if}
 
   {#if adding || (loaded && repos.length === 0)}
     <form class="panel clone" onsubmit={clone}>
@@ -258,7 +268,9 @@
                 <td class="end">
                   <div class="repo-actions">
                     {#if repo.state === 'ready'}
-                      <button class="small" disabled={busy} aria-label="Edit {repo.id}" onclick={() => startEdit(repo)}>Edit</button>
+                      <button class="icon" disabled={busy} title="Edit {repo.id}" aria-label="Edit {repo.id}" onclick={() => startEdit(repo)}>
+                        <Icon name="pencil" />
+                      </button>
                       <button class="icon" disabled={busy} title="Fetch from origin" aria-label="Fetch {repo.id}" onclick={() => fetchRepo(repo)}>
                         <Icon name="download" />
                       </button>
@@ -273,41 +285,6 @@
                   </div>
                 </td>
               </tr>
-              {#if editing === repo.id}
-                <tr>
-                  <td colspan="5" class="full">
-                    <form onsubmit={(event) => saveEdit(event, repo)}>
-                      <div class="fields">
-                        <label>
-                          Repository ID
-                          <input bind:value={editId} required maxlength="64" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" disabled={busy} />
-                        </label>
-                        <label class="url">
-                          Base branch for new rooms
-                          <select bind:value={base} disabled={busy}>
-                            <option value="">Use origin/HEAD</option>
-                            {#if base && !remoteBases.includes(base)}
-                              <option value={base}>{base} (fetch first)</option>
-                            {/if}
-                            {#each remoteBases as branch}
-                              <option value={branch}>{branch}</option>
-                            {/each}
-                          </select>
-                        </label>
-                        <button type="button" disabled={busy} onclick={() => fetchRepo(repo)}>Fetch branches</button>
-                        <button type="button" disabled={busy} onclick={() => readGitHub(repo)}>Read from GitHub</button>
-                      </div>
-                      {#if githubUrl}
-                        <p class="hint">Saving will set origin to <code>{githubUrl}</code>.</p>
-                      {/if}
-                      <div class="actions edit-actions">
-                        <button class="primary" disabled={busy || !editId.trim() || (!!base && !remoteBases.includes(base))}>Save</button>
-                        <button type="button" disabled={busy} onclick={() => (editing = null)}>Cancel</button>
-                      </div>
-                    </form>
-                  </td>
-                </tr>
-              {/if}
               {#if retrying === repo.id}
                 <tr>
                   <td colspan="5" class="full">
@@ -332,6 +309,47 @@
   {/if}
 </div>
 
+{#if selectedRepo}
+  {@const repo = selectedRepo}
+  <div class="backdrop" role="presentation" onclick={cancelEdit}></div>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-repo-title">
+    <h2 id="edit-repo-title">Edit {repo.id}</h2>
+    {#if error}<p class="error">{error}</p>{/if}
+    {#if notice}<p class="notice">{notice}</p>{/if}
+    <form onsubmit={(event) => saveEdit(event, repo)}>
+      <div class="edit-fields">
+        <label>
+          Repository ID
+          <input bind:value={editId} required maxlength="64" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" disabled={busy} />
+        </label>
+        <label>
+          Base branch for new rooms
+          <select bind:value={base} disabled={busy}>
+            <option value="">Use origin/HEAD</option>
+            {#if base && !remoteBases.includes(base)}
+              <option value={base}>{base} (fetch first)</option>
+            {/if}
+            {#each remoteBases as branch}
+              <option value={branch}>{branch}</option>
+            {/each}
+          </select>
+        </label>
+        <div class="actions">
+          <button type="button" disabled={busy} onclick={() => fetchRepo(repo)}>Fetch branches</button>
+          <button type="button" disabled={busy} onclick={() => readGitHub(repo)}>Read from GitHub</button>
+        </div>
+      </div>
+      {#if githubUrl}
+        <p class="hint">Saving will set origin to <code>{githubUrl}</code>.</p>
+      {/if}
+      <div class="modal-actions">
+        <button class="primary" disabled={busy || !editId.trim() || (!!base && !remoteBases.includes(base))}>Save</button>
+        <button type="button" disabled={busy} onclick={cancelEdit}>Cancel</button>
+      </div>
+    </form>
+  </div>
+{/if}
+
 <style>
   .fields {
     display: flex;
@@ -345,11 +363,14 @@
     min-width: min(280px, 100%);
   }
 
-  .edit-actions {
-    margin-top: 12px;
+  .edit-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
 
-  .url select {
+  .edit-fields select,
+  .edit-fields input {
     width: 100%;
   }
 
