@@ -127,6 +127,7 @@ Atreon Hub is a tool for one trusted operator. Know these trade-offs before you 
 - **Agents run as the instance's user.** They can read that user's files, Git and SSH credentials, the instance configuration (including its token) and the Azure DevOps token. Their own approval prompts are what limits their actions. To keep agents away from your personal account, install with `--user <name>` for a dedicated user.
 - **Worktrees share their repository.** An agent that can commit in its worktree can change any branch of that repository.
 - **Stopping the server stops its agents.** Their runs are marked *interrupted*; open tabs resume them by themselves.
+- **The device simulator opens web pages on the server.** They can reach services that listen only on `127.0.0.1` (see [Device simulator](device-simulator.md#security)). Chrome updates with the server's system packages.
 - **The token is the only key to the API.** Anyone with the token and a tunnel can start agents. Keep the configuration file private.
 - **A phone keeps the token** in its browser storage, and there are no per-device tokens. Publish the hub with Tailscale Serve to your own devices only, never with Funnel (see [Phone](phone.md)).
 - **The room docs site has no login.** Publish it only behind one (see [Room docs](room-docs.md)).

@@ -16,6 +16,7 @@ One binary, `atreon`. Its `serve` command runs everything in one process: the HT
 | `crates/atreon-runtime` | Supervisor: PTYs, process groups, `vt100` screen state, control lease, output logs |
 | `crates/atreon-adapters` | Launch rules per agent: argument vectors, anchor, extra directories, native session IDs, tested versions |
 | `crates/atreon-azure` | Azure DevOps Boards client |
+| `crates/atreon-devices` | Device simulator: starts Chrome, drives it over a pipe, devices and their video |
 | `crates/atreon-update` | Update from the web UI: build a commit, stage, swap, roll back; `job.json` |
 | `crates/atreon-api` | Axum routes (`routes.rs`), token auth, terminal protocol (`terminal.rs`), files, changes, room docs site (`docs/`) |
 | `apps/atreon` | CLI entry point, installer, upgrade |
@@ -34,6 +35,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 <managed-root>/
   data/manager.db                 # catalog, rooms, sessions, runs, operation journal
   data/integrations/*.json        # integration settings (0600)
+  data/device-simulator/          # Chrome's temporary profile, wiped at start and stop
   data/settings.json              # settings changed in the UI (0600)
   data/agents.json                # orchestrator switches and text, defaults installed (0600)
   data/agents/disabled/<agent>/   # subagent files that are turned off
@@ -91,6 +93,13 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
   The only `unsafe` block in the workspace is in `atreon-runtime/src/pty.rs`.
 - **Attach.** A client gets a screen snapshot, then live output with no gap. One client controls input and size at a time. A slow client is disconnected rather than silently skipping output.
 - **Restart.** Unfinished runs become `interrupted` on startup. The server reruns nothing. The web UI resumes an interrupted session from an open tab, once, using an idempotency key derived from the interrupted run.
+
+## Device simulator
+
+- **Chrome.** One headless Google Chrome (`/opt/google/chrome/chrome`) starts with the first device and stops with the last. It keeps its own sandbox: never add `--no-sandbox`. It is driven through `--remote-debugging-pipe`, so there is no port another process could use.
+- **Devices.** Each has its own browser context, belongs to one room, and is run by one task. That task applies size changes one at a time: overlapping changes would start the video twice. Never wait for a page script while opening a device, since a page that is loading may not answer.
+- **Stream.** `/rooms/{id}/devices/stream` authenticates like the terminal. Each client has one frame in flight and skips frames when it is slow.
+- **Install.** The service has no root. The operator types the `sudo` password in the install terminal.
 
 ## Updates from the web UI
 
