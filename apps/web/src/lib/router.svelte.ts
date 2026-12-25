@@ -73,16 +73,19 @@ export const ui = $state({
   revealPath: null as string | null,
   /** Whether the navigation drawer is open (phone layout only). */
   drawer: false,
+  /** Whether a session's simulated device covers the screen (phone layout only). */
+  devices: false,
 });
 
 /** What the app keeps in each history entry. */
-type Entry = { depth: number; room?: number };
+type Entry = { depth: number; room?: number; devices?: boolean };
 
 function entry(): Entry {
   const state = history.state as Partial<Entry> | null;
   return {
     depth: typeof state?.depth === 'number' ? state.depth : 0,
     room: typeof state?.room === 'number' ? state.room : undefined,
+    devices: state?.devices === true || undefined,
   };
 }
 
@@ -121,6 +124,7 @@ function sync() {
   ui.drawer = false;
   parse(location.hash);
   ui.inspect = entry().room ?? null;
+  ui.devices = entry().devices ?? false;
 }
 
 sync();
@@ -131,7 +135,7 @@ window.addEventListener('hashchange', sync);
 const sameAddress = (path: string) => (location.hash || '#/') === `#${path}`;
 
 export function go(path: string): void {
-  if (sameAddress(path) && entry().room === undefined) {
+  if (sameAddress(path) && entry().room === undefined && !entry().devices) {
     ui.drawer = false;
     return;
   }
@@ -168,6 +172,8 @@ export function closeNewRoom(): void {
 export function openRoom(id: number): void {
   closeNewRoom();
   ui.drawer = false;
+  // The room window shows instead of a device; Back returns to the device.
+  ui.devices = false;
   const current = entry();
   if (current.room === undefined) {
     history.pushState({ depth: current.depth + 1, room: id } satisfies Entry, '', location.hash || '#/');
@@ -189,6 +195,22 @@ export function closeRoom(): void {
     history.replaceState({ depth: 0 } satisfies Entry, '', location.hash || '#/');
     ui.inspect = null;
   }
+}
+
+/** Shows the session's simulated device over the whole screen; Back leaves it. */
+export function openDevices(): void {
+  ui.drawer = false;
+  history.pushState({ depth: entry().depth + 1, devices: true } satisfies Entry, '', location.hash || '#/');
+  ui.devices = true;
+}
+
+/** Leaves the device, as Back would. */
+export function closeDevices(): void {
+  const current = entry();
+  ui.devices = false;
+  if (!current.devices) return;
+  if (current.depth > 0) history.back();
+  else history.replaceState({ depth: 0 } satisfies Entry, '', location.hash || '#/');
 }
 
 /** Removes session tabs that are not shown (runs keep going). */
