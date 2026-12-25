@@ -5,11 +5,13 @@ use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 use atreon_adapters::{ClaudeCode, Codex, OpenCode, Shell};
 use atreon_api::{AgentCli, AppState, InstanceInfo, Tools};
 use atreon_core::InstanceName;
+use atreon_devices::fake::Fake;
 use atreon_instance::{Config, InstanceLock, ManagedRoot};
 use atreon_runtime::{RuntimeConfig, Supervisor};
 use atreon_store::Store;
@@ -157,6 +159,11 @@ fn fake_opencode(dir: &Path) -> OpenCode {
 }
 
 async fn start() -> Server {
+    start_with(Fake::default()).await
+}
+
+/// A server whose device simulator uses `browser`.
+async fn start_with(browser: Fake) -> Server {
     let tmp = tempfile::tempdir().unwrap();
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let origin = tmp.path().join("origin");
@@ -210,6 +217,7 @@ async fn start() -> Server {
         }),
         home: tmp.path().join("skills-home"),
         config_home: None,
+        browser: Arc::new(browser.clone()),
     };
     let state = AppState::new(
         workspace,
@@ -2754,4 +2762,170 @@ async fn room_changes_can_be_reviewed_accepted_and_rejected() {
         .post(&format!("/rooms/{room}/changes/reject"), file("README.md"))
         .await;
     assert_eq!(s, 422, "nothing left to reject");
+}
+
+// ----- device simulator --------------------------------------------------------
+
+async fn devices_socket(server: &Server, room: u64, token: &str) -> Ws {
+    let url = format!("ws://{}/api/v1/rooms/{room}/devices/stream", server.addr);
+    let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    send(&mut ws, json!({"t": "auth", "token": token})).await;
+    ws
+}
+
+/// Reads messages until one satisfies `found`.
+async fn receive(ws: &mut Ws, found: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let msg = recv(ws).await.expect("connection closed");
+        if found(&msg) {
+            return msg;
+        }
+    }
+}
+
+async fn open_device(ws: &mut Ws) -> u64 {
+    send(ws, json!({"t": "open", "profile": "iphone", "url": ""})).await;
+    let msg = receive(ws, |m| m["t"] == "opened" || m["t"] == "error").await;
+    msg["id"].as_u64().unwrap_or_else(|| panic!("{msg}"))
+}
+
+async fn refused(ws: &mut Ws, expected: &str) {
+    send(ws, json!({"t": "open", "profile": "iphone", "url": ""})).await;
+    let msg = receive(ws, |m| m["t"] == "opened" || m["t"] == "error").await;
+    let message = msg["message"].as_str().unwrap_or_default();
+    assert!(message.contains(expected), "{msg}");
+}
+
+async fn second_room(server: &Server) -> u64 {
+    let (status, room) = server
+        .post(
+            "/rooms",
+            json!({"title": "Other room",
+                   "repositories": [{"repo_id": "frontend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    assert_eq!(status, 201, "{room}");
+    room["id"].as_u64().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn device_simulator_settings_and_refusals() {
+    let fake = Fake::default();
+    fake.set_installed(false);
+    let server = start_with(fake.clone()).await;
+    let room = server.ready_room().await;
+
+    let (status, body) = server.get("/integrations").await;
+    assert_eq!(status, 200);
+    let sim = &body["device_simulator"];
+    assert_eq!(sim["installed"], false);
+    assert_eq!(sim["enabled"], false);
+    assert_eq!(sim["version"], Value::Null);
+    assert_eq!((&sim["limit"], &sim["rooms"]), (&json!(2), &json!([])));
+
+    let put = "/integrations/device-simulator";
+    let (status, body) = server.put(put, json!({"enabled": true})).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (409, &json!("not_installed"))
+    );
+
+    // A bad token or an unknown room ends the stream.
+    for (room, token) in [(room, "0".repeat(64)), (999, server.token.clone())] {
+        let mut ws = devices_socket(&server, room, &token).await;
+        assert_eq!(recv(&mut ws).await.unwrap()["t"], "error");
+        assert!(recv(&mut ws).await.is_none());
+    }
+
+    let mut ws = devices_socket(&server, room, &server.token).await;
+    let state = receive(&mut ws, |m| m["t"] == "state").await;
+    assert_eq!(state["enabled"], false);
+    assert_eq!(state["profiles"]["iphone"]["w"], 393);
+    refused(&mut ws, "turned off").await;
+
+    fake.set_installed(true);
+    let (status, body) = server.put(put, json!({"enabled": true})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["enabled"], true);
+    assert_eq!(body["version"], "159.0.1.2");
+    fake.set_installed(false);
+    refused(&mut ws, "not installed").await;
+    fake.set_installed(true);
+
+    open_device(&mut ws).await;
+    let (status, body) = server.put(put, json!({"enabled": false})).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["rooms"], json!([]));
+    receive(&mut ws, |m| m["t"] == "state" && m["in_use"] == 0).await;
+
+    // Chrome is not an agent, and unknown tools stay unknown.
+    let (_, tools) = server.get("/tools").await;
+    assert!(!tools.to_string().contains("chrome"));
+    let size = json!({"rows": 24, "cols": 80});
+    let (status, _) = server.post("/tools/shell/install", size.clone()).await;
+    assert_eq!(status, 404);
+    let (status, body) = server.post("/tools/google-chrome/install", size).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (409, &json!("already_installed"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_belong_to_their_room_and_leave_with_it() {
+    let fake = Fake::default();
+    let server = start_with(fake.clone()).await;
+    let first = server.ready_room().await;
+    let other = second_room(&server).await;
+    let (status, _) = server
+        .put("/integrations/device-simulator", json!({"enabled": true}))
+        .await;
+    assert_eq!(status, 200);
+
+    let mut a = devices_socket(&server, first, &server.token).await;
+    let mut b = devices_socket(&server, other, &server.token).await;
+    let x = open_device(&mut a).await;
+    let y = open_device(&mut b).await;
+    assert_ne!(x, y);
+    // The limit is for the whole instance.
+    refused(&mut a, "At most 2").await;
+
+    // Another room's device can be neither seen nor controlled. The answer
+    // to the message after them shows they were handled.
+    for message in [
+        json!({"t": "text", "id": y, "text": "stolen"}),
+        json!({"t": "go", "id": y, "url": "localhost:1"}),
+        json!({"t": "close", "id": y}),
+        json!({"t": "watch", "id": y}),
+        json!({"t": "nonsense"}),
+    ] {
+        send(&mut a, message).await;
+    }
+    receive(&mut a, |m| m["t"] == "error").await;
+    assert!(fake.calls("Input.insertText").is_empty());
+    assert!(fake.calls("Page.navigate").is_empty());
+    assert!(fake.calls("Target.disposeBrowserContext").is_empty());
+    let (_, body) = server.get("/integrations").await;
+    assert_eq!(
+        body["device_simulator"]["rooms"].as_array().unwrap().len(),
+        2
+    );
+
+    let (status, body) = server
+        .post(&format!("/rooms/{other}/close"), json!({}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    receive(&mut b, |m| m["t"] == "state" && m["devices"] == json!([])).await;
+    receive(&mut a, |m| m["t"] == "state" && m["in_use"] == 1).await;
+    // A closed room opens nothing.
+    refused(&mut b, "not ready").await;
+
+    let (status, body) = server
+        .delete(
+            &format!("/rooms/{first}"),
+            json!({"confirm": first.to_string(), "stop_runs": true}),
+        )
+        .await;
+    assert_eq!(status, 204, "{body}");
+    receive(&mut a, |m| m["t"] == "state" && m["in_use"] == 0).await;
 }

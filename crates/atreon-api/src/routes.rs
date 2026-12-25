@@ -23,8 +23,8 @@ use crate::dto::{
 };
 use crate::state::{AgentCli, StateInner};
 use crate::{
-    ApiError, AppState, agents, auth, changes, files, findings, integrations, pastes, ports,
-    settings, terminal, update,
+    ApiError, AppState, agents, auth, changes, devices, files, findings, integrations, pastes,
+    ports, settings, terminal, update,
 };
 
 /// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
@@ -97,6 +97,10 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             post(integrations::test_azure),
         )
         .route(
+            "/integrations/device-simulator",
+            axum::routing::put(devices::save),
+        )
+        .route(
             "/rooms/{id}/azure",
             get(integrations::room_azure).post(integrations::link),
         )
@@ -166,6 +170,8 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             auth::require_token,
         ))
         .route("/runs/{id}/terminal", get(terminal::upgrade))
+        // The same, for the device simulator's screens and input.
+        .route("/rooms/{id}/devices/stream", get(devices::upgrade))
         // A one-time link made by POST /files/download; the browser opens it
         // without the token, so it can save the file as it arrives.
         .route("/files/download/{ticket}", get(files::download))
@@ -614,6 +620,7 @@ async fn delete_room(
             }
         }
         inner.workspace().delete_room(room)?;
+        inner.devices.close_room(room.get());
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -688,6 +695,7 @@ async fn discard_room(
             }
         }
         inner.workspace().discard_pre_room(room)?;
+        inner.devices.close_room(room.get());
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -700,6 +708,7 @@ async fn close_room(
     blocking(&state, move |inner| {
         let id = room_id(id)?;
         inner.workspace().close_room(id)?;
+        inner.devices.close_room(id.get());
         Ok(Json(room_dto(inner, id)?))
     })
     .await
@@ -747,6 +756,7 @@ async fn release_room(
     blocking(&state, move |inner| {
         let id = room_id(id)?;
         inner.workspace().release_room(id)?;
+        inner.devices.close_room(id.get());
         Ok(Json(room_dto(inner, id)?))
     })
     .await
@@ -1400,8 +1410,8 @@ fn install_dto(inner: &StateInner, name: &str) -> Result<SignInDto, ApiError> {
     })
 }
 
-/// Runs an agent's official installer for the service user, in a terminal
-/// of its own like a sign-in. Refused when the agent is already available.
+/// Runs a tool's official installer for the service user, in a terminal of
+/// its own like a sign-in. Refused when the tool is already available.
 async fn start_install(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -1409,12 +1419,14 @@ async fn start_install(
 ) -> Result<(StatusCode, Json<SignInDto>), ApiError> {
     blocking(&state, move |inner| {
         let size = TermSize::new(body.rows, body.cols)?;
-        let installer = atreon_adapters::Installer::for_tool(&name)
-            .ok_or_else(|| ApiError::not_found(format!("no installer for {name:?}")))?;
+        let unknown = || ApiError::not_found(format!("no installer for {name:?}"));
+        let installer = atreon_adapters::Installer::for_tool(&name).ok_or_else(unknown)?;
         let installed = match name.as_str() {
             atreon_adapters::CLAUDE_CODE => inner.claude().is_ok(),
             atreon_adapters::CODEX => inner.codex().is_ok(),
-            _ => inner.opencode().is_ok(),
+            atreon_adapters::OPENCODE => inner.opencode().is_ok(),
+            atreon_adapters::GOOGLE_CHROME => inner.devices.installed(),
+            _ => return Err(unknown()),
         };
         let slot = install_slot(&name);
         let running = inner
@@ -1427,6 +1439,12 @@ async fn start_install(
                 "already_installed",
                 format!("{name} is already installed; it updates itself or with its own command"),
             ));
+        }
+        if name == atreon_adapters::GOOGLE_CHROME
+            && !running
+            && let Some(why) = atreon_adapters::chrome_unsupported()
+        {
+            return Err(ApiError::new(StatusCode::CONFLICT, "unsupported", why));
         }
         let command = installer.command(&inner.tools.home);
         let launched = inner.supervisor.sign_in(SignInRequest {

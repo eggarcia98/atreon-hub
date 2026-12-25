@@ -114,6 +114,7 @@ dependencies = [
  "atreon-adapters",
  "atreon-azure",
  "atreon-core",
+ "atreon-devices",
  "atreon-findings",
  "atreon-instance",
  "atreon-runtime",
@@ -159,6 +160,21 @@ dependencies = [
  "serde",
  "thiserror",
  "uuid",
+]
+
+[[package]]
+name = "atreon-devices"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.3",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "url",
 ]
 
 [[package]]

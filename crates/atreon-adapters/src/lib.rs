@@ -27,7 +27,7 @@ pub use agents::{
 };
 pub use claude::{ClaudeCode, TESTED_CLAUDE_VERSIONS};
 pub use codex::{Codex, CodexSession, TESTED_CODEX_VERSIONS};
-pub use install::Installer;
+pub use install::{GOOGLE_CHROME, Installer, chrome_unsupported};
 pub use opencode::{OpenCode, OpenCodeSession, TESTED_OPENCODE_VERSIONS};
 pub use shell::Shell;
 pub use skills::{
