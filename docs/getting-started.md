@@ -59,7 +59,7 @@ Open **Repositories** and clone a repository by its URL. The server clones it wi
 
 ### Edit a connected repository
 
-Open **Repositories → Edit**. Set the local **Repository ID** or use **Read from GitHub** to preview the current name, origin URL and default branch. GitHub lookup requires a github.com HTTPS or SSH URL and the GitHub CLI signed in as the service user. Check the owner and URL before saving. A manual ID change keeps the existing remote.
+Open **Repositories** and click the pencil next to the repository. Set the local **Repository ID** or use **Read from GitHub** to preview the current name, origin URL and default branch. GitHub lookup requires a github.com HTTPS or SSH URL and the GitHub CLI signed in as the service user. Check the owner and URL before saving. A manual ID change keeps the existing remote.
 
 Choose a base branch for future rooms and pre-rooms. Use **Fetch branches** if a branch is missing. **Use origin/HEAD** restores the default recorded in the clone. Existing room branches and base commits stay in place.
 
