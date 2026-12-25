@@ -669,6 +669,52 @@ async fn errors_have_codes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn repository_edit_renames_room_members_and_validates_the_remote_branch() {
+    let server = start().await;
+    let room = server.ready_room().await;
+    let findings = format!("/rooms/{room}/findings");
+    let (status, _) = server
+        .post(
+            &findings,
+            json!({"repository": "frontend", "type": "bug", "severity": "high",
+        "title": "Still frontend in prose", "description": "Keep this description."}),
+        )
+        .await;
+    assert_eq!(status, 201);
+    let (status, _) = server.get("/repositories/frontend/github").await;
+    assert_eq!(status, 422);
+    let (status, _) = server
+        .put(
+            "/repositories/frontend",
+            json!({"id":"client","base":"origin/missing"}),
+        )
+        .await;
+    assert_eq!(status, 422);
+    let (status, body) = server
+        .put(
+            "/repositories/frontend",
+            json!({"id":"client","base":"origin/main"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["id"], "client");
+    assert_eq!(body["preferred_base"], "origin/main");
+    let (_, catalog) = server.get("/repositories").await;
+    assert_eq!(catalog[0]["default_base"], "origin/main");
+    let (_, data) = server.get(&format!("/rooms/{room}")).await;
+    assert_eq!(data["members"][0]["repo_id"], "client");
+    let (_, list) = server.get(&findings).await;
+    assert_eq!(list["findings"][0]["repository"], "client");
+    assert_eq!(list["findings"][0]["title"], "Still frontend in prose");
+    let (status, body) = server
+        .put("/repositories/client", json!({"id":"client","base":null}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["preferred_base"].is_null());
+    assert_eq!(body["default_base"], "origin/main");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn repository_id_defaults_to_the_repository_name() {
     let server = start().await;
     let url = server.origin.to_str().unwrap();

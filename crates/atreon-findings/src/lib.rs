@@ -427,6 +427,74 @@ impl RoomFiles {
     }
 }
 
+impl RoomFiles {
+    /// Rewrite structured repository references only. Repeating this after
+    /// a restart is safe, including after a partial set of atomic writes.
+    pub fn rename_repository(
+        &self,
+        old: &RepoId,
+        new: &RepoId,
+        members: &[RepoId],
+        pre_room: bool,
+        apply: bool,
+    ) -> Result<(), FilesError> {
+        if pre_room {
+            let _lock = self.lock(".proposal.lock")?;
+            if let Some(mut proposal) = self.proposal()? {
+                let mut changed = false;
+                for repo in proposal
+                    .rooms
+                    .iter_mut()
+                    .flat_map(|room| &mut room.repositories)
+                {
+                    if &repo.repo_id == old {
+                        repo.repo_id = new.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    proposal.validate(self.room).map_err(FilesError::Invalid)?;
+                }
+                if changed && apply {
+                    fsx::write_atomic(&self.proposal_path(), &proposal.to_json())?;
+                }
+            }
+            return Ok(());
+        }
+
+        let _lock = self.lock(".plan.lock")?;
+        let mut plan = self.read_plan()?;
+        let mut changed = false;
+        let prefix = format!("{old}:");
+        for file in plan.items.iter_mut().flat_map(|item| &mut item.files) {
+            if let Some(path) = file.strip_prefix(&prefix) {
+                *file = format!("{new}:{path}");
+                changed = true;
+            }
+        }
+        if changed {
+            plan.validate(self.room).map_err(FilesError::Invalid)?;
+            if apply {
+                fsx::write_atomic(&self.plan_path(), &plan.to_json())?;
+            }
+        }
+        // Older rooms may have no findings directory. Read the entries
+        // during preflight too, before moving a checkout or committing.
+        if fsx::exists_no_follow(&self.findings_dir())? {
+            for entry in self.findings(members)? {
+                if apply
+                    && let FindingEntry::Valid(mut finding) = entry
+                    && &finding.repository == old
+                {
+                    finding.repository = new.clone();
+                    fsx::write_atomic(&self.finding_path(finding.id), finding.render().as_bytes())?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn join(repos: &[RepoId]) -> String {
     repos
         .iter()

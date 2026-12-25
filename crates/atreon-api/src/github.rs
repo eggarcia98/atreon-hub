@@ -215,9 +215,97 @@ fn run_gh(gh: &Path, home: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>, 
     })
 }
 
+/// Preview only. A repository redirect is resolved by GitHub's REST API,
+/// even when the local clone still has the previous name.
+#[derive(Serialize)]
+pub(crate) struct RepositoryPreview {
+    pub id: String,
+    pub url: String,
+    pub base: Option<String>,
+}
+
+fn github_path(url: &str) -> Result<(&str, &str), String> {
+    let prefix = [
+        "git@github.com:",
+        "https://github.com/",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .find(|prefix| url.starts_with(**prefix))
+    .ok_or("Read from GitHub requires a github.com HTTPS or SSH origin.")?;
+    let path = url[prefix.len()..].trim_end_matches('/');
+    let name = path.strip_suffix(".git").unwrap_or(path);
+    let Some((owner, repo)) = name.split_once('/') else {
+        return Err("Invalid GitHub owner/repository".into());
+    };
+    if [owner, repo].iter().any(|s| {
+        s.is_empty()
+            || *s == "."
+            || *s == ".."
+            || !s
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+    }) {
+        return Err("Invalid GitHub owner/repository".into());
+    }
+    Ok((prefix, name))
+}
+
+pub(crate) fn repository_preview(home: &Path, url: &str) -> Result<RepositoryPreview, String> {
+    let gh = find_gh().ok_or("Install GitHub CLI (gh) and sign in as the service user.")?;
+    let (prefix, name) = github_path(url)?;
+    let output = run_gh(
+        &gh,
+        home,
+        home,
+        &[
+            "api",
+            "--hostname",
+            "github.com",
+            &format!("repos/{name}"),
+            "--jq",
+            "[.full_name,.default_branch]",
+        ],
+    )?;
+    parse_repository(prefix, &output)
+}
+
+fn parse_repository(prefix: &str, output: &[u8]) -> Result<RepositoryPreview, String> {
+    let (name, branch): (String, Option<String>) = serde_json::from_slice(output)
+        .map_err(|_| "GitHub did not return a repository name and default branch.")?;
+    let url = format!("{prefix}{name}.git");
+    github_path(&url)?;
+    let id = atreon_core::RepoId::from_remote_url(&url).map_err(|e| e.to_string())?;
+    Ok(RepositoryPreview {
+        id: id.to_string(),
+        url,
+        base: branch.map(|b| format!("origin/{b}")),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse;
+
+    #[test]
+    fn github_preview_preserves_transport_and_normalizes_the_catalog_id() {
+        for prefix in [
+            "git@github.com:",
+            "https://github.com/",
+            "ssh://git@github.com/",
+        ] {
+            let url = format!("{prefix}org/old.git");
+            let (transport, full) = super::github_path(&url).unwrap();
+            assert_eq!(full, "org/old");
+            let preview =
+                super::parse_repository(transport, br#"["org/New_Name","develop"]"#).unwrap();
+            assert_eq!(preview.id, "new-name");
+            assert_eq!(preview.url, format!("{prefix}org/New_Name.git"));
+            assert_eq!(preview.base.as_deref(), Some("origin/develop"));
+        }
+        assert!(super::github_path("https://github.com.evil.test/org/app").is_err());
+        assert!(super::github_path("git@github.com:../repo").is_err());
+    }
 
     #[test]
     fn reads_the_pull_request_state() {

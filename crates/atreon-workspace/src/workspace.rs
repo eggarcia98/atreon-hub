@@ -105,7 +105,7 @@ fn validate_title(title: &str) -> Result<String, WorkspaceError> {
     Ok(title.to_owned())
 }
 
-fn validate_ref(base_ref: &str) -> Result<(), WorkspaceError> {
+pub(crate) fn validate_ref(base_ref: &str) -> Result<(), WorkspaceError> {
     if base_ref.is_empty()
         || base_ref.len() > MAX_REF_LEN
         || base_ref.starts_with('-')
@@ -322,7 +322,7 @@ impl Workspace {
 
     /// Confirms `path` is a normal (non-bare) repository with its own object
     /// store and no alternates.
-    fn verify_clone(&self, path: &Path) -> Result<(), WorkspaceError> {
+    pub(crate) fn verify_clone(&self, path: &Path) -> Result<(), WorkspaceError> {
         let git_dir = self.git.git_dir(path)?;
         if git_dir != path.join(".git") {
             return Err(WorkspaceError::Unexpected(format!(
@@ -350,7 +350,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn ready_repository(&self, id: &RepoId) -> Result<RepositoryRecord, WorkspaceError> {
+    pub(crate) fn ready_repository(&self, id: &RepoId) -> Result<RepositoryRecord, WorkspaceError> {
         let repo = self
             .store
             .repository(id)?
@@ -430,14 +430,17 @@ impl Workspace {
         Ok(map.into_values().collect())
     }
 
-    /// All repositories in the catalog.
-    /// The base ref a new room uses by default for `repo`: the remote's
+    /// The preferred base for new rooms, falling back to the remote's
     /// default branch (`origin/HEAD`, such as `origin/main` or
     /// `origin/master`), if the clone records one.
     pub fn default_base(&self, repo: &RepoId) -> Result<Option<String>, WorkspaceError> {
+        if let Some(base) = self.store.preferred_base(repo)? {
+            return Ok(Some(base));
+        }
         Ok(self.git.default_branch(&self.repository_path(repo))?)
     }
 
+    /// All repositories in the catalog.
     pub fn repositories(&self) -> Result<Vec<RepositoryRecord>, WorkspaceError> {
         Ok(self.store.repositories()?)
     }
@@ -1251,6 +1254,12 @@ impl Workspace {
     /// actual Git and filesystem state. Never repeats a destructive step.
     pub fn reconcile(&mut self) -> Result<ReconcileReport, WorkspaceError> {
         let mut report = ReconcileReport::default();
+        if let Some((old, new, origin)) = self.store.pending_repository_edit()? {
+            self.recover_repository_edit(&old, &new, origin)?;
+            report
+                .actions
+                .push(format!("Reconciled interrupted repository edit for {old}"));
+        }
         for op in self.store.running_operations()? {
             match op.kind {
                 OperationKind::Clone => self.reconcile_clone(op.id, op.repo_id, &mut report)?,

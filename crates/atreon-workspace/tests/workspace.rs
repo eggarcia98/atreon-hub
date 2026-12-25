@@ -590,6 +590,11 @@ fn close_is_refused_while_a_run_is_active_and_launch_dir_is_the_anchor() {
                    '00000000-0000-4000-8000-000000000001', 1, 'k', 'running', '/bin/sh', '/', 'x');",
     )
     .unwrap();
+    assert!(matches!(
+        f.ws()
+            .edit_repository(&repo("frontend"), &repo("client"), None, None),
+        Err(WorkspaceError::ActiveRun { .. })
+    ));
     let err = f.ws().close_room(id).unwrap_err();
     assert!(matches!(err, WorkspaceError::ActiveRun { .. }), "{err}");
     assert_eq!(f.ws().room(id).unwrap().state, RoomState::Ready);
@@ -1231,4 +1236,282 @@ fn rooms_still_refuse_to_release_changes() {
     fs::write(wt.join("notes.txt"), "untracked").unwrap();
     assert!(f.ws().release_room(id).is_err());
     assert!(wt.join("notes.txt").exists());
+}
+
+#[test]
+fn repository_edit_moves_dirty_and_detached_worktrees_and_keeps_their_branches() {
+    let mut f = Fixture::new();
+    let pre = pre_room(&mut f, &["app"]);
+    let room = f
+        .ws()
+        .create_room("Feature", &[member("app", "origin/main")])
+        .unwrap();
+    let old = repo("app");
+    let new = repo("client");
+    let parent = f.ws().room_dir(room.id);
+    let tree = f.wt(room.id, "app");
+    fs::write(tree.join("README.md"), "work in progress").unwrap();
+    fs::write(tree.join("local"), "untracked").unwrap();
+    let before = git(&tree, &["status", "--porcelain"]);
+    let base = f.base_path("app");
+    git(&base, &["branch", "develop"]);
+    git(
+        &base,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    );
+    let db = f.raw_db();
+    db.execute(
+        "INSERT INTO sessions (id, room_id, tool, anchor_repo, created_at)
+         VALUES ('00000000-0000-4000-8000-000000000001', ?1, 'fake', 'app', 'x')",
+        [i64::try_from(room.id.get()).unwrap()],
+    )
+    .unwrap();
+    let updated = f
+        .ws()
+        .edit_repository(&old, &new, Some("origin/develop"), None)
+        .unwrap();
+    assert_eq!(updated.id, new);
+    assert!(!base.exists());
+    assert!(!tree.exists());
+    assert_eq!(f.ws().room_dir(room.id), parent);
+    assert_eq!(
+        git(&f.wt(room.id, "client"), &["status", "--porcelain"]),
+        before
+    );
+    assert_eq!(
+        git(&f.wt(pre, "client"), &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "HEAD"
+    );
+    assert_eq!(
+        f.ws().room(room.id).unwrap().members[0].base_ref,
+        "origin/main"
+    );
+    assert_eq!(
+        f.ws().default_base(&new).unwrap().as_deref(),
+        Some("origin/develop")
+    );
+    assert_eq!(
+        db.query_row("SELECT anchor_repo FROM sessions", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "client"
+    );
+    assert_eq!(
+        f.ws().launch_dir(room.id, &new).unwrap(),
+        parent.join("client")
+    );
+    assert_eq!(
+        git(&f.base_path("client"), &["remote", "get-url", "origin"]),
+        updated.remote_url
+    );
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
+}
+
+#[test]
+fn repository_edit_refuses_collisions_locks_and_unknown_bases_before_moving() {
+    let mut f = Fixture::new();
+    let old = f.add_repo("app");
+    let new = repo("client");
+    let a = f
+        .ws()
+        .create_room("First", &[member("app", "origin/main")])
+        .unwrap()
+        .id;
+    let b = f
+        .ws()
+        .create_room("Second", &[member("app", "origin/main")])
+        .unwrap()
+        .id;
+    fs::create_dir(f.wt(a, "client")).unwrap();
+    assert!(matches!(
+        f.ws().edit_repository(&old, &new, None, None),
+        Err(WorkspaceError::PathExists(_))
+    ));
+    fs::remove_dir(f.wt(a, "client")).unwrap();
+    let base = f.base_path("app");
+    git(
+        &base,
+        &["worktree", "lock", f.wt(a, "app").to_str().unwrap()],
+    );
+    assert!(f.ws().edit_repository(&old, &new, None, None).is_err());
+    assert!(
+        f.ws()
+            .edit_repository(&old, &old, Some("origin/missing"), None)
+            .is_err()
+    );
+    assert!(f.wt(a, "app").join(".git").is_file());
+    assert!(f.wt(b, "app").join(".git").is_file());
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
+}
+
+#[test]
+fn repository_edit_recovers_interrupted_git_moves() {
+    let mut f = Fixture::new();
+    let old = f.add_repo("app");
+    let new = repo("client");
+    let room = f
+        .ws()
+        .create_room("First", &[member("app", "origin/main")])
+        .unwrap()
+        .id;
+    let base = f.base_path("app");
+    f.ws()
+        .store()
+        .begin_repository_edit(&old, &new, false)
+        .unwrap();
+    git(
+        &base,
+        &[
+            "worktree",
+            "move",
+            f.wt(room, "app").to_str().unwrap(),
+            f.wt(room, "client").to_str().unwrap(),
+        ],
+    );
+    fs::rename(&base, f.base_path("client")).unwrap();
+    f.restart();
+    f.ws().reconcile().unwrap();
+    assert_eq!(f.ws().launch_dir(room, &old).unwrap(), f.wt(room, "app"));
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
+    assert!(f.ws().reconcile().unwrap().actions.is_empty());
+}
+
+#[test]
+fn repository_edit_rolls_back_git_origin_and_dirty_tree_on_catalog_failure() {
+    let mut f = Fixture::new();
+    let old = f.add_repo("app");
+    let new = repo("client");
+    let room = f
+        .ws()
+        .create_room("Changes", &[member("app", "main")])
+        .unwrap()
+        .id;
+    let tree = f.wt(room, "app");
+    fs::write(tree.join("unsaved"), "draft").unwrap();
+    let base = f.base_path("app");
+    let origin = git(&base, &["remote", "get-url", "origin"]);
+    let db = f.raw_db();
+    db.execute_batch(
+        "CREATE TRIGGER block_edit BEFORE UPDATE OF id ON repositories
+        BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+    )
+    .unwrap();
+    let error = f
+        .ws()
+        .edit_repository(
+            &old,
+            &new,
+            Some("origin/main"),
+            Some("git@github.com:org/client.git"),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("test failure"), "{error}");
+    assert_eq!(git(&base, &["remote", "get-url", "origin"]), origin);
+    assert_eq!(fs::read_to_string(tree.join("unsaved")).unwrap(), "draft");
+    assert_eq!(f.ws().launch_dir(room, &old).unwrap(), tree);
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
+    assert!(!f.base_path("client").exists());
+    assert!(!f.wt(room, "client").exists());
+}
+
+#[test]
+fn repository_edit_updates_released_rooms_without_recreating_worktrees() {
+    let mut f = Fixture::new();
+    let room = closed_room(&mut f, &["app"]);
+    f.ws().release_room(room).unwrap();
+    f.ws()
+        .edit_repository(&repo("app"), &repo("client"), None, None)
+        .unwrap();
+    assert_eq!(
+        f.ws().room(room).unwrap().members[0].repo_id,
+        repo("client")
+    );
+    assert!(!f.wt(room, "client").exists());
+    assert!(git_ok(
+        &f.base_path("client"),
+        &["rev-parse", "--verify", "feat/t"]
+    ));
+}
+
+#[test]
+fn repository_edit_accepts_missing_findings_and_reconciles_documents_on_restart() {
+    let mut f = Fixture::new();
+    let old = f.add_repo("app");
+    let new = repo("client");
+    let room = f
+        .ws()
+        .create_room("Legacy", &[member("app", "main")])
+        .unwrap()
+        .id;
+    let findings = f.ws().room_files(room).findings_dir();
+    fs::remove_dir(&findings).unwrap();
+    f.ws().edit_repository(&old, &new, None, None).unwrap();
+    assert!(!findings.exists());
+    // A restart after the catalog transaction but before clearing the journal.
+    f.ws()
+        .store()
+        .begin_repository_edit(&old, &new, false)
+        .unwrap();
+    f.restart();
+    f.ws().reconcile().unwrap();
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
+    assert_eq!(f.ws().launch_dir(room, &new).unwrap(), f.wt(room, "client"));
+}
+
+#[test]
+fn repository_edit_updates_unrelated_pre_room_proposals_on_save_and_recovery() {
+    use atreon_findings::{ProposalOp, ProposedRepo, ProposedRoom};
+    let mut f = Fixture::new();
+    let old = f.add_repo("app");
+    let new = repo("client");
+    let room = pre_room(&mut f, &["other"]);
+    let files = f.ws().room_files(room);
+    let proposal = |ids: &[&str]| {
+        ProposalOp::PutRoom(ProposedRoom {
+            title: "Feature".into(),
+            kind: RoomKind::Feature,
+            branch: None,
+            repositories: ids
+                .iter()
+                .map(|id| ProposedRepo {
+                    repo_id: repo(id),
+                    base_ref: None,
+                })
+                .collect(),
+            findings: vec![],
+            notes: "Keep app in prose".into(),
+        })
+    };
+    // A rename that would create duplicate entries fails before any move.
+    files
+        .apply_proposal(vec![proposal(&["app", "client"])], "operator")
+        .unwrap();
+    assert!(f.ws().edit_repository(&old, &new, None, None).is_err());
+    assert!(f.base_path("app").exists());
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
+
+    files
+        .apply_proposal(vec![proposal(&["app"])], "operator")
+        .unwrap();
+    f.ws().edit_repository(&old, &new, None, None).unwrap();
+    let saved = files.proposal().unwrap().unwrap();
+    assert_eq!(saved.rooms[0].repositories[0].repo_id, new);
+    assert_eq!(saved.rooms[0].notes, "Keep app in prose");
+    assert!(f.wt(room, "other").exists());
+    assert!(!f.wt(room, "client").exists());
+
+    files
+        .apply_proposal(vec![proposal(&["app"])], "operator")
+        .unwrap();
+    f.ws()
+        .store()
+        .begin_repository_edit(&old, &new, false)
+        .unwrap();
+    f.restart();
+    f.ws().reconcile().unwrap();
+    assert_eq!(
+        files.proposal().unwrap().unwrap().rooms[0].repositories[0].repo_id,
+        new
+    );
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
 }

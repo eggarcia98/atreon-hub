@@ -57,6 +57,14 @@ Open **Agents**. Each agent shows whether it is installed and signed in:
 
 Open **Repositories** and clone a repository by its URL. The server clones it with its own Git credentials, so SSH keys or credential helpers must be set up for the service user.
 
+### Edit a connected repository
+
+Open **Repositories** and click the pencil next to the repository. Set the local **Repository ID** or use **Read from GitHub** to preview the current name, origin URL and default branch. GitHub lookup requires a github.com HTTPS or SSH URL and the GitHub CLI signed in as the service user. Check the owner and URL before saving. A manual ID change keeps the existing remote.
+
+Choose a base branch for future rooms and pre-rooms. Use **Fetch branches** if a branch is missing. **Use origin/HEAD** restores the default recorded in the clone. Existing room branches and base commits stay in place.
+
+Before renaming, stop agents and consoles in every affected room. **Save** moves the base checkout and each repository subfolder, including local changes. The room folder keeps its name. Reopen editors using the new path. An agent that ties its history to the old path may need a new session. If this repository supplies server updates, change the instance's update source first.
+
 ## 5. Create a room and start an agent
 
 1. Click **+** next to *Rooms* and give the room a title and a type (feature, bug, task or hotfix).

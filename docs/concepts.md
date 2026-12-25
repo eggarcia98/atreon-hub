@@ -6,7 +6,7 @@ An instance is one installed copy of Atreon Hub. Each instance has its own confi
 
 ## Repository
 
-A repository is a Git clone the hub manages. You clone it from the Repositories page. The hub fetches only when you ask, and never pulls into this clone or edits it. Rooms work in worktrees made from it.
+A repository is a Git clone the hub manages. You clone it from the Repositories page. The hub fetches on request. You can [edit its local name and base branch](getting-started.md#edit-a-connected-repository) or sync a renamed GitHub origin. The base checkout stays on its current commit. Rooms work in worktrees made from it.
 
 ## Room
 
