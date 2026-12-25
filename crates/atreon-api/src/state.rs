@@ -70,6 +70,8 @@ pub struct Tools {
     pub home: PathBuf,
     /// `$XDG_CONFIG_HOME` of the service user, if set.
     pub config_home: Option<PathBuf>,
+    /// The browser of the device simulator.
+    pub browser: Arc<dyn atreon_devices::Launcher>,
 }
 
 impl Tools {
@@ -85,6 +87,7 @@ impl Tools {
             config_home: std::env::var_os("XDG_CONFIG_HOME")
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute()),
+            browser: Arc::new(atreon_devices::Chrome::system()),
         }
     }
 }
@@ -100,6 +103,7 @@ pub(crate) struct StateInner {
     /// server runs is found without a restart.
     agents: Mutex<Agents>,
     pub(crate) updater: Updater,
+    pub(crate) devices: atreon_devices::Manager,
 }
 
 /// The update job of this process, and the restart it may ask for.
@@ -180,8 +184,11 @@ impl AppState {
         instance: InstanceInfo,
         tools: Tools,
     ) -> Self {
+        let devices =
+            atreon_devices::Manager::new(workspace.root().data_dir(), tools.browser.clone());
         Self {
             inner: Arc::new(StateInner {
+                devices,
                 workspace: Mutex::new(workspace),
                 supervisor,
                 token,
@@ -195,6 +202,12 @@ impl AppState {
                 updater: Updater::default(),
             }),
         }
+    }
+
+    /// Closes the simulated devices and stops their browser, before the
+    /// server exits.
+    pub async fn shutdown_devices(&self) {
+        self.inner.devices.shutdown().await;
     }
 
     /// Loads the last update job (after [`atreon_update::reconcile`]).

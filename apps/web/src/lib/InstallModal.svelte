@@ -2,9 +2,13 @@
   // Installs an agent: runs its vendor's official installer as the service
   // user, in a terminal of its own. Nothing needs root; the agent goes into
   // the service user's home. Closing while it runs stops it.
+  // Google Chrome, for the device simulator, is the exception: it is
+  // installed for the whole server, through sudo.
   import { onMount } from 'svelte';
   import { AGENT_LABELS, INSTALLERS, api, errorMessage, type SignIn } from './api';
   import AgentIcon from './AgentIcon.svelte';
+  import { ask } from './confirm.svelte';
+  import Icon from './Icon.svelte';
   import TerminalView from './TerminalView.svelte';
 
   let { tool, onclose }: { tool: string; onclose: () => void } = $props();
@@ -13,7 +17,8 @@
   let error = $state('');
   let closing = $state(false);
 
-  const label = $derived(AGENT_LABELS[tool] ?? tool);
+  const chrome = $derived(tool === 'google-chrome');
+  const label = $derived(chrome ? 'Google Chrome' : (AGENT_LABELS[tool] ?? tool));
   const installer = $derived(INSTALLERS[tool]);
 
   onMount(async () => {
@@ -34,6 +39,14 @@
 
   async function close() {
     if (closing) return;
+    if (chrome && install?.running) {
+      const ok = await ask('Stop installing Chrome? Interrupting apt can leave the package half-configured.', {
+        confirmLabel: 'Stop install',
+        cancelLabel: 'Keep installing',
+        danger: true,
+      });
+      if (!ok || closing) return;
+    }
     closing = true;
     if (install?.running) {
       try {
@@ -51,19 +64,33 @@
 <div class="backdrop" role="presentation"></div>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="install-title">
   <div class="title">
-    <AgentIcon {tool} size={22} />
+    {#if chrome}<Icon name="download" size={20} />{:else}<AgentIcon {tool} size={22} />{/if}
     <h2 id="install-title">Install {label}</h2>
   </div>
-  <p class="muted small">
-    Downloads <span class="mono">{installer?.url}</span>, {label}'s official installer, and runs it as the
-    service user, without root. It puts the command in <span class="mono">{installer?.target}</span>; then
-    sign in from the agent card.
-  </p>
+  {#if chrome}
+    <p class="muted small">
+      Downloads Google's Chrome package from <span class="mono">dl.google.com</span> and installs it for the
+      whole server. <span class="mono">sudo</span> asks for the service user's password in the terminal below;
+      Atreon does not store it.
+    </p>
+    <details class="small">
+      <summary>No sudo for the service user?</summary>
+      <p class="muted small">Run these on the server as a user who has it:</p>
+      <pre class="mono">curl -fLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt install /tmp/chrome.deb</pre>
+    </details>
+  {:else}
+    <p class="muted small">
+      Downloads <span class="mono">{installer?.url}</span>, {label}'s official installer, and runs it as the
+      service user, without root. It puts the command in <span class="mono">{installer?.target}</span>; then
+      sign in from the agent card.
+    </p>
+  {/if}
   {#if error}<p class="error">{error}</p>{/if}
 
   <div class="terminal">
     {#if install}
-      <TerminalView runId={install.run} onexit={ended} />
+      <TerminalView runId={install.run} onexit={ended} onover={ended} />
     {:else if !error}
       <p class="muted">Starting…</p>
     {/if}
@@ -71,7 +98,9 @@
 
   {#if install && !install.running}
     {#if install.exit_code === 0}
-      <p class="ok-text">Installed. Close this window and sign in from the agent card.</p>
+      <p class="ok-text">
+        Installed. Close this window and {chrome ? 'turn the device simulator on' : 'sign in from the agent card'}.
+      </p>
     {:else}
       <p class="warn-text">
         The installer ended{install.exit_code !== null ? ` with exit code ${install.exit_code}` : ''}. Read its
@@ -117,6 +146,21 @@
   .small {
     font-size: var(--fs-sm);
     margin: 0;
+  }
+
+  details summary {
+    cursor: pointer;
+    color: var(--ink-2);
+  }
+
+  pre {
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--chrome);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: all;
   }
 
   .ok-text {

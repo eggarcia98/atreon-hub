@@ -54,11 +54,12 @@ The app opens full screen with its own icon. Each address keeps its own token, s
 - The menu button (**☰**) opens the sidebar: places, rooms, pre-rooms and their sessions. Tap a room to open its running session, or the gear to open the room.
 - In a session, **Back** at the top left opens **Overview** and leaves the session running. In a room, Back only hides the room. Stopping a session, closing a room and deleting it always need their own buttons.
 - Windows such as **New room** open as sheets from the bottom of the screen.
-- In a session, tap **Agent**, **Console** or **Changes** to switch panes. In Changes, tap a file for a unified diff. Use the file or hunk controls to accept or reject changes. Tap **Changes** to get back to the list.
+- In a session, tap **Agent**, **Console**, **Changes**, **Ports** or **Devices** to switch panes. In Changes, tap a file for a unified diff. Use the file or hunk controls to accept or reject changes. Tap **Changes** to get back to the list.
 - If another client is typing, tap **Take control** in the bar below the terminal. Tap the keyboard icon to open the on-screen keyboard. Swipe across the key bar for more keys. **Ctrl** applies to the next key. The **y** and **n** buttons type a letter, and **Enter** submits it when the prompt requires it.
 - Press and hold a word directly in the terminal, adjust the selection, then choose **Copy**. Tap outside the selection to resume scrolling. If output is changing or the browser does not show its copy menu, tap **Clipboard** in the terminal bar. Press and hold the visible output to select and copy text, even while watching. To paste directly from your device, take control and tap **Paste**. Allow clipboard access if prompted. The button pastes text or a PNG screenshot without adding Enter. Line breaks can run commands in a shell.
 - Drag the terminal to scroll back. A wider desktop terminal scales to fit when you watch it from your phone. Tap **Release control** to let an attached desktop take over input and sizing.
 - Tap **Ports** in a session to see what is listening. Open the desktop app to forward a port.
+- Tap **Devices** to try a web app full screen, when the [device simulator](device-simulator.md) is on.
 
 ## Limitations
 

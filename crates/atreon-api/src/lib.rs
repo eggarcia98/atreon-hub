@@ -4,6 +4,8 @@
 //!   token in the `Authorization` header.
 //! - `/api/v1/runs/{id}/terminal`: terminal WebSocket, authenticated by its
 //!   first message (browsers cannot set headers on WebSocket requests).
+//! - `/api/v1/rooms/{id}/devices/stream`: the device simulator's WebSocket,
+//!   authenticated the same way.
 //! - Everything else: the built web UI, if a directory was given.
 //!
 //! The room docs site ([`docs_router`]) is a separate, read-only router
@@ -15,6 +17,7 @@ mod agents;
 mod archive;
 mod auth;
 mod changes;
+mod devices;
 mod docs;
 mod dto;
 mod error;
