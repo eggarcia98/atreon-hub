@@ -599,6 +599,18 @@ pub(crate) struct HandoffPreview {
     pub text: String,
 }
 
+/// The script sheet of one repository of a room.
+#[derive(Serialize)]
+pub(crate) struct RepoScriptsDto {
+    pub repository: atreon_core::RepoId,
+    /// `None` while no agent has reviewed the repository.
+    pub updated_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub scripts: Vec<atreon_findings::Script>,
+    /// Why the stored sheet can't be read.
+    pub error: Option<String>,
+}
+
 #[derive(Serialize)]
 pub(crate) struct FindingDto {
     #[serde(flatten)]

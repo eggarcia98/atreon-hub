@@ -113,6 +113,11 @@ impl Workspace {
             vacant(&self.repository_path(new))?;
             self.check_moves(old, new, &rooms)?;
             self.edit_references(old, new, false)?;
+            // A sheet left by an earlier repository with the new ID. Not in
+            // `finish_edit`: recovery repeats it, after the sheet has moved.
+            if let Err(e) = self.script_sheets().remove(new) {
+                eprintln!("scripts of {new}: {e}");
+            }
         }
         self.store().begin_repository_edit(old, new, origin)?;
         let result = (|| -> Result<(), Error> {
@@ -316,6 +321,10 @@ impl Workspace {
     fn finish_edit(&self, old: &RepoId, new: &RepoId) -> Result<(), Error> {
         if old != new {
             self.edit_references(old, new, true)?;
+            // Never blocks the edit or startup.
+            if let Err(e) = self.script_sheets().rename(old, new) {
+                eprintln!("scripts of {old}: {e}");
+            }
         }
         self.store().cancel_repository_edit()?;
         Ok(())

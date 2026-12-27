@@ -8,6 +8,7 @@ mod plan;
 mod proposal;
 mod repo;
 mod room;
+mod scripts;
 mod serve;
 mod system;
 mod update;
@@ -54,6 +55,10 @@ enum Command {
     /// rooms to open (used by agents in pre-rooms).
     #[command(subcommand)]
     Proposal(proposal::ProposalCommand),
+    /// Record or show the main commands of the room's repositories (used by
+    /// agents).
+    #[command(subcommand)]
+    Scripts(scripts::ScriptsCommand),
     /// Read Azure DevOps work items, link them to a room and post comments
     /// (also used by agents).
     #[command(subcommand)]
@@ -295,6 +300,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Finding(cmd) => finding::run(&config, cmd),
         Command::Plan(args) => plan::run(&config, args),
         Command::Proposal(cmd) => proposal::run(&config, cmd),
+        Command::Scripts(cmd) => scripts::run(&config, cmd),
         Command::Azure(cmd) => azure::run(&config, cmd),
         Command::Update(cmd) => update::run(&config, cmd),
     }

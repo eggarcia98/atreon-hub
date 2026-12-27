@@ -151,6 +151,10 @@ impl From<FilesError> for ApiError {
             FilesError::InvalidProposal(_) => {
                 Self::new(StatusCode::CONFLICT, "invalid_proposal", message)
             }
+            FilesError::InvalidScripts { .. } => {
+                Self::new(StatusCode::CONFLICT, "invalid_scripts", message)
+            }
+            FilesError::ScriptsSavedToday(_) => Self::conflict(message),
             FilesError::Exists(_) => Self::conflict(message),
             FilesError::Io { .. } => Self::internal(message),
         }

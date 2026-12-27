@@ -252,7 +252,7 @@
         <ChangesPanel {room} />
       {:else if root}{@render tree(root, 0)}{/if}
     </div>
-    <CheatSheet />
+    <CheatSheet room={room.id} />
   {/if}
 </aside>
 

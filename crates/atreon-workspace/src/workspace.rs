@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use atreon_core::RoomKind;
 use atreon_core::{OperationKind, RepoId, RepoState, RoomEvent, RoomId, RoomState, WorktreeState};
-use atreon_findings::RoomFiles;
+use atreon_findings::{RoomFiles, ScriptSheets};
 use atreon_instance::{InstanceLock, ManagedRoot};
 use atreon_store::{
     MemberRecord, NewMember, NewRoom, OperationId, RepositoryRecord, RoomRecord, Store,
@@ -14,7 +14,7 @@ use atreon_store::{
 
 use crate::fsops;
 use crate::release::{DeletePlan, DiscardPlan, ReleasePlan, check_worktree};
-use crate::{Git, WorkspaceError, WorktreeEntry};
+use crate::{Git, WorkspaceError, WorktreeEntry, script_fingerprint};
 
 /// Maximum room title length, in characters.
 const MAX_TITLE_CHARS: usize = 200;
@@ -218,6 +218,29 @@ impl Workspace {
         RoomFiles::new(room, self.private_dir(room))
     }
 
+    /// The script sheets of the repositories.
+    pub fn script_sheets(&self) -> ScriptSheets {
+        ScriptSheets::new(self.root.data_dir())
+    }
+
+    /// Which of the room's `repos` are due for a scripts review. A failure is
+    /// reported and counts as not due: it never stops a launch.
+    pub fn scripts_due(&self, room: RoomId, repos: &[RepoId]) -> Vec<RepoId> {
+        let sheets = self.script_sheets();
+        let is_due = |repo: &&RepoId| {
+            sheets
+                .due(repo, || {
+                    script_fingerprint(&self.git, &self.worktree_path(room, repo))
+                        .map_err(WorkspaceError::from)
+                })
+                .unwrap_or_else(|e| {
+                    eprintln!("scripts of {repo}: {e}");
+                    false
+                })
+        };
+        repos.iter().filter(is_due).cloned().collect()
+    }
+
     // ----- repositories ---------------------------------------------------
 
     /// Clones `url` into `repositories/<id>` and verifies the result.
@@ -234,6 +257,10 @@ impl Workspace {
         }
         if fsops::exists(&path)? {
             return Err(WorkspaceError::PathExists(path));
+        }
+        // A sheet left by an earlier repository with this ID.
+        if let Err(e) = self.script_sheets().remove(&id) {
+            eprintln!("scripts of {id}: {e}");
         }
         let op = self.store.begin_clone(&id, url, is_frontend)?;
         let result = self
@@ -316,6 +343,10 @@ impl Workspace {
                 return Err(WorkspaceError::PathExists(path));
             }
             std::fs::remove_dir_all(&path).map_err(|e| WorkspaceError::io(&path, e))?;
+        }
+        // The repository is gone either way; cloning the ID again retries.
+        if let Err(e) = self.script_sheets().remove(id) {
+            eprintln!("scripts of {id}: {e}");
         }
         Ok(())
     }
