@@ -49,7 +49,9 @@ For OpenCode, which cannot be granted other folders, you can instead describe th
 
 With *Atreon instructions* on (the default), Claude Code and Codex receive a short note at launch. It covers the room's repositories, how to keep the room plan, and how to record a finding. It also asks them to keep development servers on loopback, tell you which port to forward and omit `Co-Authored-By` trailers from commits. OpenCode learns about the plan through the `atreon-plan` skill.
 
-You can also ask an agent directly. The explorer's *Ask the agent* sheet has ready-made requests to copy, such as "update the room plan" or "record a finding".
+**Scripts.** Agents also record each repository's main commands, usually run, dev and tests, for the **Scripts** tab. The sheet belongs to the repository, so every room sees it. The hub asks for a review only when there is no sheet, or when it is from an earlier day and a file that defines scripts (`package.json`, `Cargo.toml`, `Makefile` and similar) has changed. Changes count once staged or committed, and days follow the server's time zone. Claude Code and Codex get this request at launch, only when a review is due, and only with *Atreon instructions* on. OpenCode checks with `atreon scripts status`.
+
+You can also ask an agent directly. The explorer's *Ask the agent* tab has ready-made requests to copy, such as "update the room plan", "record a finding" or review the scripts.
 
 ## Skills
 

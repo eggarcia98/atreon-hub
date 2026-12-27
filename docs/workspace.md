@@ -92,6 +92,13 @@ The explorer panel shows the room's folder. Files you open there appear as tabs 
 
 To create something, click a folder in a worktree and choose **New file** or **New folder**. With no folder selected, Explorer uses the first worktree. Enter a name and click **Create**. New files open in an editor tab.
 
+Below the tree and the changes, two tabs:
+
+- **Ask the agent:** ready-made requests; click one to copy it.
+- **Scripts:** the main commands of each of the room's repositories, with the logo of the engine each works on, or its name when it has no logo. Click one to copy it. Run it from the repository's folder.
+
+Agents record the scripts (see [What Atreon tells the agent](agents.md#what-atreon-tells-the-agent)), so a new repository has none until an agent starts work in a room.
+
 The **Files** page is a full file browser of the rooms and the agents' configuration folders. In it you can:
 
 - edit text files;

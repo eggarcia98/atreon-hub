@@ -12,7 +12,7 @@ One binary, `atreon`. Its `serve` command runs everything in one process: the HT
 | `crates/atreon-instance` | Instance config, root validation, instance lock |
 | `crates/atreon-store` | SQLite schema, migrations, operation journal, backup |
 | `crates/atreon-workspace` | Clones, room worktrees, release and delete checks, startup reconciliation |
-| `crates/atreon-findings` | Finding files, `plan.json` and the handoff generated from it |
+| `crates/atreon-findings` | Finding files, `plan.json`, the handoff generated from it and repository script sheets |
 | `crates/atreon-runtime` | Supervisor: PTYs, process groups, `vt100` screen state, control lease, output logs |
 | `crates/atreon-adapters` | Launch rules per agent: argument vectors, anchor, extra directories, native session IDs, tested versions |
 | `crates/atreon-azure` | Azure DevOps Boards client |
@@ -34,6 +34,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 ```text
 <managed-root>/
   data/manager.db                 # catalog, rooms, sessions, runs, operation journal
+  data/scripts/<repo-id>.json     # main commands of a repository (0600), shared by all rooms
   data/integrations/*.json        # integration settings (0600)
   data/device-simulator/          # Chrome's temporary profile, wiped at start and stop
   data/settings.json              # settings changed in the UI (0600)
@@ -66,7 +67,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
   4. Verify every worktree, then mark the room `ready`.
 
   An existing branch or path stops the room; nothing is forced or reused. A failure leaves `provision_failed`, which can be retried.
-- **Repository edits** journal the previous and next IDs before moving linked checkouts with Git. The manager renames the base checkout, repairs the links, then commits the catalog and dependent keys atomically. While the old ID is still in the catalog, startup reverses interrupted moves. After commit it completes structured plan, proposal and finding references under the new ID. The parent room folder stays fixed.
+- **Repository edits** journal the previous and next IDs before moving linked checkouts with Git. The manager renames the base checkout, repairs the links, then commits the catalog and dependent keys atomically. While the old ID is still in the catalog, startup reverses interrupted moves. After commit it completes structured plan, proposal and finding references under the new ID, and renames the script sheet. The parent room folder stays fixed.
 - **Release** removes worktrees with `git worktree remove`, never `--force`. It is blocked by any of:
   - an active run or console;
   - a lock or an unregistered path;
@@ -78,6 +79,18 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 - **Delete** runs release first, then removes the room folder and its records. Branches, base checkouts and the agents' own history are always kept.
 - **Pre-rooms** (`rooms.pre_room`) provision with `git worktree add --detach <path> <commit>` and record no branch. They refuse close, reopen, release, delete, plan writes and findings. The agent writes `.atreon/proposal.json` through `atreon proposal`, under a lock with an atomic write; an invalid file is reported, never replaced. The docs site skips pre-rooms.
 - **Discard** is the one owner-approved forced removal, for pre-rooms only. It journals a release, runs `git worktree remove --force`, then removes the folder and records. Changes, commits outside a branch and operations in progress do not block it; they are listed before the user confirms. A lock, an unregistered path, an unexpected entry or a running session (unless asked to stop it) still blocks it. Branches and base checkouts are kept.
+
+## Script sheets
+
+Agents write `data/scripts/<repo-id>.json` with `atreon scripts save`, under `data/scripts/.lock` with an atomic write. The commands are shown to the operator and never run. An unreadable sheet is reported, never replaced. Removing a repository deletes its sheet.
+
+The manager decides when a review is due; no model does:
+
+1. With no sheet, it is due.
+2. A sheet that can't be read, or saved today or later by the server's date, is not. A second save that day is refused.
+3. Otherwise it is due when the fingerprint of the tracked files that define scripts differs. It is taken from the blob IDs in the worktree's index (`git ls-files -s`), so no file is read.
+
+At launch, only Claude Code and Codex with Atreon instructions, outside pre-rooms, are asked, about the anchor or, with room scope, every repository. A failure there counts as not due and never stops the launch.
 
 ## Runs
 

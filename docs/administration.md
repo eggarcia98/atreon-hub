@@ -94,7 +94,7 @@ Database changes are applied on start, and open browser windows load the new UI 
 atreon --config ~/.config/atreon/prod.toml backup
 ```
 
-This saves a consistent copy of the database and the configuration while the server runs. Back up the data folder's `repositories/` and `rooms/` with your usual file backup.
+This saves a consistent copy of the database and the configuration while the server runs. Back up the data folder's `repositories/` and `rooms/` with your usual file backup. The repositories' script sheets (`data/scripts/`) are left out; agents write them again.
 
 ## Uninstall
 
