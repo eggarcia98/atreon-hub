@@ -77,6 +77,23 @@ pub(crate) fn create_atomic(path: &Path, contents: &[u8]) -> Result<(), FilesErr
     }
 }
 
+/// An exclusive lock on the file `path`, created if missing (mode 0600) and
+/// released when the returned file is dropped.
+pub(crate) fn lock(path: &Path) -> Result<File, FilesError> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        // Never reached through a link.
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+        .map_err(|e| FilesError::io(path, e))?;
+    file.lock().map_err(|e| FilesError::io(path, e))?;
+    Ok(file)
+}
+
 /// Outcome of [`read_bounded`].
 pub(crate) enum ReadOutcome {
     Text(String),

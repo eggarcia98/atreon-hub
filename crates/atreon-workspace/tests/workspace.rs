@@ -1515,3 +1515,187 @@ fn repository_edit_updates_unrelated_pre_room_proposals_on_save_and_recovery() {
     );
     assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
 }
+
+// ----- script sheets ---------------------------------------------------------
+
+fn save_sheet(f: &mut Fixture, name: &str) {
+    let script = atreon_findings::Script {
+        command: "make run".into(),
+        engine: "make".into(),
+        description: "Run it".into(),
+    };
+    f.ws()
+        .script_sheets()
+        .save(
+            &repo(name),
+            vec![script],
+            "0123456789abcdef".into(),
+            "agent",
+        )
+        .unwrap();
+}
+
+fn has_sheet(f: &mut Fixture, name: &str) -> bool {
+    f.ws().script_sheets().read(&repo(name)).unwrap().is_some()
+}
+
+#[test]
+fn script_fingerprint_follows_the_tracked_script_files() {
+    let mut f = Fixture::new();
+    f.add_repo("app");
+    let room = f
+        .ws()
+        .create_room("Scripts", &[member("app", "origin/main")])
+        .unwrap()
+        .id;
+    let tree = f.wt(room, "app");
+    let git_program = atreon_workspace::Git::discover().unwrap();
+    let print = || atreon_workspace::script_fingerprint(&git_program, &tree).unwrap();
+
+    let empty = print();
+    fs::write(tree.join("README.md"), "changed").unwrap();
+    fs::write(tree.join("main.rs"), "fn main() {}").unwrap();
+    git(&tree, &["add", "."]);
+    assert_eq!(print(), empty, "unrelated files");
+
+    fs::create_dir_all(tree.join("apps/web")).unwrap();
+    fs::write(tree.join("apps/web/package.json"), "{}").unwrap();
+    assert_eq!(print(), empty, "not yet tracked");
+    git(&tree, &["add", "."]);
+    let nested = print();
+    assert_ne!(nested, empty);
+    assert_eq!(nested.len(), 16);
+
+    // A link is listed by its target's name; the target is never read.
+    let outside = f.tmp.path().join("outside");
+    fs::write(&outside, "a").unwrap();
+    std::os::unix::fs::symlink(&outside, tree.join("Makefile")).unwrap();
+    git(&tree, &["add", "Makefile"]);
+    let linked = print();
+    assert_ne!(linked, nested);
+    fs::write(&outside, "b").unwrap();
+    assert_eq!(print(), linked);
+
+    git(&tree, &["commit", "-q", "-m", "scripts"]);
+    git(&tree, &["checkout", "-q", "--detach"]);
+    assert_eq!(print(), linked, "a detached worktree");
+}
+
+#[test]
+fn scripts_due_is_false_when_git_fails() {
+    let mut f = Fixture::new();
+    f.add_repo("app");
+    let room = f
+        .ws()
+        .create_room("Due", &[member("app", "origin/main")])
+        .unwrap()
+        .id;
+    let app = repo("app");
+    assert_eq!(
+        f.ws().scripts_due(room, std::slice::from_ref(&app)),
+        std::slice::from_ref(&app)
+    );
+    save_sheet(&mut f, "app");
+    assert!(
+        f.ws()
+            .scripts_due(room, std::slice::from_ref(&app))
+            .is_empty()
+    );
+
+    // From an earlier day, with no worktree for Git to list.
+    let file = f.tmp.path().join("root/data/scripts/app.json");
+    let sheet = f.ws().script_sheets().read(&app).unwrap().unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &file,
+        text.replace(&sheet.updated_at, "2026-01-01T00:00:00Z"),
+    )
+    .unwrap();
+    fs::remove_dir_all(f.wt(room, "app")).unwrap();
+    assert!(f.ws().scripts_due(room, &[app]).is_empty());
+}
+
+#[test]
+fn script_sheets_follow_renames_and_start_clean_after_removal() {
+    let mut f = Fixture::new();
+    f.add_repo("app");
+    save_sheet(&mut f, "app");
+    f.ws()
+        .edit_repository(&repo("app"), &repo("client"), None, None)
+        .unwrap();
+    assert!(!has_sheet(&mut f, "app"));
+    assert!(has_sheet(&mut f, "client"));
+
+    // A restart after the catalog commit repeats the rename; here the sheet
+    // had not moved yet.
+    let dir = f.tmp.path().join("root/data/scripts");
+    fs::rename(dir.join("client.json"), dir.join("app.json")).unwrap();
+    f.ws()
+        .store()
+        .begin_repository_edit(&repo("app"), &repo("client"), false)
+        .unwrap();
+    f.restart();
+    f.ws().reconcile().unwrap();
+    assert!(!has_sheet(&mut f, "app"));
+    assert!(has_sheet(&mut f, "client"));
+    // Recovering again keeps the moved sheet.
+    f.ws()
+        .store()
+        .begin_repository_edit(&repo("app"), &repo("client"), false)
+        .unwrap();
+    f.restart();
+    f.ws().reconcile().unwrap();
+    assert!(has_sheet(&mut f, "client"));
+
+    f.ws().remove_repository(&repo("client")).unwrap();
+    assert!(!has_sheet(&mut f, "client"));
+    // A leftover, for example from a restored folder.
+    save_sheet(&mut f, "client");
+    f.add_repo("client");
+    assert!(!has_sheet(&mut f, "client"));
+}
+
+#[test]
+fn a_leftover_sheet_does_not_attach_to_a_renamed_repository() {
+    let mut f = Fixture::new();
+    f.add_repo("app");
+    save_sheet(&mut f, "client");
+    // A refused edit leaves it alone.
+    assert!(
+        f.ws()
+            .edit_repository(&repo("app"), &repo("client"), Some("origin/missing"), None)
+            .is_err()
+    );
+    assert!(has_sheet(&mut f, "client"));
+    f.ws()
+        .edit_repository(&repo("app"), &repo("client"), None, None)
+        .unwrap();
+    assert!(!has_sheet(&mut f, "client"));
+}
+
+#[test]
+fn a_broken_scripts_folder_never_blocks_clones_edits_or_startup() {
+    let mut f = Fixture::new();
+    let dir = f.tmp.path().join("root/data/scripts");
+    let elsewhere = f.tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+
+    f.add_repo("app");
+    f.ws()
+        .edit_repository(&repo("app"), &repo("client"), None, None)
+        .unwrap();
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
+
+    // Recovery after the catalog commit, with a file in the folder's place.
+    fs::remove_file(&dir).unwrap();
+    fs::write(&dir, "not a folder").unwrap();
+    f.ws()
+        .store()
+        .begin_repository_edit(&repo("app"), &repo("client"), false)
+        .unwrap();
+    f.restart();
+    f.ws().reconcile().unwrap();
+    assert!(f.ws().store().pending_repository_edit().unwrap().is_none());
+    f.ws().remove_repository(&repo("client")).unwrap();
+}

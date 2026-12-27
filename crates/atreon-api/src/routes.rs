@@ -24,7 +24,7 @@ use crate::dto::{
 use crate::state::{AgentCli, StateInner};
 use crate::{
     ApiError, AppState, agents, auth, changes, devices, files, findings, integrations, pastes,
-    ports, settings, terminal, update,
+    ports, scripts, settings, terminal, update,
 };
 
 /// Room for a [`files::MAX_FILE_BYTES`] file escaped in JSON.
@@ -68,6 +68,7 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/rooms/{id}/runs", get(list_runs).post(launch))
         .route("/rooms/{id}/sessions", get(list_sessions))
         .route("/rooms/{id}/ports", get(room_ports))
+        .route("/rooms/{id}/scripts", get(scripts::list))
         .route("/rooms/{id}/changes", get(changes::list))
         .route("/rooms/{id}/changes/original", get(changes::original))
         .route("/rooms/{id}/changes/accept", post(changes::accept))
@@ -917,11 +918,23 @@ fn launch_blocking(
             atreon_findings::pre_room_instructions(&cli.program, &record.dir, &members),
         ),
         Some(cli) if body.agent_instructions => {
+            // Only these tools get the text, so only for them is it worth
+            // asking Git whether the scripts need a review.
+            let reads_instructions = matches!(
+                body.tool.as_str(),
+                atreon_adapters::CLAUDE_CODE | atreon_adapters::CODEX
+            );
+            let scripts_due = match scope {
+                _ if !reads_instructions => Vec::new(),
+                SessionScope::Anchor => ws.scripts_due(room, std::slice::from_ref(&anchor)),
+                SessionScope::Room => ws.scripts_due(room, &members),
+            };
             // Azure DevOps is taught by the global `atreon-azure` skill.
             Some(atreon_findings::agent_instructions(
                 &cli.program,
                 &record.dir,
                 &members,
+                &scripts_due,
             ))
         }
         _ => None,
