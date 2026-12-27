@@ -1,5 +1,6 @@
 //! Room-private documents under `rooms/<room folder>/.atreon/`: finding
-//! files and `plan.json`, and the handoff generated from the plan.
+//! files and `plan.json`, and the handoff generated from the plan. Also the
+//! script sheets of repositories under `data/scripts/`, shared by all rooms.
 //!
 //! Files are the canonical record (there is no copy in SQLite). Every
 //! write is atomic and owner-only; files that fail validation, for example
@@ -11,6 +12,7 @@ mod fsx;
 mod handoff;
 mod plan;
 mod proposal;
+mod scripts;
 mod text;
 
 use std::io;
@@ -33,6 +35,7 @@ pub use plan::{
 pub use proposal::{
     MAX_PROPOSED_ROOMS, PROPOSAL_VERSION, Proposal, ProposalOp, ProposedRepo, ProposedRoom, Verdict,
 };
+pub use scripts::{MAX_SCRIPTS, Script, ScriptSheet, ScriptSheets};
 
 /// Largest finding file read, in bytes.
 const MAX_FINDING_BYTES: u64 = 256 * 1024;
@@ -62,6 +65,13 @@ pub enum FilesError {
     InvalidPlan(String),
     #[error("proposal.json is invalid: {0}")]
     InvalidProposal(String),
+    #[error("script sheet {file} is invalid: {error}")]
+    InvalidScripts { file: String, error: String },
+    #[error(
+        "the scripts of {0} were already updated today; do not retry, they can be updated \
+         from tomorrow (server date)"
+    )]
+    ScriptsSavedToday(RepoId),
 }
 
 impl FilesError {
@@ -127,20 +137,7 @@ impl RoomFiles {
     /// An exclusive lock on `.atreon/<name>`, released when the file is
     /// dropped.
     fn lock(&self, name: &str) -> Result<std::fs::File, FilesError> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let path = self.dir.join(name);
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            // Never reached through a link.
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(&path)
-            .map_err(|e| FilesError::io(&path, e))?;
-        file.lock().map_err(|e| FilesError::io(&path, e))?;
-        Ok(file)
+        fsx::lock(&self.dir.join(name))
     }
 
     /// Keeps `path` under a new name in `.atreon/`
@@ -626,9 +623,46 @@ pub fn plan_rules(program: &Path) -> String {
     )
 }
 
-/// The body of the `atreon-plan` skill.
+/// How an agent records the scripts of `repositories`, whose review is due.
+/// `check_status` adds the step that asks `scripts status` first, for the
+/// session instructions; the output of that command leaves it out.
+pub fn scripts_rules(program: &Path, repositories: &[RepoId], check_status: bool) -> String {
+    let p = program.display();
+    let status = if check_status {
+        format!(
+            "First run `{p} scripts status` inside the repository and skip it if no review is \
+             due. "
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "Scripts review due for: {repos}. At the start, alongside the room plan, record the \
+         main scripts of each of these repositories, and of no other. {status}Read only the \
+         files that define scripts (package.json, Cargo.toml, Makefile and similar). Choose the \
+         top 3, usually run, dev and tests; add more, up to {MAX_SCRIPTS}, only when clearly \
+         useful. Save them all in one command: `{p} scripts save --script \"<command>\" \
+         \"<engine>\" \"<description>\" [--script ...]...`. The command is what the operator \
+         types from the repository root, such as `pnpm run dev`, never the definition behind \
+         it. The engine is the framework or runtime it works on, such as nextjs, fastify or \
+         rust. The description has at most 4 words, in the operator's language. Use `--none` \
+         if the repository has no scripts. A repository can be saved once a day: never retry \
+         after \"already updated today\".",
+        repos = join(repositories),
+    )
+}
+
+/// The body of the `atreon-plan` skill. The line about scripts is here and
+/// not in [`plan_rules`], which also goes into session instructions.
 pub fn plan_skill_body(program: &Path) -> String {
-    format!("# Room plan in Atreon Hub\n\n{}\n", plan_rules(program))
+    format!(
+        "# Room plan in Atreon Hub\n\n{rules}\n\n\
+         OpenCode only (`ATREON_TOOL` is `opencode`): at the start, also run \
+         `{p} scripts status` once and follow what it prints. Other agents get this in their \
+         session instructions when it is due.\n",
+        rules = plan_rules(program),
+        p = program.display(),
+    )
 }
 
 /// Text appended to an agent's system prompt so it knows the room, the
@@ -636,8 +670,15 @@ pub fn plan_skill_body(program: &Path) -> String {
 /// `program` is the absolute path of the `atreon` binary; the instance
 /// config reaches the agent through `ATREON_CONFIG`.
 /// `room_dir` is the room's folder name under `<root>/rooms`.
-pub fn agent_instructions(program: &Path, room_dir: &str, repositories: &[RepoId]) -> String {
-    format!(
+/// `scripts_due` are the repositories whose scripts review is due; with none,
+/// nothing about scripts is added.
+pub fn agent_instructions(
+    program: &Path,
+    room_dir: &str,
+    repositories: &[RepoId],
+    scripts_due: &[RepoId],
+) -> String {
+    let mut text = format!(
         "This session runs inside Atreon Hub, {room_dir}, with repositories: {repos}.\n\
          \n\
          Keep development servers on loopback (127.0.0.1) by default. Tell the operator the \
@@ -661,7 +702,12 @@ pub fn agent_instructions(program: &Path, room_dir: &str, repositories: &[RepoId
         repos = join(repositories),
         plan = plan_rules(program),
         program = program.display(),
-    )
+    );
+    if !scripts_due.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(&scripts_rules(program, scripts_due, true));
+    }
+    text
 }
 
 #[cfg(test)]
@@ -832,6 +878,7 @@ mod tests {
             Path::new("/home/svc/.local/bin/atreon"),
             "fix-login",
             &[repo("frontend"), repo("backend")],
+            &[],
         );
         assert!(text.contains("fix-login, with repositories: frontend, backend"));
         assert!(text.contains("loopback (127.0.0.1)"));
@@ -841,5 +888,25 @@ mod tests {
         assert!(text.contains("Run `/home/svc/.local/bin/atreon plan show`"));
         assert!(text.contains("plan next --step"));
         assert!(!text.contains("handoff show"));
+    }
+
+    #[test]
+    fn scripts_text_appears_only_when_a_review_is_due() {
+        let program = Path::new("/opt/atreon/bin/atreon");
+        let members = [repo("frontend"), repo("backend")];
+        let without = agent_instructions(program, "fix-login", &members, &[]);
+        assert!(!without.contains("scripts"), "{without}");
+
+        let with = agent_instructions(program, "fix-login", &members, &members[1..]);
+        assert!(with.starts_with(&without));
+        assert!(with.ends_with(&scripts_rules(program, &members[1..], true)));
+        assert!(with.contains("Scripts review due for: backend."), "{with}");
+        assert!(with.contains("/opt/atreon/bin/atreon scripts status"));
+        assert!(with.contains("/opt/atreon/bin/atreon scripts save --script \"<command>\""));
+        assert!(!scripts_rules(program, &members, false).contains("scripts status"));
+
+        assert!(!plan_rules(program).contains("scripts status"));
+        let skill = plan_skill_body(program);
+        assert_eq!(skill.matches("scripts status").count(), 1, "{skill}");
     }
 }

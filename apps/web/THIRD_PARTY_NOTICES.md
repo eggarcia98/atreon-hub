@@ -1,8 +1,8 @@
 # Third-party notices
 
-The web UI shows each agent's logo to identify the tool. The logos are trademarks of their respective owners and are used only for identification.
+The web UI shows the logos of agents, and of the engines scripts work on, to identify them. The logos are trademarks of their respective owners and are used only for identification.
 
-## Simple Icons (Claude and OpenCode logos)
+## Simple Icons (Claude, OpenCode and engine logos)
 
 Source: https://github.com/simple-icons/simple-icons. License: CC0 1.0 Universal.
 

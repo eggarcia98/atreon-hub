@@ -178,6 +178,24 @@ export type Original =
   | { kind: 'binary'; size: number }
   | { kind: 'too_large'; size: number };
 
+export interface RepoScript {
+  command: string;
+  /** The framework or runtime it works on, such as `nextjs`. */
+  engine: string;
+  description: string;
+}
+
+/** The script sheet of one repository of a room, written by agents. */
+export interface RepoScripts {
+  repository: string;
+  /** `null` while no agent has reviewed the repository. */
+  updated_at: string | null;
+  updated_by: string | null;
+  scripts: RepoScript[];
+  /** Why the stored sheet can't be read. */
+  error: string | null;
+}
+
 /** A TCP port a room's process listens on, on the server. */
 export type RoomPort = {
   port: number;
@@ -705,6 +723,7 @@ export const api = {
   runs: (room: number) => request<Run[]>('GET', `/rooms/${room}/runs`),
   sessions: (room: number) => request<Session[]>('GET', `/rooms/${room}/sessions`),
   ports: (room: number) => request<RoomPort[]>('GET', `/rooms/${room}/ports`),
+  scripts: (room: number) => request<RepoScripts[]>('GET', `/rooms/${room}/scripts`),
   changes: (room: number) => request<RepoChanges[]>('GET', `/rooms/${room}/changes`),
   changeOriginal: (room: number, repo: string, path: string, scope: ChangeScope) =>
     request<Original>(

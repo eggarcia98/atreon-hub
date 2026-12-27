@@ -28,6 +28,7 @@ mod integrations;
 mod pastes;
 mod ports;
 mod routes;
+mod scripts;
 mod sessions;
 mod settings;
 mod state;

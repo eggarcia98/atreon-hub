@@ -2,7 +2,7 @@
 
 The `atreon` command runs the server, manages instances, and does from a terminal what the web UI does. Run `atreon <command> --help` for every option.
 
-Most commands need the instance's configuration file. Pass it with `--config <path>`, or set `ATREON_CONFIG`. Agents launched by the hub already have `ATREON_CONFIG` set, so they can run `atreon finding`, `atreon plan`, `atreon proposal` and `atreon azure` directly. These commands find the room from the current directory; from anywhere else, pass `--room <id>`.
+Most commands need the instance's configuration file. Pass it with `--config <path>`, or set `ATREON_CONFIG`. Agents launched by the hub already have `ATREON_CONFIG` set, so they can run `atreon finding`, `atreon plan`, `atreon proposal`, `atreon scripts` and `atreon azure` directly. These commands find the room from the current directory; from anywhere else, pass `--room <id>` (`atreon scripts` only runs inside a room worktree).
 
 | Command | What it does |
 |---|---|
@@ -15,6 +15,8 @@ Most commands need the instance's configuration file. Pass it with `--config <pa
 | `atreon finding add \| list` | Record or list a room's findings |
 | `atreon finding list --all-rooms [--repo <id>]... [--status <status>]... [--long]` | Findings of every room, by default for the current room's repositories and open or acknowledged ones |
 | `atreon plan show \| overview \| add \| set \| check \| question \| answer \| source \| section \| log \| next` | Read and update the room plan ([Room docs](room-docs.md)) |
+| `atreon scripts save [--repo <repo>] --script "<command>" "<engine>" "<description>"... \| --none` | Record a repository's main commands, once a day; the description has at most 4 words |
+| `atreon scripts status \| show` | Whether the current repository is due for a review; the recorded scripts of the room |
 | `atreon azure item \| comments \| link \| unlink \| show \| refresh \| comment` | Azure DevOps work items ([Azure DevOps](azure-devops.md)) |
 | `atreon instance init \| check \| token \| active-runs` | Create, validate and inspect an instance |
 | `atreon serve` | Run the server (systemd does this for installed instances) |

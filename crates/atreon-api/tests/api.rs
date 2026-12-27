@@ -1780,6 +1780,7 @@ async fn pre_rooms_are_detached_hidden_from_docs_and_discarded_with_their_change
     );
     assert!(screen.contains("finding list --all-rooms"), "{screen}");
     assert!(!screen.contains("plan show"), "{screen}");
+    assert!(!screen.contains("Scripts review due"), "{screen}");
 
     // Untracked work, a running agent and a console do not block: they
     // are listed and stopped first.
@@ -2235,6 +2236,136 @@ async fn installing_an_available_agent_is_refused() {
     assert_eq!(body["error"]["code"], "already_installed");
     assert_eq!(server.get("/tools/codex/install").await.0, 404);
     assert_eq!(server.post("/tools/shell/install", size).await.0, 404);
+}
+
+/// The screen of a new Claude Code session in the `frontend` anchor, stopped
+/// again.
+async fn instructions(server: &Server, room: u64, scope: &str, key: &str) -> String {
+    let run = launch_body(
+        server,
+        room,
+        json!({"tool": "claude-code", "anchor": "frontend", "scope": scope,
+               "idempotency_key": key, "rows": 200, "cols": 250, "agent_instructions": true}),
+    )
+    .await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let screen = output_until(server, &run_id, "AIMCONFIG:/etc/aim/dev.toml|").await;
+    server
+        .post(&format!("/runs/{run_id}/stop"), json!({}))
+        .await;
+    screen
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scripts_are_listed_and_reviewed_only_when_due() {
+    let server = start().await;
+    server.ready_room().await;
+    let url = server.origin.to_str().unwrap();
+    let (s, _) = server
+        .post("/repositories", json!({"id": "backend", "url": url}))
+        .await;
+    assert_eq!(s, 201);
+    let (s, multi) = server
+        .post(
+            "/rooms",
+            json!({"title": "Both", "repositories": [
+                {"repo_id": "frontend", "base_ref": "origin/main"},
+                {"repo_id": "backend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    assert_eq!(s, 201, "{multi}");
+    let room = multi["id"].as_u64().unwrap();
+    let path = format!("/rooms/{room}/scripts");
+
+    let (s, rows) = server.get(&path).await;
+    assert_eq!(s, 200, "{rows}");
+    assert_eq!(
+        rows,
+        json!([
+            {"repository": "frontend", "updated_at": null, "updated_by": null,
+             "scripts": [], "error": null},
+            {"repository": "backend", "updated_at": null, "updated_by": null,
+             "scripts": [], "error": null},
+        ])
+    );
+    assert_eq!(server.get("/rooms/99/scripts").await.0, 404);
+
+    // No sheet: the anchor's scope names the anchor only.
+    let screen = instructions(&server, room, "anchor", "s1").await;
+    assert!(
+        screen.contains("Scripts review due for: frontend."),
+        "{screen}"
+    );
+    let screen = instructions(&server, room, "room", "s2").await;
+    assert!(
+        screen.contains("Scripts review due for: frontend, backend."),
+        "{screen}"
+    );
+
+    // Saved today: nothing about scripts.
+    let data = server.tmp.path().join("root/data");
+    let sheets = atreon_findings::ScriptSheets::new(data.clone());
+    for name in ["frontend", "backend"] {
+        sheets
+            .save(
+                &atreon_core::RepoId::new(name).unwrap(),
+                vec![atreon_findings::Script {
+                    command: "make run".into(),
+                    engine: "make".into(),
+                    description: "Run it".into(),
+                }],
+                "0000000000000000".into(),
+                "agent:codex",
+            )
+            .unwrap();
+    }
+    let screen = instructions(&server, room, "room", "s3").await;
+    assert!(!screen.contains("Scripts review"), "{screen}");
+    assert!(!screen.contains("scripts save"), "{screen}");
+    let (_, rows) = server.get(&path).await;
+    assert_eq!(rows[0]["updated_by"], "agent:codex", "{rows}");
+    assert_eq!(
+        rows[0]["scripts"],
+        json!([{"command": "make run", "engine": "make", "description": "Run it"}])
+    );
+
+    // From an earlier day: due only for the repository whose files changed.
+    let (_, dto) = server.get(&format!("/rooms/{room}")).await;
+    let git_program = atreon_workspace::Git::discover().unwrap();
+    for member in dto["members"].as_array().unwrap() {
+        let worktree = PathBuf::from(member["path"].as_str().unwrap());
+        let file = data.join(format!(
+            "scripts/{}.json",
+            member["repo_id"].as_str().unwrap()
+        ));
+        let mut sheet: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        sheet["updated_at"] = json!("2026-01-01T00:00:00Z");
+        sheet["fingerprint"] =
+            json!(atreon_workspace::script_fingerprint(&git_program, &worktree).unwrap());
+        fs::write(&file, sheet.to_string()).unwrap();
+    }
+    let screen = instructions(&server, room, "room", "s4").await;
+    assert!(!screen.contains("Scripts review"), "{screen}");
+
+    let backend = PathBuf::from(dto["members"][1]["path"].as_str().unwrap());
+    fs::write(backend.join("Makefile"), "run:\n").unwrap();
+    git(&backend, &["add", "Makefile"]);
+    let screen = instructions(&server, room, "room", "s5").await;
+    assert!(
+        screen.contains("Scripts review due for: backend."),
+        "{screen}"
+    );
+
+    // An unreadable sheet is shown as such and never due.
+    fs::write(data.join("scripts/backend.json"), "{oops").unwrap();
+    let screen = instructions(&server, room, "room", "s6").await;
+    assert!(!screen.contains("Scripts review"), "{screen}");
+    let (s, rows) = server.get(&path).await;
+    assert_eq!(s, 200);
+    assert!(
+        rows[1]["error"].as_str().unwrap().contains("is invalid"),
+        "{rows}"
+    );
 }
 
 fn names(list: &Value) -> Vec<&str> {
