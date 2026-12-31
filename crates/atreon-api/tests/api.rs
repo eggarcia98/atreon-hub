@@ -26,6 +26,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 struct Server {
     tmp: TempDir,
+    tools: Tools,
     addr: SocketAddr,
     /// The room docs site.
     docs: SocketAddr,
@@ -232,7 +233,7 @@ async fn start_with(browser: Fake) -> Server {
             dirty: false,
             update: atreon_api::UpdateChannel::Unavailable("not in tests".into()),
         },
-        tools,
+        tools.clone(),
     );
     atreon_api::spawn_session_linker(state.clone());
 
@@ -255,6 +256,7 @@ async fn start_with(browser: Fake) -> Server {
         },
     ));
     Server {
+        tools,
         tmp,
         addr,
         docs,
@@ -436,6 +438,128 @@ async fn api_requires_the_instance_token() {
         .await
         .unwrap();
     assert_eq!(r.status().as_u16(), 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn instructions_round_trip_independently_and_restore_defaults() {
+    let server = start().await;
+    let (_, settings) = server.get("/settings").await;
+    let default = settings["default_instructions"].as_str().unwrap();
+    assert!(default.contains("{atreon} plan show"));
+    assert!(default.contains("{atreon} finding add"));
+    assert!(settings["agent_instructions"].is_null());
+    let path = "/settings/instructions";
+    let custom = "Review {room} in {repositories}.\nUse {atreon}.";
+    let (status, saved) = server
+        .put(path, json!({"agent_instructions": custom}))
+        .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["agent_instructions"], custom);
+    let (status, updated) = server
+        .put("/settings", json!({"show_sessions": false}))
+        .await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["agent_instructions"], custom);
+    for invalid in ["  \n".into(), "x\0y".into(), "é".repeat(6145)] {
+        let (status, body) = server
+            .put(path, json!({"agent_instructions": invalid}))
+            .await;
+        assert_eq!(status, 422, "{body}");
+    }
+    let (_, settings) = server.get("/settings").await;
+    assert_eq!(settings["agent_instructions"], custom);
+    let (status, restored) = server
+        .put(path, json!({"agent_instructions": default}))
+        .await;
+    assert_eq!(status, 200, "{restored}");
+    assert!(restored["agent_instructions"].is_null());
+    assert_eq!(restored["show_sessions"], false);
+    assert_eq!(restored["default_instructions"], default);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_skill_updates_both_copies_and_survives_startup() {
+    let server = start().await;
+    let path = "/settings/instructions";
+    let (_, settings) = server.get("/settings").await;
+    let default = settings["default_plan_skill"].as_str().unwrap();
+    assert!(default.contains("`{atreon} scripts show`"));
+    assert!(default.contains("`{atreon} scripts status`"));
+    assert!(default.contains("## Findings"));
+    assert!(!default.contains("{room}"));
+    assert!(!default.contains("{repositories}"));
+    assert!(settings["plan_skill"].is_null());
+    let launch = "Launch {room}";
+    server
+        .put(path, json!({"agent_instructions": launch}))
+        .await;
+    let custom = "Read {atreon} plan show. Keep {room} literal.";
+    let (status, saved) = server.put(path, json!({"plan_skill": custom})).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["agent_instructions"], launch);
+    assert_eq!(saved["plan_skill"], custom);
+    let copies = [".claude", ".agents"].map(|folder| {
+        server
+            .tools
+            .home
+            .join(folder)
+            .join("skills/atreon-plan/SKILL.md")
+    });
+    for file in &copies {
+        let body = fs::read_to_string(file).unwrap();
+        assert!(body.contains("Read /opt/aim/bin/atreon plan show. Keep {room} literal."));
+        assert!(!body.contains("scripts status"));
+        assert!(!body.contains("finding add --type"));
+    }
+    let (_, updated) = server
+        .put("/settings", json!({"show_sessions": false}))
+        .await;
+    assert_eq!(updated["plan_skill"], custom);
+    let mut tools = server.tools.clone();
+    tools.agent_cli.as_mut().unwrap().program = "/new/bin/atreon".into();
+    let dirs = atreon_api::sync_plan_skill(&tools, &server.tmp.path().join("root/data")).unwrap();
+    assert_eq!(dirs.len(), 2);
+    for file in &copies {
+        assert!(
+            fs::read_to_string(file)
+                .unwrap()
+                .contains("Read /new/bin/atreon plan show.")
+        );
+    }
+    let (status, restored) = server.put(path, json!({"plan_skill": default})).await;
+    assert_eq!(status, 200, "{restored}");
+    assert!(restored["plan_skill"].is_null());
+    assert_eq!(restored["agent_instructions"], launch);
+    assert_eq!(restored["show_sessions"], false);
+    for file in copies {
+        assert!(
+            fs::read_to_string(file)
+                .unwrap()
+                .ends_with(&atreon_findings::plan_skill_body(Path::new(
+                    "/opt/aim/bin/atreon"
+                )))
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_skill_respects_user_owned_files_and_rejects_invalid_updates() {
+    let server = start().await;
+    let path = "/settings/instructions";
+    let home = &server.tools.home;
+    let skill = home.join(".agents/skills/atreon-plan/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "My own instructions").unwrap();
+    for invalid in ["  ", "x\0y"] {
+        let (status, _) = server.put(path, json!({"plan_skill": invalid})).await;
+        assert_eq!(status, 422);
+    }
+    let (status, error) = server.put(path, json!({"plan_skill": "New rules"})).await;
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(fs::read_to_string(skill).unwrap(), "My own instructions");
+    assert!(!home.join(".claude/skills/atreon-plan").exists());
+    let (_, settings) = server.get("/settings").await;
+    assert!(settings["plan_skill"].is_null());
 }
 
 #[tokio::test(flavor = "multi_thread")]
