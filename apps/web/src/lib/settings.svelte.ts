@@ -50,6 +50,11 @@ export async function loadSettings(): Promise<void> {
   }
 }
 
+export async function saveInstructions(field: 'agent_instructions' | 'plan_skill', text: string): Promise<void> {
+  settings.value = await api.saveInstructions(field, text);
+  settings.error = '';
+}
+
 /** Saves a change; on failure the shown value goes back and the error is thrown. */
 export async function saveSettings(change: Partial<Pick<Settings, 'docs_url' | 'show_sessions'>>): Promise<void> {
   const before = settings.value ?? (await api.settings());

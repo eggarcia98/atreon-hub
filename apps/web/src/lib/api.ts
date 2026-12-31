@@ -18,6 +18,11 @@ export type Settings = {
   docs_default_url: string | null;
   /** Show each room's running session under it in the sidebar. */
   show_sessions: boolean;
+  agent_instructions?: string;
+  default_instructions: string;
+  plan_skill?: string;
+  default_plan_skill: string;
+  max_instruction_bytes: number;
 };
 
 /** A branch a room could continue: local, on `origin`, or both. */
@@ -655,6 +660,8 @@ export const api = {
   /** An empty or `null` `docsUrl` goes back to the config's address. */
   saveSettings: (docsUrl: string | null, showSessions: boolean) =>
     request<Settings>('PUT', '/settings', { docs_url: docsUrl, show_sessions: showSessions }),
+  saveInstructions: (field: 'agent_instructions' | 'plan_skill', text: string) =>
+    request<Settings>('PUT', '/settings/instructions', { [field]: text }),
 
   updateStatus: () => request<UpdateStatus>('GET', '/system/update', undefined, QUICK_TIMEOUT_MS),
   /** Fetches the source repository; may take a while on a slow network. */

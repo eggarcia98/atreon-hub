@@ -34,6 +34,10 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/instance", get(instance))
         .route("/settings", get(settings::get).put(settings::put))
+        .route(
+            "/settings/instructions",
+            axum::routing::put(settings::put_instructions),
+        )
         .route("/system/update", get(update::status).post(update::start))
         .route("/system/update/check", post(update::check))
         .route("/system/update/stop-sessions", post(update::stop_sessions))
@@ -917,15 +921,17 @@ fn launch_blocking(
         Some(cli) if body.agent_instructions && record.pre_room => Some(
             atreon_findings::pre_room_instructions(&cli.program, &record.dir, &members),
         ),
-        Some(cli) if body.agent_instructions => {
-            // Only these tools get the text, so only for them is it worth
-            // asking Git whether the scripts need a review.
-            let reads_instructions = matches!(
-                body.tool.as_str(),
-                atreon_adapters::CLAUDE_CODE | atreon_adapters::CODEX
-            );
+        Some(cli)
+            if body.agent_instructions
+                && matches!(
+                    body.tool.as_str(),
+                    atreon_adapters::CLAUDE_CODE | atreon_adapters::CODEX
+                ) =>
+        {
+            let template = settings::Settings::load(&ws.root().data_dir())?
+                .agent_instructions
+                .unwrap_or_else(atreon_findings::default_instructions);
             let scripts_due = match scope {
-                _ if !reads_instructions => Vec::new(),
                 SessionScope::Anchor => ws.scripts_due(room, std::slice::from_ref(&anchor)),
                 SessionScope::Room => ws.scripts_due(room, &members),
             };
@@ -935,6 +941,7 @@ fn launch_blocking(
                 &record.dir,
                 &members,
                 &scripts_due,
+                &template,
             ))
         }
         _ => None,
@@ -1309,7 +1316,7 @@ async fn delete_skill(
     .await
 }
 
-fn skill_error(e: atreon_adapters::SkillError) -> ApiError {
+pub(crate) fn skill_error(e: atreon_adapters::SkillError) -> ApiError {
     use atreon_adapters::SkillError;
     match e {
         SkillError::Invalid(_) => ApiError::invalid(e.to_string()),
