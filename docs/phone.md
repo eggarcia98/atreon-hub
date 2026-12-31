@@ -60,6 +60,7 @@ The app opens full screen with its own icon. Each address keeps its own token, s
 - Drag the terminal to scroll back. A wider desktop terminal scales to fit when you watch it from your phone. Tap **Release control** to let an attached desktop take over input and sizing.
 - Tap **Ports** in a session to see what is listening. Open the desktop app to forward a port.
 - Tap **Devices** to try a web app full screen, when the [device simulator](device-simulator.md) is on.
+- Tap the **Browser** tab at the top of the session to use the room's desktop browser, when the [room browser](room-browser.md) is on.
 
 ## Limitations
 

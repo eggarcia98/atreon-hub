@@ -123,6 +123,10 @@ A warning mark means the port is open to the network, not only to the server its
 
 When the [device simulator](device-simulator.md) is on, the right panel has a **Devices** tab that opens a dev server on a simulated phone.
 
+## Browser
+
+When the [room browser](room-browser.md) is on, a **Browser** tab beside the session tabs opens web pages in a desktop browser on the server.
+
 ## The UI updates itself
 
 After a server upgrade, the browser and the desktop app load the new UI by themselves. Reloading the UI never stops an agent.

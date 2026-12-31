@@ -16,7 +16,7 @@ One binary, `atreon`. Its `serve` command runs everything in one process: the HT
 | `crates/atreon-runtime` | Supervisor: PTYs, process groups, `vt100` screen state, control lease, output logs |
 | `crates/atreon-adapters` | Launch rules per agent: argument vectors, anchor, extra directories, native session IDs, tested versions |
 | `crates/atreon-azure` | Azure DevOps Boards client |
-| `crates/atreon-devices` | Device simulator: starts Chrome, drives it over a pipe, devices and their video |
+| `crates/atreon-devices` | Device simulator and room browsers: start Chrome, drive it over a pipe, stream its video |
 | `crates/atreon-update` | Update from the web UI: build a commit, stage, swap, roll back; `job.json` |
 | `crates/atreon-api` | Axum routes (`routes.rs`), token auth, terminal protocol (`terminal.rs`), files, changes, room docs site (`docs/`) |
 | `apps/atreon` | CLI entry point, installer, upgrade |
@@ -37,6 +37,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
   data/scripts/<repo-id>.json     # main commands of a repository (0600), shared by all rooms
   data/integrations/*.json        # integration settings (0600)
   data/device-simulator/          # Chrome's temporary profile, wiped at start and stop
+  data/browsers/<room id>/        # the same, for each room browser
   data/settings.json              # settings changed in the UI (0600)
   data/agents.json                # orchestrator switches and text, defaults installed (0600)
   data/agents/disabled/<agent>/   # subagent files that are turned off
@@ -113,6 +114,14 @@ At launch, only Claude Code and Codex with Atreon instructions, outside pre-room
 - **Devices.** Each has its own browser context, belongs to one room, and is run by one task. That task applies size changes one at a time: overlapping changes would start the video twice. Never wait for a page script while opening a device, since a page that is loading may not answer.
 - **Stream.** `/rooms/{id}/devices/stream` authenticates like the terminal. Each client has one frame in flight and skips frames when it is slow.
 - **Install.** The service has no root. The operator types the `sudo` password in the install terminal.
+
+## Room browsers
+
+- **One Chrome per room**, apart from the simulator's, with an instance-wide limit. Each room has its own `Manager`; `Browsers` holds them and the limit. The place is freed with the slot, whatever closes it.
+- **Nothing of a page reaches the disk.** Pages open in a context from `Target.createBrowserContext`. Never use Chrome's default context: it writes cookies and history to the profile, which any agent can read, and so does `--incognito`.
+- **Stream.** `/rooms/{id}/browser/stream` is the simulator's protocol with mouse and full keyboard messages.
+- **Select menus.** Chrome's video leaves out native menus. `select.js` makes Chrome draw a `<select>`'s menu in the page while it is open.
+- **A second client on the pipe** needs its own session from `Target.attachToBrowserTarget`, and `browserContextId` added to its `Target.createTarget` and `Storage.*` commands. Otherwise its pages land in the default context.
 
 ## Updates from the web UI
 

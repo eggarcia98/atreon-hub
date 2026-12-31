@@ -46,6 +46,7 @@ Then forward the port from your computer and open `http://127.0.0.1:17400`. The 
 | [Azure DevOps](docs/azure-devops.md) | Linking work items to rooms |
 | [Desktop app](docs/desktop-app.md) | Connection profiles and port forwarding |
 | [Device simulator](docs/device-simulator.md) | Trying a web app on a simulated phone |
+| [Room browser](docs/room-browser.md) | Opening web pages in a desktop browser on the server |
 | [Phone](docs/phone.md) | Tailscale Serve, signing in and adding the hub to your home screen |
 | [Administration](docs/administration.md) | Instances, upgrades, backups and security |
 | [Command line](docs/cli.md) | The `atreon` command |
