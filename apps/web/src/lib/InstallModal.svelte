@@ -2,7 +2,7 @@
   // Installs an agent: runs its vendor's official installer as the service
   // user, in a terminal of its own. Nothing needs root; the agent goes into
   // the service user's home. Closing while it runs stops it.
-  // Google Chrome, for the device simulator, is the exception: it is
+  // Google Chrome, for the device simulator and the room browser, is the exception: it is
   // installed for the whole server, through sudo.
   import { onMount } from 'svelte';
   import { AGENT_LABELS, INSTALLERS, api, errorMessage, type SignIn } from './api';
@@ -11,7 +11,16 @@
   import Icon from './Icon.svelte';
   import TerminalView from './TerminalView.svelte';
 
-  let { tool, onclose }: { tool: string; onclose: () => void } = $props();
+  let {
+    tool,
+    onclose,
+    feature = 'device simulator',
+  }: {
+    tool: string;
+    onclose: () => void;
+    /** What Chrome is installed for. */
+    feature?: string;
+  } = $props();
 
   let install = $state<SignIn | null>(null);
   let error = $state('');
@@ -99,7 +108,7 @@ sudo apt install /tmp/chrome.deb</pre>
   {#if install && !install.running}
     {#if install.exit_code === 0}
       <p class="ok-text">
-        Installed. Close this window and {chrome ? 'turn the device simulator on' : 'sign in from the agent card'}.
+        Installed. Close this window and {chrome ? `turn the ${feature} on` : 'sign in from the agent card'}.
       </p>
     {:else}
       <p class="warn-text">

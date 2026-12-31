@@ -1,5 +1,6 @@
 //! The instance's devices and the clients that see them. Chrome starts with
-//! the first device and stops with the last.
+//! the first device and stops with the last. A room's browser is a manager of
+//! its own, with one desktop device.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -12,9 +13,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::browsers::{BROWSER_LIMIT, Place, Places};
 use crate::cdp::{Cdp, Event};
 use crate::chrome::{Launcher, Process};
-use crate::device::{Command, Custom, Device, Layout, Meta, ProfileId, address};
+use crate::device::{Command, Custom, Device, Layout, Meta, ProfileId, Size, address};
 use crate::protocol::{ClientMessage, TouchPoint};
 use crate::{DeviceError, profile};
 
@@ -29,6 +31,17 @@ const CLOSE_GRACE: Duration = Duration::from_secs(3);
 const QUEUE: usize = 64;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const HIT_SCRIPT: &str = include_str!("hit.js");
+const COPY_SCRIPT: &str = include_str!("copy.js");
+/// The most a page's selection may take to a client's clipboard.
+const MAX_COPY_BYTES: usize = 1024 * 1024;
+const MAX_KEY_BYTES: usize = 64;
+/// A key types one character, or a few code points.
+const MAX_KEY_TEXT_BYTES: usize = 32;
+/// Modifier bits, as Chrome numbers them.
+const ALT: u32 = 1;
+const CTRL: u32 = 2;
+const META: u32 = 4;
+const MODS: u32 = 15;
 
 /// A room holding devices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -75,7 +88,11 @@ struct Slot {
     watched: bool,
     /// Clients lending it their screen size.
     holders: HashSet<u64>,
+    /// The client whose size a room browser has.
+    sized_by: Option<u64>,
     dialog: Option<Dialog>,
+    /// Its room's place among the open browsers, freed with the slot.
+    _place: Option<Place>,
 }
 
 struct Client {
@@ -87,6 +104,12 @@ struct Client {
     /// The newest frame not yet sent, and whether one awaits its ack.
     next: [Option<Arc<Vec<u8>>>; LIMIT],
     busy: [bool; LIMIT],
+    /// The size of its browser tab.
+    size: Option<Size>,
+    /// Selections still being read, and the keys waiting for them: Chrome
+    /// handles input ahead of scripts, so a cut would take the text first.
+    copying: u32,
+    held: Vec<Input>,
     wake: Arc<Notify>,
 }
 
@@ -98,6 +121,13 @@ impl Client {
         self.queue.push_back(message.to_string());
         self.wake.notify_one();
     }
+}
+
+/// A command for a page, kept to be sent later.
+struct Input {
+    method: &'static str,
+    params: Value,
+    session: String,
 }
 
 struct State {
@@ -194,9 +224,28 @@ impl State {
         (removed, contexts)
     }
 
-    /// Gives up the sizes `viewer` lent.
+    /// Gives up the sizes `viewer` lent. A browser takes the size of another
+    /// client that watches it.
     fn release_lent(&mut self, viewer: u64) {
-        for slot in self.slots.iter_mut().flatten() {
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            let Some(slot) = slot else { continue };
+            if slot.sized_by == Some(viewer) {
+                let next = self
+                    .clients
+                    .iter()
+                    .filter(|(id, c)| **id != viewer && c.watch == Some(index))
+                    .filter_map(|(id, c)| c.size.map(|size| (*id, size)))
+                    .max_by_key(|(id, _)| *id);
+                slot.sized_by = next.map(|(id, _)| id);
+                if let Some((_, size)) = next
+                    && let Some(commands) = &slot.commands
+                {
+                    let _ = commands.send(Command::Size {
+                        size,
+                        reveal: false,
+                    });
+                }
+            }
             if slot.holders.remove(&viewer)
                 && slot.holders.is_empty()
                 && let Some(commands) = &slot.commands
@@ -212,8 +261,17 @@ struct Running {
     process: Option<Process>,
 }
 
+/// What a manager is for.
+enum Kind {
+    Simulator,
+    Browser(Arc<Places>),
+}
+
 pub(crate) struct Shared {
     data_dir: PathBuf,
+    /// Chrome's profile.
+    dir: PathBuf,
+    kind: Kind,
     launcher: Arc<dyn Launcher>,
     state: Mutex<State>,
     /// Held while the switch is saved and applied, so that the file and
@@ -226,6 +284,18 @@ pub(crate) struct Shared {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// How the log names it.
+    pub(crate) fn label(&self) -> &'static str {
+        match self.kind {
+            Kind::Simulator => "device simulator",
+            Kind::Browser(_) => "room browser",
+        }
+    }
+
+    fn browser_kind(&self) -> bool {
+        matches!(self.kind, Kind::Browser(_))
     }
 
     pub(crate) fn publish(&self, uid: u64, view: View, sessions: Vec<String>) {
@@ -295,9 +365,13 @@ impl Shared {
         let mut state = self.lock();
         let (removed, _) = state.remove_where(matches);
         if removed {
+            let message = if self.browser_kind() {
+                "Chrome stopped. Open the browser to start it again."
+            } else {
+                "Chrome stopped. Open a device to start it again."
+            };
             for client in state.clients.values_mut() {
-                client.say(&json!({"t": "error",
-                    "message": "Chrome stopped. Open a device to start it again."}));
+                client.say(&json!({"t": "error", "message": message}));
             }
         }
     }
@@ -311,10 +385,10 @@ impl Shared {
         if let Some(process) = running.process {
             process.stop(CLOSE_GRACE).await;
         }
-        let data_dir = self.data_dir.clone();
-        match tokio::task::spawn_blocking(move || profile::wipe(&data_dir)).await {
-            Ok(Err(e)) => eprintln!("device simulator: {e}"),
-            Err(e) => eprintln!("device simulator: {e}"),
+        let dir = self.dir.clone();
+        match tokio::task::spawn_blocking(move || profile::wipe(&dir)).await {
+            Ok(Err(e)) => eprintln!("{}: {e}", self.label()),
+            Err(e) => eprintln!("{}: {e}", self.label()),
             Ok(Ok(())) => {}
         }
     }
@@ -332,17 +406,31 @@ impl Shared {
             self.lost(|s| s.context.is_some());
         }
         self.stop(browser).await;
-        let data_dir = self.data_dir.clone();
-        let dir = tokio::task::spawn_blocking(move || profile::prepare(&data_dir))
-            .await
-            .map_err(|e| DeviceError::Io {
-                path: profile::profile_dir(&self.data_dir),
-                source: std::io::Error::other(e),
-            })??;
-        let connection = self
-            .launcher
-            .launch(&dir)
-            .map_err(|source| DeviceError::Io { path: dir, source })?;
+        let dir = self.dir.clone();
+        let (launcher, desktop) = (self.launcher.clone(), self.browser_kind());
+        let extra = tokio::task::spawn_blocking(move || {
+            profile::prepare(&dir)?;
+            if !desktop {
+                return Ok(vec!["--hide-scrollbars".to_owned()]);
+            }
+            // May run the program, so it is asked here.
+            let version = launcher
+                .version()
+                .ok_or_else(|| DeviceError::Chrome("its version could not be read".into()))?;
+            Ok(vec![user_agent(&version)])
+        })
+        .await
+        .map_err(|e| DeviceError::Io {
+            path: self.dir.clone(),
+            source: std::io::Error::other(e),
+        })??;
+        let connection =
+            self.launcher
+                .launch(&self.dir, &extra)
+                .map_err(|source| DeviceError::Io {
+                    path: self.dir.clone(),
+                    source,
+                })?;
         let (cdp, events) = Cdp::new(connection.reader, connection.writer);
         *browser = Some(Running {
             cdp: cdp.clone(),
@@ -527,8 +615,13 @@ impl Shared {
             })
             .collect();
         let others: Vec<RoomDevices> = rooms(state).into_iter().filter(|r| r.id != room).collect();
+        let limit = if self.browser_kind() {
+            BROWSER_LIMIT
+        } else {
+            LIMIT
+        };
         json!({"t": "state", "enabled": state.enabled, "installed": self.launcher.installed(),
-            "limit": LIMIT, "in_use": state.slots.iter().flatten().count(), "others": others,
+            "limit": limit, "in_use": state.slots.iter().flatten().count(), "others": others,
             "profiles": profiles, "devices": devices})
         .to_string()
     }
@@ -547,6 +640,32 @@ fn rooms(state: &State) -> Vec<RoomDevices> {
         }
     }
     out
+}
+
+/// Chrome's own user agent, without the "Headless" it would add. As a flag it
+/// covers a popup's first request too.
+fn user_agent(version: &str) -> String {
+    let major = version.split('.').next().unwrap_or_default();
+    format!(
+        "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+         Chrome/{major}.0.0.0 Safari/537.36"
+    )
+}
+
+/// The editing a key does in a field, which Chrome is told apart.
+fn editing(key: &str, mods: u32) -> Option<&'static str> {
+    if mods & (ALT | CTRL | META) != CTRL {
+        return None;
+    }
+    let shift = mods & 8 != 0;
+    match key.to_ascii_lowercase().as_str() {
+        "a" => Some("selectAll"),
+        "z" if shift => Some("redo"),
+        "z" => Some("undo"),
+        "y" => Some("redo"),
+        "x" => Some("cut"),
+        _ => None,
+    }
 }
 
 /// Goes to `url` apart, and tells `viewer` if it could not.
@@ -580,20 +699,49 @@ impl Manager {
     /// The simulator of the instance whose data is in `data_dir`. Removes a
     /// profile a previous process left.
     pub fn new(data_dir: PathBuf, launcher: Arc<dyn Launcher>) -> Self {
-        let enabled = profile::load_enabled(&data_dir).unwrap_or_else(|e| {
-            eprintln!("device simulator: off, its setting could not be read: {e}");
-            false
-        });
-        if let Err(e) = profile::wipe(&data_dir) {
+        let enabled =
+            profile::load_enabled(&data_dir, profile::SIMULATOR_SETTINGS).unwrap_or_else(|e| {
+                eprintln!("device simulator: off, its setting could not be read: {e}");
+                false
+            });
+        let dir = profile::simulator_dir(&data_dir);
+        if let Err(e) = profile::wipe(&dir) {
             eprintln!("device simulator: {e}");
         }
+        Self::with(data_dir, dir, Kind::Simulator, launcher, enabled, false)
+    }
+
+    /// The browser of one room.
+    pub(crate) fn browser(
+        data_dir: PathBuf,
+        room: u64,
+        launcher: Arc<dyn Launcher>,
+        places: Arc<Places>,
+        enabled: bool,
+        closing: bool,
+    ) -> Self {
+        let dir = profile::browsers_dir(&data_dir).join(room.to_string());
+        let kind = Kind::Browser(places);
+        Self::with(data_dir, dir, kind, launcher, enabled, closing)
+    }
+
+    fn with(
+        data_dir: PathBuf,
+        dir: PathBuf,
+        kind: Kind,
+        launcher: Arc<dyn Launcher>,
+        enabled: bool,
+        closing: bool,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 data_dir,
+                dir,
+                kind,
                 launcher,
                 state: Mutex::new(State {
                     enabled,
-                    closing: false,
+                    closing,
                     cdp: None,
                     ids: 0,
                     slots: Default::default(),
@@ -630,7 +778,12 @@ impl Manager {
             return Err(DeviceError::NotInstalled);
         }
         let _switch = self.shared.switch.lock().unwrap_or_else(|p| p.into_inner());
-        profile::save_enabled(&self.shared.data_dir, enabled)?;
+        profile::save_enabled(&self.shared.data_dir, profile::SIMULATOR_SETTINGS, enabled)?;
+        self.apply_enabled(enabled);
+        Ok(())
+    }
+
+    pub(crate) fn apply_enabled(&self, enabled: bool) {
         // A device reserved while the file was written is removed here.
         let (removed, contexts) = {
             let mut state = self.shared.lock();
@@ -645,7 +798,6 @@ impl Manager {
         if removed {
             tokio::spawn(self.shared.clone().tidy(contexts));
         }
-        Ok(())
     }
 
     /// Closes the devices of a room that was closed or removed. Does not
@@ -682,6 +834,9 @@ impl Manager {
                 queue: VecDeque::new(),
                 next: Default::default(),
                 busy: Default::default(),
+                size: None,
+                copying: 0,
+                held: Vec::new(),
                 wake: wake.clone(),
             },
         );
@@ -753,16 +908,28 @@ impl Viewer {
         let installed = self.shared.launcher.installed();
         let mut state = self.shared.lock();
         if !state.enabled || state.closing {
-            return Err(DeviceError::Disabled);
+            return Err(match self.shared.kind {
+                Kind::Simulator => DeviceError::Disabled,
+                Kind::Browser(_) => DeviceError::BrowserDisabled,
+            });
         }
         if !installed {
             return Err(DeviceError::NotInstalled);
+        }
+        if self.shared.browser_kind() && state.slots.iter().any(Option::is_some) {
+            return Err(DeviceError::Invalid(
+                "This room's browser is already open.".into(),
+            ));
         }
         let index = state
             .slots
             .iter()
             .position(Option::is_none)
             .ok_or(DeviceError::Limit(LIMIT))?;
+        let place = match &self.shared.kind {
+            Kind::Browser(places) => Some(places.take(self.room, room_name)?),
+            Kind::Simulator => None,
+        };
         let uid = state.next_id();
         state.slots[index] = Some(Slot {
             uid,
@@ -776,7 +943,9 @@ impl Viewer {
             last_frame: None,
             watched: false,
             holders: HashSet::new(),
+            sized_by: None,
             dialog: None,
+            _place: place,
         });
         state.changed();
         Ok(Ticket {
@@ -866,8 +1035,27 @@ impl Viewer {
             | M::Text { id, .. }
             | M::Key { id, .. }
             | M::Hit { id, .. }
-            | M::Dialog { id, .. } => usize::from(*id),
+            | M::Dialog { id, .. }
+            | M::Size { id, .. }
+            | M::Mouse { id, .. }
+            | M::Stroke { id, .. }
+            | M::Forward { id }
+            | M::Copy { id } => usize::from(*id),
         };
+        let browser = self.shared.browser_kind();
+        // A browser has no phone to choose, and a phone no mouse.
+        let foreign = match message {
+            M::Profile { .. } => browser,
+            M::Size { .. }
+            | M::Mouse { .. }
+            | M::Stroke { .. }
+            | M::Forward { .. }
+            | M::Copy { .. } => !browser,
+            _ => false,
+        };
+        if foreign {
+            return;
+        }
 
         let mut state = self.shared.lock();
         let Some(slot) = state
@@ -914,9 +1102,26 @@ impl Viewer {
             return;
         }
         // In the device's task: it may close the page on top.
-        if matches!(message, M::Back { .. }) {
+        if matches!(message, M::Back { .. } | M::Forward { .. }) {
             if let Some(commands) = &slot.commands {
-                let _ = commands.send(Command::Back);
+                let _ = commands.send(match message {
+                    M::Back { .. } => Command::Back,
+                    _ => Command::Forward,
+                });
+            }
+            return;
+        }
+        if let M::Size {
+            w, h, dpr, reveal, ..
+        } = message
+        {
+            let size = Size::clamped(w, h, dpr);
+            slot.sized_by = Some(self.id);
+            if let Some(commands) = &slot.commands {
+                let _ = commands.send(Command::Size { size, reveal });
+            }
+            if let Some(client) = state.clients.get_mut(&self.id) {
+                client.size = Some(size);
             }
             return;
         }
@@ -978,16 +1183,89 @@ impl Viewer {
                     json!({"type": kind, "touchPoints": points}),
                 );
             }
-            M::Wheel { x, y, dx, dy, .. } => send(
-                "Input.dispatchMouseEvent",
-                json!({"type": "mouseWheel", "x": at(x), "y": at(y),
-                       "deltaX": at(dx), "deltaY": at(dy)}),
-            ),
+            M::Wheel {
+                x, y, dx, dy, mods, ..
+            } => {
+                let mut event = json!({"type": "mouseWheel", "x": at(x), "y": at(y),
+                    "deltaX": at(dx), "deltaY": at(dy)});
+                if self.shared.browser_kind() {
+                    event["modifiers"] = (mods & MODS).into();
+                }
+                send("Input.dispatchMouseEvent", event);
+            }
+            M::Mouse {
+                kind,
+                x,
+                y,
+                button,
+                buttons,
+                clicks,
+                mods,
+                ..
+            } => {
+                let kind = match kind.as_str() {
+                    "move" => "mouseMoved",
+                    "down" => "mousePressed",
+                    "up" => "mouseReleased",
+                    _ => return Err(invalid("invalid mouse event")),
+                };
+                if !["none", "left", "middle", "right"].contains(&button.as_str()) {
+                    return Err(invalid("invalid mouse button"));
+                }
+                send(
+                    "Input.dispatchMouseEvent",
+                    json!({"type": kind, "x": at(x), "y": at(y), "button": button,
+                           "buttons": buttons & 7, "clickCount": clicks.min(3),
+                           "modifiers": mods & MODS}),
+                );
+            }
+            M::Stroke {
+                down,
+                key,
+                code,
+                vk,
+                mods,
+                repeat,
+                location,
+                text,
+                ..
+            } => {
+                let text = text.unwrap_or_default();
+                if key.len() > MAX_KEY_BYTES
+                    || code.len() > MAX_KEY_BYTES
+                    || text.len() > MAX_KEY_TEXT_BYTES
+                {
+                    return Err(invalid("invalid key"));
+                }
+                let mods = mods & MODS;
+                let location = location.min(3);
+                let text = match key.as_str() {
+                    "Enter" if mods & (ALT | CTRL | META) == 0 => "\r",
+                    "Enter" => "",
+                    _ => &text,
+                };
+                let kind = match (down, text.is_empty()) {
+                    (false, _) => "keyUp",
+                    (true, false) => "keyDown",
+                    (true, true) => "rawKeyDown",
+                };
+                let mut event = json!({"type": kind, "key": key, "code": code,
+                    "windowsVirtualKeyCode": vk.min(255), "modifiers": mods,
+                    "autoRepeat": repeat, "location": location, "isKeypad": location == 3});
+                if down && !text.is_empty() {
+                    event["text"] = text.into();
+                }
+                if down && let Some(command) = editing(&key, mods) {
+                    event["commands"] = json!([command]);
+                }
+                self.type_in(cdp, session, "Input.dispatchKeyEvent", event);
+            }
+            M::Copy { .. } => self.copy(cdp, session),
             M::Text { text, .. } => {
                 if text.len() > MAX_TEXT_BYTES {
                     return Err(invalid("The text is too long."));
                 }
-                send("Input.insertText", json!({"text": text}));
+                self.type_in(cdp, session, "Input.insertText", json!({"text": text}));
             }
             M::Key { key, .. } => {
                 let code = match key.as_str() {
@@ -1067,6 +1345,63 @@ impl Viewer {
         });
     }
 
+    /// Keyboard input, after the selection a client asked for is read.
+    fn type_in(&self, cdp: &Cdp, session: &str, method: &'static str, params: Value) {
+        if let Some(client) = self.shared.lock().clients.get_mut(&self.id)
+            && client.copying > 0
+        {
+            if client.held.len() < QUEUE {
+                client.held.push(Input {
+                    method,
+                    params,
+                    session: session.to_owned(),
+                });
+            }
+            return;
+        }
+        cdp.send(method, params, Some(session));
+    }
+
+    /// Sends the page's selection to the client that asked. Its later keys
+    /// wait for that, so a cut still finds its text.
+    fn copy(&self, cdp: &Cdp, session: &str) {
+        if let Some(client) = self.shared.lock().clients.get_mut(&self.id) {
+            client.copying += 1;
+        }
+        let pending = cdp.request(
+            "Runtime.evaluate",
+            json!({"expression": COPY_SCRIPT, "returnByValue": true}),
+            Some(session),
+        );
+        let (shared, viewer, cdp) = (self.shared.clone(), self.id, cdp.clone());
+        tokio::spawn(async move {
+            let message = match pending.within(HIT).await {
+                Ok(r) => {
+                    let mut text = r["result"]["value"].as_str().unwrap_or_default();
+                    if text.len() > MAX_COPY_BYTES {
+                        let mut end = MAX_COPY_BYTES;
+                        while !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        text = &text[..end];
+                    }
+                    json!({"t": "copied", "text": text})
+                }
+                Err(e) => json!({"t": "error", "message": e.to_string()}),
+            };
+            if let Some(client) = shared.lock().clients.get_mut(&viewer) {
+                client.say(&message);
+                client.copying = client.copying.saturating_sub(1);
+                if client.copying == 0 {
+                    // Under the lock, so that no new key gets in between.
+                    for input in client.held.drain(..) {
+                        cdp.send(input.method, input.params, Some(&input.session));
+                    }
+                }
+            }
+        });
+    }
+
     fn hit(&self, cdp: &Cdp, session: &str, n: u64, x: f64, y: f64) {
         let pending = cdp.request(
             "Runtime.evaluate",
@@ -1097,9 +1432,13 @@ impl Ticket {
     /// Opens the device and then goes to `url`; the reserving client is told
     /// its id.
     pub async fn open(mut self, profile: &str, url: &str) -> Result<u8, DeviceError> {
-        let profile = ProfileId::parse(profile)
-            .filter(|p| *p != ProfileId::Screen)
-            .unwrap_or(ProfileId::Iphone);
+        let profile = if self.shared.browser_kind() {
+            ProfileId::Desktop
+        } else {
+            ProfileId::parse(profile)
+                .filter(|p| *p != ProfileId::Screen)
+                .unwrap_or(ProfileId::Iphone)
+        };
         let url = match url.trim() {
             "" => None,
             url => Some(address(url)?),

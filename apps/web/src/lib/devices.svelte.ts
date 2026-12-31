@@ -1,15 +1,22 @@
-// The device simulator: whether it is on, and the live connection that shows
-// a room's simulated phones and sends them input. A device keeps running on
-// the server when no one watches it.
+// The device simulator and the room browser: whether each is on, and the live
+// connection that shows a room's pages and sends them input. A page keeps
+// running on the server when no one watches it.
 
-import { api, devicesAuthMessage, devicesUrl, type DeviceRoom } from './api';
+import { api, browserUrl, devicesAuthMessage, devicesUrl, type DeviceRoom } from './api';
 import { PROFILES, type Device, type Profile } from './deviceFrame';
 
 export const simulator = $state({ enabled: false });
 
+export const browser = $state({ enabled: false });
+
+export type LinkKind = 'simulator' | 'browser';
+
+/** Reads both switches. */
 export async function refreshSimulator(): Promise<void> {
   try {
-    simulator.enabled = (await api.integrations()).device_simulator?.enabled ?? false;
+    const integrations = await api.integrations();
+    simulator.enabled = integrations.device_simulator?.enabled ?? false;
+    browser.enabled = integrations.room_browser?.enabled ?? false;
   } catch {
     // Keep the last answer.
   }
@@ -34,10 +41,10 @@ export type DeviceDialog = {
 };
 
 /** The device last shown in each room, kept until reload. */
-const shown = new Map<number, number>();
+const shown = new Map<string, number>();
 
 /**
- * One view's connection to a room's devices. Only the device shown is
+ * One view's connection to a room's devices, or to its browser. Only the device shown is
  * watched, and none while the page is hidden.
  */
 export class DeviceLink {
@@ -54,6 +61,10 @@ export class DeviceLink {
   onhit: (n: number, text: boolean) => void = () => {};
   /** A device is being watched: at first, and again after a break. */
   onwatch: (id: number) => void = () => {};
+  /** The device watched is about to be left: let go of what is held. */
+  onrelease: () => void = () => {};
+  /** The answer to `copy`. */
+  oncopied: (text: string) => void = () => {};
 
   private socket: WebSocket | null = null;
   private watched: number | null = null;
@@ -62,7 +73,14 @@ export class DeviceLink {
   private clearedTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
 
-  constructor(private readonly room: number) {}
+  constructor(
+    private readonly room: number,
+    private readonly kind: LinkKind = 'simulator',
+  ) {}
+
+  private get key(): string {
+    return `${this.kind}:${this.room}`;
+  }
 
   get device(): Device | null {
     return this.state?.devices.find((d) => d.id === this.current) ?? null;
@@ -78,6 +96,7 @@ export class DeviceLink {
     document.removeEventListener('visibilitychange', this.visibility);
     clearTimeout(this.retry);
     clearTimeout(this.clearedTimer);
+    this.onrelease();
     if (this.watched !== null) this.post({ t: 'watch', id: null });
     this.watched = null;
     this.socket?.close();
@@ -90,14 +109,14 @@ export class DeviceLink {
   }
 
   /** Opens a device; `opened` then shows it. */
-  openDevice(profile: 'iphone' | 'pixel', url: string): void {
+  openDevice(profile: 'iphone' | 'pixel' | 'desktop', url: string): void {
     this.error = '';
     this.post({ t: 'open', profile, url });
   }
 
   show(id: number): void {
     this.current = id;
-    shown.set(this.room, id);
+    shown.set(this.key, id);
     this.rewatch();
   }
 
@@ -124,6 +143,7 @@ export class DeviceLink {
     if (!this.connected) return;
     const target = document.visibilityState === 'visible' && this.device ? this.current : null;
     if (target === this.watched) return;
+    this.onrelease();
     this.watched = target;
     this.dialog = null;
     // Another device's picture is not this one's.
@@ -134,7 +154,8 @@ export class DeviceLink {
 
   private connect(): void {
     if (this.disposed) return;
-    const ws = new WebSocket(devicesUrl(this.room));
+    const url = this.kind === 'browser' ? browserUrl : devicesUrl;
+    const ws = new WebSocket(url(this.room));
     ws.binaryType = 'arraybuffer';
     this.socket = ws;
     ws.onopen = () => ws.send(devicesAuthMessage());
@@ -146,6 +167,7 @@ export class DeviceLink {
     ws.onclose = () => {
       if (this.socket !== ws) return;
       this.socket = null;
+      this.onrelease();
       this.watched = null;
       this.dialog = null;
       // A connection refused before any state is tried less often.
@@ -164,16 +186,16 @@ export class DeviceLink {
         this.state = { ...state, profiles: { ...PROFILES, ...state.profiles } };
         if (!this.connected) this.error = '';
         this.connected = true;
-        simulator.enabled = state.enabled;
+        (this.kind === 'browser' ? browser : simulator).enabled = state.enabled;
         const has = (id: number | null | undefined) => state.devices.some((d) => d.id === id);
         if (has(this.wanted)) {
           this.current = this.wanted;
           this.wanted = null;
         } else if (!has(this.current)) {
-          const last = shown.get(this.room);
+          const last = shown.get(this.key);
           this.current = has(last) ? last! : (state.devices[0]?.id ?? null);
         }
-        if (this.current !== null) shown.set(this.room, this.current);
+        if (this.current !== null) shown.set(this.key, this.current);
         this.rewatch();
         break;
       }
@@ -194,6 +216,9 @@ export class DeviceLink {
         this.cleared = true;
         clearTimeout(this.clearedTimer);
         this.clearedTimer = setTimeout(() => (this.cleared = false), 1800);
+        break;
+      case 'copied':
+        this.oncopied(m.text);
         break;
       case 'dialog':
         if (m.id === this.watched) this.dialog = m as unknown as DeviceDialog;

@@ -3184,3 +3184,146 @@ async fn devices_belong_to_their_room_and_leave_with_it() {
     assert_eq!(status, 204, "{body}");
     receive(&mut a, |m| m["t"] == "state" && m["in_use"] == 0).await;
 }
+
+// ----- room browser --------------------------------------------------------------
+
+async fn browser_socket(server: &Server, room: u64, token: &str) -> Ws {
+    let url = format!("ws://{}/api/v1/rooms/{room}/browser/stream", server.addr);
+    let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    send(&mut ws, json!({"t": "auth", "token": token})).await;
+    ws
+}
+
+async fn enable_browser(server: &Server, enabled: bool) -> Value {
+    let (status, body) = server
+        .put("/integrations/room-browser", json!({"enabled": enabled}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    body
+}
+
+/// Waits for the room's browser to be gone.
+async fn closed(ws: &mut Ws) {
+    receive(ws, |m| m["t"] == "state" && m["devices"] == json!([])).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn room_browser_settings_and_refusals() {
+    let fake = Fake::default();
+    fake.set_installed(false);
+    let server = start_with(fake.clone()).await;
+    let room = server.ready_room().await;
+
+    let (_, body) = server.get("/integrations").await;
+    let browser = &body["room_browser"];
+    assert_eq!(browser["installed"], false);
+    assert_eq!(browser["enabled"], false);
+    assert_eq!(
+        (&browser["limit"], &browser["rooms"]),
+        (&json!(3), &json!([]))
+    );
+    let (status, body) = server
+        .put("/integrations/room-browser", json!({"enabled": true}))
+        .await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (409, &json!("not_installed"))
+    );
+
+    // A bad token or an unknown room ends the stream.
+    for (room, token) in [(room, "0".repeat(64)), (999, server.token.clone())] {
+        let mut ws = browser_socket(&server, room, &token).await;
+        assert_eq!(recv(&mut ws).await.unwrap()["t"], "error");
+        assert!(recv(&mut ws).await.is_none());
+    }
+
+    let mut ws = browser_socket(&server, room, &server.token).await;
+    let state = receive(&mut ws, |m| m["t"] == "state").await;
+    assert_eq!(state["enabled"], false);
+    refused(&mut ws, "browser is turned off").await;
+
+    fake.set_installed(true);
+    let body = enable_browser(&server, true).await;
+    assert_eq!(body["enabled"], true);
+    assert_eq!(body["version"], "159.0.1.2");
+    open_device(&mut ws).await;
+    let (_, body) = server.get("/integrations").await;
+    assert_eq!(body["room_browser"]["rooms"][0]["id"], room);
+    assert_eq!(body["device_simulator"]["enabled"], false);
+    assert_eq!(body["device_simulator"]["rooms"], json!([]));
+
+    // The simulator's switch does not reach it.
+    let (status, _) = server
+        .put("/integrations/device-simulator", json!({"enabled": false}))
+        .await;
+    assert_eq!(status, 200);
+    let (_, body) = server.get("/integrations").await;
+    assert_eq!(body["room_browser"]["rooms"].as_array().unwrap().len(), 1);
+
+    let body = enable_browser(&server, false).await;
+    assert_eq!(body["rooms"], json!([]));
+    closed(&mut ws).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_browser_ends_with_its_room() {
+    let fake = Fake::default();
+    let server = start_with(fake.clone()).await;
+    let room = server.ready_room().await;
+    let other = second_room(&server).await;
+    enable_browser(&server, true).await;
+    let rooms = async || {
+        let (_, body) = server.get("/integrations").await;
+        body["room_browser"]["rooms"].as_array().unwrap().len()
+    };
+
+    let mut a = browser_socket(&server, room, &server.token).await;
+    let mut b = browser_socket(&server, other, &server.token).await;
+    open_device(&mut a).await;
+    open_device(&mut b).await;
+    assert_eq!(fake.launches(), 2);
+
+    // Closed, and then not ready.
+    let (status, body) = server
+        .post(&format!("/rooms/{other}/close"), json!({}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    closed(&mut b).await;
+    assert_eq!(rooms().await, 1);
+    refused(&mut b, "not ready").await;
+
+    // Only a closed room is released; it has no browser left to end.
+    let (status, body) = server
+        .post(&format!("/rooms/{other}/release"), json!({}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(rooms().await, 1);
+
+    let (status, body) = server
+        .delete(
+            &format!("/rooms/{room}"),
+            json!({"confirm": room.to_string(), "stop_runs": true}),
+        )
+        .await;
+    assert_eq!(status, 204, "{body}");
+    closed(&mut a).await;
+    assert_eq!(rooms().await, 0);
+
+    let (status, pre) = server
+        .post(
+            "/rooms",
+            json!({"title": "Try", "pre_room": true,
+                   "repositories": [{"repo_id": "frontend", "base_ref": "origin/main"}]}),
+        )
+        .await;
+    assert_eq!(status, 201, "{pre}");
+    let id = pre["id"].as_u64().unwrap();
+    let mut c = browser_socket(&server, id, &server.token).await;
+    open_device(&mut c).await;
+    let (status, body) = server
+        .post(&format!("/rooms/{id}/discard"), json!({}))
+        .await;
+    assert!(status == 204, "{status} {body}");
+    closed(&mut c).await;
+    assert_eq!(rooms().await, 0);
+}

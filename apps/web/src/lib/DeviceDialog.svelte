@@ -8,11 +8,13 @@
     dialog,
     onanswer,
     onclosedevice,
+    closeLabel = 'Close device',
   }: {
     dialog: DeviceDialog;
     onanswer: (accept: boolean, value: string | null) => void;
     /** A page can ask again and again: closing its device ends that. */
     onclosedevice: () => void;
+    closeLabel?: string;
   } = $props();
 
   let value = $state(untrack(() => dialog.value ?? ''));
@@ -47,7 +49,7 @@
       <input bind:this={first} bind:value aria-label="Answer" />
     {/if}
     <div class="modal-actions">
-      <button type="button" class="ghost close" onclick={onclosedevice}>Close device</button>
+      <button type="button" class="ghost close" onclick={onclosedevice}>{closeLabel}</button>
       {#if dialog.kind !== 'alert'}
         <button type="button" onclick={dismiss}>{leaving ? 'Stay' : 'Cancel'}</button>
       {/if}

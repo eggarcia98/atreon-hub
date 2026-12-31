@@ -1,8 +1,11 @@
 <script lang="ts">
   // The simulated phone's screen: its picture, framed in the desktop panel,
-  // and the input sent back to it (touch, wheel, keyboard, paste).
+  // and the input sent back to it (touch, wheel, keyboard, paste). With
+  // `desktop` it is the room browser's page: a full mouse and keyboard, and
+  // gestures for a finger.
   import { onMount, type Snippet } from 'svelte';
-  import { cssColor, frameOf, hostOf, isDark, fitsMessage } from './deviceFrame';
+  import { cssColor, frameOf, hostOf, isDark, fitsMessage, type ProfileId } from './deviceFrame';
+  import { DesktopInput } from './desktopInput';
   import type { DeviceLink } from './devices.svelte';
 
   let {
@@ -10,12 +13,17 @@
     phone = false,
     keyboardOpen = $bindable(false),
     empty,
+    desktop = false,
+    onaddress = () => {},
   }: {
     link: DeviceLink;
     phone?: boolean;
     keyboardOpen?: boolean;
     /** Shown while there is no device. */
     empty: Snippet;
+    desktop?: boolean;
+    /** Ctrl+L in the browser's page. */
+    onaddress?: () => void;
   } = $props();
 
   const ZERO_WIDTH = '\u200b';
@@ -66,10 +74,10 @@
   }
 
   /** Changes the device's profile or PWA mode, as picked in the controls. */
-  export function setProfile(profile: 'iphone' | 'pixel' | 'screen', standalone: boolean) {
+  export function setProfile(profile: ProfileId, standalone: boolean) {
     const d = link.device;
-    // Only a phone has a size to lend.
-    if (!d || (profile === 'screen' && !phone)) return;
+    // Only a phone has a size to lend, and the browser's page has no profile.
+    if (!d || profile === 'desktop' || (profile === 'screen' && !phone)) return;
     if (profile === 'screen') {
       fixed.delete(d.id);
       lent = '';
@@ -80,9 +88,28 @@
     link.send({ t: 'profile', profile, standalone, reveal: false, custom });
   }
 
+  /** The browser's page takes the size of the view last shown or resized. */
+  function sizePage() {
+    const d = link.device;
+    // A keyboard opened for the address, not for the page, changes nothing.
+    if (!d || (typing() && document.activeElement !== field)) return;
+    const box = stage.getBoundingClientRect();
+    const size = { w: Math.round(box.width), h: Math.round(box.height), dpr: window.devicePixelRatio };
+    if (!size.w || !size.h) return;
+    const next = JSON.stringify([d.id, size]);
+    if (next === lent) return;
+    lent = next;
+    link.send({ t: 'size', ...size, reveal: typing() });
+  }
+
   function resized() {
     const box = stage.getBoundingClientRect();
     space = { width: box.width, height: box.height };
+    if (desktop) {
+      clearTimeout(later);
+      later = setTimeout(sizePage, 120);
+      return;
+    }
     const d = link.device;
     if (!phone || !d || d.profile !== 'screen') return;
     clearTimeout(later);
@@ -157,6 +184,55 @@
     touch('touchCancel', []);
   }
 
+  // ----- the browser's page ----------------------------------------------------------
+
+  const page = new DesktopInput({
+    send: (message) => link.send(message),
+    // Without the finger's id: `id` in a message names the device.
+    at: (e) => {
+      const { x, y } = at(e);
+      return { x, y };
+    },
+    onaddress: () => onaddress(),
+    textAsInput: () => phone,
+  });
+  let composing = false;
+
+  function pointerDown(e: PointerEvent) {
+    if (!desktop) return down(e);
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    // A mouse types here at once; a finger only on a text field.
+    if (e.pointerType !== 'touch') focusPage();
+    if (!page.down(e)) return;
+    released = false;
+    tapped = false;
+    answer = null;
+    const p = at(e);
+    link.send({ t: 'hit', n: ++hits, x: p.x, y: p.y });
+  }
+
+  function pointerUp(e: PointerEvent) {
+    if (!desktop) return up(e);
+    const tap = page.up(e);
+    if (e.pointerType !== 'touch') return;
+    released = true;
+    tapped = tap;
+    // A scroll or a long press leaves the keyboard as it is.
+    if (tap) keyboard();
+    else hits++;
+  }
+
+  function focusPage() {
+    if (document.activeElement === field) return;
+    reset();
+    field.focus({ preventScroll: true });
+  }
+
+  function release() {
+    if (desktop) page.releaseAll();
+  }
+
   // ----- keyboard ------------------------------------------------------------------
 
   function keyboard() {
@@ -174,7 +250,8 @@
   }
 
   export function focusScreen() {
-    canvas.focus();
+    if (desktop) focusPage();
+    else canvas.focus();
   }
 
   export function closeKeyboard() {
@@ -192,15 +269,27 @@
     else link.error = 'The text is too long.';
   }
 
+  function backspace() {
+    if (!desktop) return link.send({ t: 'key', key: 'Backspace' });
+    const stroke = { key: 'Backspace', code: 'Backspace', vk: 8, location: 0, mods: 0, repeat: false };
+    link.send({ t: 'stroke', down: true, ...stroke });
+    link.send({ t: 'stroke', down: false, ...stroke });
+  }
+
   function input(e: Event) {
     const event = e as InputEvent;
-    if (event.isComposing) return;
-    if (event.inputType === 'deleteContentBackward') link.send({ t: 'key', key: 'Backspace' });
+    // Safari's last input of a composition comes before it ends, unmarked.
+    if (event.isComposing || (desktop && composing)) return;
+    const erased = desktop
+      ? event.inputType.startsWith('delete') && event.inputType.endsWith('Backward')
+      : event.inputType === 'deleteContentBackward';
+    if (erased) backspace();
     else sendText(field.value.replace(ZERO_WIDTH, ''));
     reset();
   }
 
   function composed(e: CompositionEvent) {
+    composing = false;
     sendText(e.data);
     reset();
   }
@@ -229,23 +318,28 @@
     };
     link.onwatch = (id) => {
       lent = '';
+      if (desktop) sizePage();
       // On a phone, a device takes this screen's size when it is shown.
-      if (phone && !fixed.has(id)) lendSize();
+      else if (phone && !fixed.has(id)) lendSize();
     };
+    link.onrelease = release;
     const observer = new ResizeObserver(resized);
     observer.observe(stage);
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const p = at({ clientX: e.clientX, clientY: e.clientY, pointerId: 0 });
-      link.send({ t: 'wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
+      if (desktop) page.wheel(e, p);
+      else link.send({ t: 'wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
     };
     // iPhone may allow the keyboard only here.
     const lifted = () => {
-      if (phone && tapped) keyboard();
+      if ((phone || desktop) && tapped) keyboard();
     };
     canvas.addEventListener('wheel', wheel, { passive: false });
     canvas.addEventListener('touchend', lifted);
     return () => {
+      release();
+      link.onrelease = () => {};
       clearTimeout(later);
       observer.disconnect();
       canvas.removeEventListener('wheel', wheel);
@@ -256,8 +350,9 @@
 </script>
 
 <svelte:document onpaste={paste} />
+<svelte:window onblur={release} />
 
-<div class="stage" bind:this={stage}>
+<div class="stage" class:desktop class:typing={desktop && !phone && keyboardOpen} bind:this={stage}>
   {#if !device}<div class="empty">{@render empty()}</div>{/if}
   <div
     class="device"
@@ -290,13 +385,19 @@
       bind:this={canvas}
       tabindex="0"
       role="application"
-      aria-label="Device screen. Keys typed here go to the device; Shift+Tab leaves."
+      aria-label={desktop
+        ? 'Browser screen. Keys typed here go to the page; Ctrl+L moves to the address.'
+        : 'Device screen. Keys typed here go to the device; Shift+Tab leaves.'}
       style={device ? `width:${device.w}px;height:${device.h}px` : undefined}
-      onpointerdown={down}
-      onpointermove={move}
-      onpointerup={up}
-      onpointercancel={cancel}
-      onkeydown={key}
+      onpointerdown={pointerDown}
+      onpointermove={(e) => (desktop ? page.moved(e) : move(e))}
+      onpointerup={pointerUp}
+      onpointercancel={(e) => (desktop ? page.lost(e) : cancel())}
+      onlostpointercapture={(e) => desktop && page.lost(e)}
+      oncontextmenu={(e) => desktop && e.preventDefault()}
+      onmousedown={(e) => desktop && e.preventDefault()}
+      onfocus={() => desktop && !phone && focusPage()}
+      onkeydown={(e) => !desktop && key(e)}
     ></canvas>
     {#if device && view}
       <div class="sys" aria-hidden="true" style="height:{view.bottom}px;{view.app ? `background:${cssColor(device.bg)}` : ''}">
@@ -318,12 +419,21 @@
   autocomplete="off"
   autocorrect="off"
   spellcheck="false"
-  aria-label="Device keyboard"
+  aria-label={desktop ? 'Browser keyboard. Ctrl+L moves to the address.' : 'Device keyboard'}
   oninput={input}
+  oncompositionstart={() => (composing = true)}
   oncompositionend={composed}
-  onkeydown={(e) => e.key === 'Enter' && !e.isComposing && link.send({ t: 'key', key: 'Enter' })}
+  onkeydown={(e) => {
+    if (desktop) page.keydown(e);
+    else if (e.key === 'Enter' && !e.isComposing) link.send({ t: 'key', key: 'Enter' });
+  }}
+  onkeyup={(e) => desktop && page.keyup(e)}
   onfocus={() => (keyboardOpen = true)}
-  onblur={() => (keyboardOpen = false)}
+  onblur={() => {
+    keyboardOpen = false;
+    composing = false;
+    release();
+  }}
 />
 
 <style>
@@ -381,6 +491,18 @@
   canvas:focus-visible {
     outline: 3px solid var(--accent);
     outline-offset: -3px;
+  }
+
+  .desktop canvas {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* Keys go to the page. */
+  .typing canvas {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .sys {

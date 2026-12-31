@@ -37,6 +37,7 @@ pub(crate) struct IntegrationsDto {
     /// `None` when Azure DevOps is not set up.
     azure_devops: Option<AzureDto>,
     device_simulator: DeviceSimulatorDto,
+    room_browser: DeviceSimulatorDto,
 }
 
 #[derive(Serialize)]
@@ -128,6 +129,7 @@ pub(crate) async fn list(State(state): State<AppState>) -> Result<Json<Integrati
     blocking(&state, |inner| {
         Ok(Json(IntegrationsDto {
             device_simulator: devices::status(inner),
+            room_browser: devices::browser_status(inner),
             azure_devops: Settings::load(&data_dir(inner))?.map(|s| AzureDto {
                 status: s.status(),
                 skill_locations: skill_locations(inner),

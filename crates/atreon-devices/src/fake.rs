@@ -2,7 +2,7 @@
 //! the manager sends and reports what a test tells it to.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
@@ -32,7 +32,9 @@ struct Script {
     history_index: usize,
     navigate_error: Option<String>,
     log: Vec<Sent>,
-    launches: usize,
+    launched: Vec<(PathBuf, Vec<String>)>,
+    /// What every `Runtime.evaluate` returns.
+    evaluation: Value,
     ids: usize,
     orders: Option<mpsc::UnboundedSender<Order>>,
 }
@@ -75,7 +77,17 @@ impl Fake {
     }
 
     pub fn launches(&self) -> usize {
-        self.script().launches
+        self.script().launched.len()
+    }
+
+    /// The profile and extra flags of each launch.
+    pub fn launched(&self) -> Vec<(PathBuf, Vec<String>)> {
+        self.script().launched.clone()
+    }
+
+    /// The value every script returns from now on.
+    pub fn set_evaluation(&self, value: Value) {
+        self.script().evaluation = value;
     }
 
     pub fn sent(&self) -> Vec<Sent> {
@@ -149,7 +161,7 @@ impl Fake {
             "Target.attachToTarget" => {
                 json!({"sessionId": format!("S-{}", params["targetId"].as_str().unwrap_or_default())})
             }
-            "Runtime.evaluate" => json!({"result": {"value": null}}),
+            "Runtime.evaluate" => json!({"result": {"value": self.script().evaluation.clone()}}),
             "Page.getNavigationHistory" => {
                 json!({"currentIndex": self.script().history_index})
             }
@@ -207,13 +219,13 @@ impl Launcher for Fake {
         self.installed().then(|| "159.0.1.2".to_owned())
     }
 
-    fn launch(&self, _profile: &Path) -> io::Result<Connection> {
+    fn launch(&self, profile: &Path, extra: &[String]) -> io::Result<Connection> {
         let (writer, commands) = duplex(1 << 20);
         let (answers, reader) = duplex(1 << 20);
         let (tx, rx) = mpsc::unbounded_channel();
         {
             let mut script = self.script();
-            script.launches += 1;
+            script.launched.push((profile.to_owned(), extra.to_vec()));
             script.orders = Some(tx.clone());
         }
         tokio::spawn(async move {

@@ -2,9 +2,14 @@
 // session tabs in the router, and the files opened from the room's
 // explorer. Open files and the explorer panel are remembered in this
 // browser; unsaved edits are kept in memory until the page is reloaded, so
-// switching tabs never loses them.
+// switching tabs never loses them. The room browser's tab is fixed: it is
+// there while the browser is on, and only the active tab remembers it.
 
 import { ask } from './confirm.svelte';
+import { browser } from './devices.svelte';
+
+/** The browser tab's key; it cannot clash with a path or a `diff:` key. */
+export const BROWSER = 'browser';
 
 const FILES_KEY = 'atreon.roomFiles';
 const PANEL_KEY = 'atreon.roomExplorer';
@@ -88,9 +93,11 @@ export function savePanel() {
 export const roomFiles = (room: number | undefined): string[] =>
   room === undefined ? [] : (roomTabs.rooms[room]?.files ?? []);
 
-/** The file shown instead of the terminal, or null for the session. */
-export const activeFile = (room: number | undefined): string | null =>
-  room === undefined ? null : (roomTabs.rooms[room]?.active ?? null);
+/** The tab shown instead of the terminal, or null for the session. */
+export const activeFile = (room: number | undefined): string | null => {
+  const active = room === undefined ? null : (roomTabs.rooms[room]?.active ?? null);
+  return active === BROWSER && !browser.enabled ? null : active;
+};
 
 export const isDirty = (path: string): boolean => {
   const d = roomTabs.drafts[path];
@@ -125,6 +132,11 @@ export async function openFile(room: number, path: string) {
 /** Shows a file tab that is already open. */
 export function showFile(room: number, path: string) {
   entry(room).active = path;
+  saveFiles();
+}
+
+export function showBrowser(room: number) {
+  entry(room).active = BROWSER;
   saveFiles();
 }
 

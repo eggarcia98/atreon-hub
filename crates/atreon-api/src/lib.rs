@@ -6,6 +6,8 @@
 //!   first message (browsers cannot set headers on WebSocket requests).
 //! - `/api/v1/rooms/{id}/devices/stream`: the device simulator's WebSocket,
 //!   authenticated the same way.
+//! - `/api/v1/rooms/{id}/browser/stream`: the WebSocket of the room's desktop
+//!   browser, with the same messages and frames.
 //! - Everything else: the built web UI, if a directory was given.
 //!
 //! The room docs site ([`docs_router`]) is a separate, read-only router

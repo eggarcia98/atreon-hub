@@ -16,6 +16,7 @@ use crate::protocol::CustomFrame;
 
 const PROBE: &str = include_str!("probe.js");
 const PWA: &str = include_str!("pwa.js");
+const SELECT: &str = include_str!("select.js");
 
 const IOS: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 const ANDROID: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
@@ -62,11 +63,55 @@ impl From<CustomFrame> for Custom {
     }
 }
 
+/// The view of a room browser's tab, as its client measured it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Size {
+    w: u32,
+    h: u32,
+    dpr: f64,
+}
+
+impl Default for Size {
+    fn default() -> Self {
+        Self {
+            w: 1280,
+            h: 800,
+            dpr: 1.0,
+        }
+    }
+}
+
+impl Size {
+    pub(crate) fn clamped(w: f64, h: f64, dpr: f64) -> Self {
+        Self {
+            w: w.round().clamp(320.0, 1920.0) as u32,
+            h: h.round().clamp(200.0, 1200.0) as u32,
+            dpr: dpr.clamp(1.0, 2.0),
+        }
+    }
+
+    /// The page fills the whole view: no phone bars or safe areas.
+    fn layout(self) -> Layout {
+        Layout {
+            w: self.w,
+            h: self.h,
+            dpr: self.dpr,
+            rt: 0,
+            rb: 0,
+            under: false,
+            insets: Insets { top: 0, bottom: 0 },
+            screen: (self.w, self.h),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProfileId {
     Iphone,
     Pixel,
     Screen,
+    /// The room browser's only one; no client can ask a device for it.
+    Desktop,
 }
 
 pub(crate) struct Profile {
@@ -97,6 +142,7 @@ impl ProfileId {
             Self::Iphone => "iphone",
             Self::Pixel => "pixel",
             Self::Screen => "screen",
+            Self::Desktop => "desktop",
         }
     }
 
@@ -119,6 +165,7 @@ impl ProfileId {
             Self::Iphone => phone("iPhone 16", 393, 852, 3.0, IOS, 59, 134, (59, 34), false),
             Self::Pixel => phone("Pixel 9", 412, 924, 2.625, ANDROID, 108, 24, (52, 24), true),
             Self::Screen => phone("This screen", 390, 700, 2.0, IOS, 0, 0, (0, 0), false),
+            Self::Desktop => phone("Desktop", 1280, 800, 1.0, "", 0, 0, (0, 0), false),
         }
     }
 }
@@ -248,6 +295,12 @@ pub(crate) enum Command {
     },
     /// The phone that lent its size left.
     Restore,
+    /// A room browser's view changed size.
+    Size {
+        size: Size,
+        reveal: bool,
+    },
+    Forward,
 }
 
 struct Page {
@@ -267,6 +320,8 @@ pub(crate) struct Device {
     before: ProfileId,
     standalone: bool,
     custom: Option<Custom>,
+    /// The room browser's view.
+    size: Size,
     meta: Option<Meta>,
     stack: Vec<Page>,
     commands: mpsc::WeakUnboundedSender<Command>,
@@ -288,6 +343,7 @@ impl Device {
             before: ProfileId::Iphone,
             standalone: false,
             custom: None,
+            size: Size::default(),
             meta: None,
             stack: Vec::new(),
             commands,
@@ -316,13 +372,24 @@ impl Device {
         self.stack.last().map(|p| p.session.clone())
     }
 
-    fn publish(&self) {
-        let layout = layout(
+    fn desktop(&self) -> bool {
+        self.profile == ProfileId::Desktop
+    }
+
+    fn layout(&self) -> Layout {
+        if self.desktop() {
+            return self.size.layout();
+        }
+        layout(
             self.profile,
             self.standalone,
             self.custom,
             self.meta.as_ref(),
-        );
+        )
+    }
+
+    fn publish(&self) {
+        let layout = self.layout();
         self.shared.publish(
             self.uid,
             View {
@@ -368,6 +435,9 @@ impl Device {
             .request("Page.enable", json!({}), Some(&session))
             .within(EMULATE)
             .await;
+        if self.desktop() {
+            self.select_menus(&session);
+        }
         self.pwa().await;
         self.emulate().await;
         self.publish();
@@ -376,6 +446,22 @@ impl Device {
             Err(DeviceError::Stopped) => Err(DeviceError::Stopped),
             _ => Ok(()),
         }
+    }
+
+    /// Chrome draws a `<select>`'s menu outside the page, so the video
+    /// would miss it. Nothing is awaited: a dialog may hold the page.
+    fn select_menus(&self, session: &str) {
+        self.cdp.send(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({"source": SELECT}),
+            Some(session),
+        );
+        // A popup may have loaded already.
+        self.cdp.send(
+            "Runtime.evaluate",
+            json!({"expression": SELECT}),
+            Some(session),
+        );
     }
 
     /// Adds or removes the installed-app script of the top page.
@@ -417,43 +503,54 @@ impl Device {
             return;
         };
         let p = self.profile.get();
-        let l = layout(
-            self.profile,
-            self.standalone,
-            self.custom,
-            self.meta.as_ref(),
-        );
+        let l = self.layout();
         let on = |method, params| self.cdp.request(method, params, Some(&session));
-        let platform = if p.android { "Linux armv81" } else { "iPhone" };
-        let mut sent = vec![
-            on(
-                "Emulation.setDeviceMetricsOverride",
-                json!({"width": l.w, "height": l.h, "screenWidth": l.screen.0,
-                       "screenHeight": l.screen.1, "deviceScaleFactor": l.dpr, "mobile": true}),
-            ),
-            on(
-                "Emulation.setTouchEmulationEnabled",
-                json!({"enabled": true, "maxTouchPoints": 5}),
-            ),
-            on(
-                "Emulation.setUserAgentOverride",
-                json!({"userAgent": p.ua, "platform": platform}),
-            ),
-            on(
-                "Emulation.setSafeAreaInsetsOverride",
-                json!({"insets": l.insets}),
-            ),
+        let focus = || {
             on(
                 "Emulation.setFocusEmulationEnabled",
                 json!({"enabled": true}),
-            ),
-        ];
+            )
+        };
+        // A desktop page is Chrome as it is, at the size of the tab.
+        let mut sent = if self.desktop() {
+            vec![
+                on(
+                    "Emulation.setDeviceMetricsOverride",
+                    json!({"width": l.w, "height": l.h, "deviceScaleFactor": l.dpr,
+                           "mobile": false}),
+                ),
+                focus(),
+            ]
+        } else {
+            let platform = if p.android { "Linux armv81" } else { "iPhone" };
+            vec![
+                on(
+                    "Emulation.setDeviceMetricsOverride",
+                    json!({"width": l.w, "height": l.h, "screenWidth": l.screen.0,
+                           "screenHeight": l.screen.1, "deviceScaleFactor": l.dpr,
+                           "mobile": true}),
+                ),
+                on(
+                    "Emulation.setTouchEmulationEnabled",
+                    json!({"enabled": true, "maxTouchPoints": 5}),
+                ),
+                on(
+                    "Emulation.setUserAgentOverride",
+                    json!({"userAgent": p.ua, "platform": platform}),
+                ),
+                on(
+                    "Emulation.setSafeAreaInsetsOverride",
+                    json!({"insets": l.insets}),
+                ),
+                focus(),
+            ]
+        };
         sent.extend(self.screencast(&session, l));
         let deadline = tokio::time::Instant::now() + EMULATE;
         for pending in sent {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if let Err(e @ DeviceError::Chrome(_)) = pending.within(left).await {
-                eprintln!("device simulator: {e}");
+                eprintln!("{}: {e}", self.shared.label());
             }
         }
     }
@@ -480,6 +577,10 @@ impl Device {
     /// Asks the page about itself, apart: a page that is navigating may
     /// never answer.
     fn probe(&self, delay: Duration) {
+        // Only a phone's frame depends on what the page says.
+        if self.desktop() {
+            return;
+        }
         let (Some(session), cdp, commands) =
             (self.session(), self.cdp.clone(), self.commands.clone())
         else {
@@ -536,13 +637,24 @@ impl Device {
         });
     }
 
+    /// Brings the focused field back into view after the view shrank.
+    fn reveal(&self) {
+        if let Some(session) = self.session() {
+            self.cdp.send(
+                "Runtime.evaluate",
+                json!({"expression": "document.activeElement?.scrollIntoViewIfNeeded?.()"}),
+                Some(&session),
+            );
+        }
+    }
+
     async fn apply(&mut self, command: Command) {
         match command {
             Command::Popup { target, url } => {
                 if !self.stack.iter().any(|p| p.target == target)
                     && let Err(e) = self.adopt(target, url).await
                 {
-                    eprintln!("device simulator: popup not shown: {e}");
+                    eprintln!("{}: popup not shown: {e}", self.shared.label());
                 }
             }
             Command::Destroyed(target) => {
@@ -610,13 +722,7 @@ impl Device {
             }
             Command::Watched => {
                 if let Some(session) = self.session() {
-                    let l = layout(
-                        self.profile,
-                        self.standalone,
-                        self.custom,
-                        self.meta.as_ref(),
-                    );
-                    for pending in self.screencast(&session, l) {
+                    for pending in self.screencast(&session, self.layout()) {
                         let _ = pending.within(EMULATE).await;
                     }
                 }
@@ -638,12 +744,8 @@ impl Device {
                 self.custom = custom.filter(|_| self.profile == ProfileId::Screen);
                 self.emulate().await;
                 self.publish();
-                if reveal && let Some(session) = self.session() {
-                    self.cdp.send(
-                        "Runtime.evaluate",
-                        json!({"expression": "document.activeElement?.scrollIntoViewIfNeeded?.()"}),
-                        Some(&session),
-                    );
+                if reveal {
+                    self.reveal();
                 }
                 // Installed apps start fresh.
                 if was != self.standalone {
@@ -651,6 +753,25 @@ impl Device {
                     if let Some(session) = self.session() {
                         self.cdp.send("Page.reload", json!({}), Some(&session));
                     }
+                }
+            }
+            Command::Size { size, reveal } => {
+                if self.size != size {
+                    self.size = size;
+                    self.emulate().await;
+                    self.publish();
+                }
+                if reveal {
+                    self.reveal();
+                }
+            }
+            Command::Forward => {
+                if let Some(session) = self.session() {
+                    self.cdp.send(
+                        "Runtime.evaluate",
+                        json!({"expression": "history.forward()"}),
+                        Some(&session),
+                    );
                 }
             }
             Command::Restore => {

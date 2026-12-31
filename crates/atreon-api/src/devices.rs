@@ -1,4 +1,5 @@
-//! Device simulator: its settings and the WebSocket of a room's devices.
+//! Device simulator and room browser: their settings and the WebSockets of a
+//! room.
 //!
 //! The stream authenticates like the terminal, with its first message
 //! (`{"t":"auth","token":"..."}`, within 10 s). Text messages are JSON;
@@ -9,7 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use atreon_core::{RoomId, RoomState};
-use atreon_devices::{ClientMessage, DeviceError, LIMIT, Outgoing, RoomDevices, Viewer};
+use atreon_devices::{
+    BROWSER_LIMIT, ClientMessage, DeviceError, LIMIT, Outgoing, RoomDevices, Viewer,
+};
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
@@ -36,7 +39,10 @@ impl From<DeviceError> for ApiError {
             DeviceError::NotInstalled => {
                 ApiError::new(StatusCode::CONFLICT, "not_installed", message)
             }
-            DeviceError::Disabled | DeviceError::Limit(_) => ApiError::conflict(message),
+            DeviceError::Disabled
+            | DeviceError::Limit(_)
+            | DeviceError::BrowserDisabled
+            | DeviceError::BrowserLimit { .. } => ApiError::conflict(message),
             DeviceError::Invalid(_) => ApiError::invalid(message),
             _ => ApiError::internal(message),
         }
@@ -70,6 +76,20 @@ pub(crate) fn status(inner: &StateInner) -> DeviceSimulatorDto {
     }
 }
 
+/// The room browser, in the same shape. Only on the blocking pool too.
+pub(crate) fn browser_status(inner: &StateInner) -> DeviceSimulatorDto {
+    let unsupported_reason = atreon_adapters::chrome_unsupported();
+    DeviceSimulatorDto {
+        supported: unsupported_reason.is_none(),
+        unsupported_reason,
+        installed: inner.browsers.installed(),
+        version: inner.browsers.version(),
+        enabled: inner.browsers.enabled(),
+        limit: BROWSER_LIMIT,
+        rooms: inner.browsers.rooms(),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceSettings {
@@ -87,14 +107,44 @@ pub(crate) async fn save(
     .await
 }
 
+pub(crate) async fn save_browser(
+    State(state): State<AppState>,
+    Json(body): Json<DeviceSettings>,
+) -> Result<Json<DeviceSimulatorDto>, ApiError> {
+    blocking(&state, move |inner| {
+        inner.browsers.set_enabled(body.enabled)?;
+        Ok(Json(browser_status(inner)))
+    })
+    .await
+}
+
+/// Which of a room's two streams a socket is.
+#[derive(Clone, Copy)]
+enum Stream {
+    Devices,
+    Browser,
+}
+
 pub(crate) async fn upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Response {
+    serve(ws, state, id, Stream::Devices)
+}
+
+pub(crate) async fn upgrade_browser(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    serve(ws, state, id, Stream::Browser)
+}
+
+fn serve(ws: WebSocketUpgrade, state: AppState, id: String, stream: Stream) -> Response {
     ws.max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle(socket, state, id))
+        .on_upgrade(move |socket| handle(socket, state, id, stream))
 }
 
 async fn fail(mut socket: WebSocket, message: &str) {
@@ -112,7 +162,7 @@ async fn room(state: &AppState, id: RoomId) -> Result<(String, RoomState), ApiEr
     .await
 }
 
-async fn handle(mut socket: WebSocket, state: AppState, id: String) {
+async fn handle(mut socket: WebSocket, state: AppState, id: String, kind: Stream) {
     let first = tokio::time::timeout(AUTH_TIMEOUT, socket.recv()).await;
     let authenticated = match first {
         Ok(Some(Ok(Message::Text(text)))) => matches!(
@@ -136,7 +186,10 @@ async fn handle(mut socket: WebSocket, state: AppState, id: String) {
         Err(e) => return fail(socket, &e.message).await,
     };
 
-    let viewer = Arc::new(state.inner.devices.attach(id.get()));
+    let viewer = Arc::new(match kind {
+        Stream::Devices => state.inner.devices.attach(id.get()),
+        Stream::Browser => state.inner.browsers.attach(id.get()),
+    });
     let (mut sink, mut stream) = socket.split();
     // Sending apart from reading: a slow link never delays input.
     let outgoing = viewer.clone();
