@@ -102,6 +102,10 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
             axum::routing::put(devices::save),
         )
         .route(
+            "/integrations/room-browser",
+            axum::routing::put(devices::save_browser),
+        )
+        .route(
             "/rooms/{id}/azure",
             get(integrations::room_azure).post(integrations::link),
         )
@@ -173,6 +177,8 @@ pub(crate) fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/runs/{id}/terminal", get(terminal::upgrade))
         // The same, for the device simulator's screens and input.
         .route("/rooms/{id}/devices/stream", get(devices::upgrade))
+        // And for a room's browser.
+        .route("/rooms/{id}/browser/stream", get(devices::upgrade_browser))
         // A one-time link made by POST /files/download; the browser opens it
         // without the token, so it can save the file as it arrives.
         .route("/files/download/{ticket}", get(files::download))
@@ -621,7 +627,7 @@ async fn delete_room(
             }
         }
         inner.workspace().delete_room(room)?;
-        inner.devices.close_room(room.get());
+        inner.close_browsers(room.get());
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -696,7 +702,7 @@ async fn discard_room(
             }
         }
         inner.workspace().discard_pre_room(room)?;
-        inner.devices.close_room(room.get());
+        inner.close_browsers(room.get());
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -709,7 +715,7 @@ async fn close_room(
     blocking(&state, move |inner| {
         let id = room_id(id)?;
         inner.workspace().close_room(id)?;
-        inner.devices.close_room(id.get());
+        inner.close_browsers(id.get());
         Ok(Json(room_dto(inner, id)?))
     })
     .await
@@ -757,7 +763,7 @@ async fn release_room(
     blocking(&state, move |inner| {
         let id = room_id(id)?;
         inner.workspace().release_room(id)?;
-        inner.devices.close_room(id.get());
+        inner.close_browsers(id.get());
         Ok(Json(room_dto(inner, id)?))
     })
     .await

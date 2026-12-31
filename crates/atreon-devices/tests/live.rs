@@ -9,18 +9,56 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use atreon_devices::{Chrome, ClientMessage, DeviceError, Manager, Outgoing, Viewer};
+use atreon_devices::{Browsers, Chrome, ClientMessage, DeviceError, Manager, Outgoing, Viewer};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep, timeout_at};
 
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The tests time their gestures, so one Chrome at a time.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// What the served pages told about themselves.
 #[derive(Default)]
 struct Site {
     reports: Mutex<Vec<Value>>,
     version: AtomicU32,
+    /// Path, user agent and `sec-ch-ua` of each request.
+    heads: Mutex<Vec<[String; 3]>>,
 }
+
+/// Values the desktop page keeps, which must never reach the disk.
+const COOKIE: &str = "cookie-7f3a9c2e51d04b";
+const STORED: &str = "storage-4b8d1e06a2c97f";
+
+/// A page for a mouse and a keyboard. It tells its state ten times a second.
+const DESK: &str = r#"<!doctype html><meta charset=utf-8>
+<style>body{margin:0;font:20px monospace}body>*{position:absolute;margin:0;box-sizing:border-box}
+#b{left:20px;top:20px;width:120px;height:40px}#t{left:20px;top:80px;width:400px;height:30px}
+#i{left:20px;top:140px;width:240px;height:30px}#s{left:20px;top:200px;width:200px;height:40px}
+#box{left:500px;top:20px;width:200px;height:100px;overflow:auto}a{left:500px;top:140px;width:200px;height:40px}
+#p{left:500px;top:200px;width:200px;height:40px}#al{left:500px;top:260px;width:200px;height:40px}</style>
+<button id=b>Button</button><div id=t>alpha bravo charlie</div><input id=i>
+<select id=s><option>one</option><option>two</option><option>three</option></select>
+<div id=box><div style="height:2000px">scroll</div></div><a href="/desk?tab" target=_blank>Open tab</a>
+<button id=p>Sign in</button><button id=al>Alert</button>"#;
+
+const DESK_SCRIPT: &str = r#"
+const seen = { hover: 0, clicks: [], menus: 0, keys: [], wheel: null };
+b.onmouseover = () => seen.hover++;
+b.onclick = (e) => seen.clicks.push(e.detail);
+b.oncontextmenu = (e) => { e.preventDefault(); seen.menus++; };
+addEventListener('keydown', (e) => seen.keys.push([e.key, e.ctrlKey, e.shiftKey, e.altKey].join()));
+box.addEventListener('wheel', (e) => { seen.wheel = [e.deltaY > 0, e.shiftKey]; });
+p.onclick = () => window.open('/popup', 'sign', 'width=300,height=400');
+al.onclick = () => alert('hello');
+const middle = (el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+setInterval(() => report({ ...seen, ua: navigator.userAgent, brands: JSON.stringify(navigator.userAgentData?.brands),
+  w: innerWidth, h: innerHeight, dpr: devicePixelRatio, sel: String(getSelection()), value: i.value,
+  chosen: s.value, open: s.matches(':open'), options: [...s.options].map(middle),
+  marked: s.hasAttribute('data-atreon-open'), style: s.getAttribute('style'), scrolled: box.scrollTop,
+  cookie: document.cookie, stored: localStorage.secret ?? null }), 100);
+"#;
 
 const REPORT: &str = r#"
 const report = async (more = {}) => fetch('/report', { method: 'POST', body: JSON.stringify({
@@ -61,6 +99,15 @@ fn page(path: &str) -> (&'static str, &'static str, String) {
             );
             ("200 OK", html, body)
         }
+        "/desk" => (
+            "200 OK",
+            html,
+            format!(
+                "{DESK}<script>{REPORT}\
+                 document.cookie = 'probe={COOKIE};max-age=9999'; localStorage.secret = '{STORED}';\
+                 {DESK_SCRIPT}</script>"
+            ),
+        ),
         "/links" => (
             "200 OK",
             html,
@@ -142,14 +189,23 @@ fn serve(site: Arc<Site>) -> u16 {
                     return;
                 }
                 let mut length = 0;
+                let (mut agent, mut brands) = (String::new(), String::new());
                 let mut line = String::new();
                 while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = n.trim().parse().unwrap_or(0);
+                    let (name, value) = line.split_once(':').unwrap_or_default();
+                    match name.to_ascii_lowercase().as_str() {
+                        "content-length" => length = value.trim().parse().unwrap_or(0),
+                        "user-agent" => agent = value.trim().to_owned(),
+                        "sec-ch-ua" => brands = value.trim().to_owned(),
+                        _ => {}
                     }
                     line.clear();
                 }
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                if path != "/report" {
+                    let head = [path.clone(), agent, brands];
+                    site.heads.lock().unwrap().push(head);
+                }
                 let (status, kind, body, cache) = if path == "/report" {
                     let mut body = vec![0; length];
                     if reader.read_exact(&mut body).is_ok()
@@ -278,6 +334,7 @@ async fn gone(profile: &Path) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Google Chrome"]
 async fn drives_a_real_chrome() {
+    let _alone = ONE_AT_A_TIME.lock().await;
     let program = std::env::var_os("ATREON_TEST_CHROME")
         .map_or_else(|| "/opt/google/chrome/chrome".into(), PathBuf::from);
     let tmp = tempfile::tempdir().unwrap();
@@ -480,5 +537,289 @@ async fn drives_a_real_chrome() {
         .unwrap();
     manager.shutdown().await;
     gone(&profile).await;
+    println!("PASS nothing left after shutdown");
+}
+
+impl Client {
+    #[allow(clippy::too_many_arguments)]
+    fn mouse(
+        &self,
+        kind: &str,
+        x: f64,
+        y: f64,
+        button: &str,
+        buttons: u32,
+        clicks: u32,
+        mods: u32,
+    ) {
+        self.send(
+            json!({"t": "mouse", "id": 0, "kind": kind, "x": x, "y": y, "button": button,
+            "buttons": buttons, "clicks": clicks, "mods": mods}),
+        );
+    }
+
+    /// Moves there and clicks `times` times with the left button.
+    async fn click(&self, x: f64, y: f64, times: u32) {
+        self.mouse("move", x, y, "none", 0, 0, 0);
+        for n in 1..=times {
+            self.mouse("down", x, y, "left", 1, n, 0);
+            self.mouse("up", x, y, "left", 0, n, 0);
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+
+    /// Presses and releases a key.
+    fn press(&self, key: &str, code: &str, vk: u32, mods: u32) {
+        let text = (key.chars().count() == 1 && mods & 7 == 0).then_some(key);
+        for down in [true, false] {
+            self.send(
+                json!({"t": "stroke", "id": 0, "down": down, "key": key, "code": code,
+                "vk": vk, "mods": mods, "repeat": false, "location": 0, "text": text}),
+            );
+        }
+    }
+
+    /// Opens the select of `page` with the mouse and clicks its `option`.
+    async fn choose(&self, page: &str, option: usize, value: &str) {
+        self.click(120.0, 220.0, 1).await;
+        let open = self.page(page, |r| r["open"] == true).await;
+        let at = &open["options"][option];
+        let (x, y) = (at[0].as_f64().unwrap(), at[1].as_f64().unwrap());
+        sleep(Duration::from_millis(200)).await;
+        self.click(x, y, 1).await;
+        let after = self
+            .page(page, |r| r["chosen"] == value && r["marked"] == false)
+            .await;
+        assert_eq!(after["style"], Value::Null, "its style came back");
+    }
+}
+
+/// Every file under `dir`; one Chrome removes meanwhile is skipped.
+fn files(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => files(&entry.path(), found),
+            Ok(kind) if kind.is_file() => found.push(entry.path()),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Google Chrome"]
+async fn drives_a_desktop_browser() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    const CTRL: u32 = 2;
+    const SHIFT: u32 = 8;
+    let program = std::env::var_os("ATREON_TEST_CHROME")
+        .map_or_else(|| "/opt/google/chrome/chrome".into(), PathBuf::from);
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path().join("browsers/1");
+    let browsers = Browsers::new(tmp.path().to_owned(), Arc::new(Chrome::at(program)));
+    browsers.set_enabled(true).unwrap();
+    let site = Arc::new(Site::default());
+    let port = serve(site.clone());
+    let url = |page: &str| format!("localhost:{port}{page}");
+    let client = |room| Client {
+        viewer: browsers.attach(room),
+        site: site.clone(),
+    };
+    let (c, other) = (client(1), client(2));
+    for (client, page) in [(&c, "/desk"), (&other, "/tab")] {
+        let ticket = client.viewer.reserve("r").unwrap();
+        assert_eq!(ticket.open("", &url(page)).await.unwrap(), 0);
+    }
+    c.send(json!({"t": "watch", "id": 0}));
+    let frame = c.frame().await;
+    assert_eq!((frame[0], &frame[1..3]), (0, &[0xff, 0xd8][..]));
+
+    let first = c.page("/desk", |r| r["w"] == 1280 && r["h"] == 800).await;
+    for text in [&first["ua"], &first["brands"]] {
+        let text = text.as_str().unwrap();
+        assert!(
+            text.contains("Chrome") && !text.contains("Headless"),
+            "{text}"
+        );
+    }
+    println!("PASS user agent");
+
+    c.click(80.0, 40.0, 3).await;
+    let clicked = c.page("/desk", |r| r["clicks"] == json!([1, 2, 3])).await;
+    assert!(clicked["hover"].as_u64().unwrap() > 0);
+    c.mouse("down", 80.0, 40.0, "right", 2, 1, 0);
+    c.mouse("up", 80.0, 40.0, "right", 0, 1, 0);
+    c.page("/desk", |r| r["menus"] == 1).await;
+    println!("PASS hover, double, triple and right click");
+
+    // A drag across the text selects it; a double click takes one word.
+    c.mouse("move", 22.0, 92.0, "none", 0, 0, 0);
+    c.mouse("down", 22.0, 92.0, "left", 1, 1, 0);
+    c.mouse("move", 100.0, 92.0, "left", 1, 0, 0);
+    c.mouse("up", 100.0, 92.0, "left", 0, 1, 0);
+    c.page("/desk", |r| {
+        r["sel"].as_str().is_some_and(|s| s.starts_with("alpha"))
+    })
+    .await;
+    sleep(Duration::from_millis(600)).await;
+    c.click(115.0, 92.0, 2).await;
+    c.page("/desk", |r| {
+        r["sel"].as_str().map(str::trim) == Some("bravo")
+    })
+    .await;
+    c.send(json!({"t": "copy", "id": 0}));
+    let copied = c.until("copied", |m| m["t"] == "copied").await;
+    assert_eq!(copied["text"].as_str().map(str::trim), Some("bravo"));
+    println!("PASS drag selection, double click and copy");
+
+    c.mouse("move", 600.0, 70.0, "none", 0, 0, 0);
+    c.send(json!({"t": "wheel", "id": 0, "x": 600, "y": 70, "dx": 0, "dy": 200, "mods": 0}));
+    c.page("/desk", |r| {
+        r["scrolled"].as_f64() > Some(0.0) && r["wheel"] == json!([true, false])
+    })
+    .await;
+    c.send(json!({"t": "wheel", "id": 0, "x": 600, "y": 70, "dx": 0, "dy": 50, "mods": SHIFT}));
+    c.page("/desk", |r| r["wheel"][1] == true).await;
+    println!("PASS wheel");
+
+    c.click(100.0, 155.0, 1).await;
+    for (key, code, vk) in [("o", "KeyO", 79), ("n", "KeyN", 78), ("e", "KeyE", 69)] {
+        c.press(key, code, vk, 0);
+    }
+    c.page("/desk", |r| r["value"] == "one").await;
+    c.press("Home", "Home", 36, 0);
+    c.send(json!({"t": "text", "id": 0, "text": "two "}));
+    c.page("/desk", |r| r["value"] == "two one").await;
+    c.press("End", "End", 35, 0);
+    c.press("ArrowLeft", "ArrowLeft", 37, SHIFT);
+    c.press("Backspace", "Backspace", 8, 0);
+    c.page("/desk", |r| r["value"] == "two on").await;
+    c.press("z", "KeyZ", 90, CTRL);
+    c.page("/desk", |r| r["value"] == "two one").await;
+    // The selection is read before the key cuts it, and one Ctrl+Z undoes
+    // the cut alone.
+    c.press("a", "KeyA", 65, CTRL);
+    c.send(json!({"t": "copy", "id": 0}));
+    c.press("x", "KeyX", 88, CTRL);
+    let cut = c.until("cut", |m| m["t"] == "copied").await;
+    assert_eq!(cut["text"], "two one");
+    c.page("/desk", |r| r["value"] == "").await;
+    c.press("z", "KeyZ", 90, CTRL);
+    c.page("/desk", |r| r["value"] == "two one").await;
+    sleep(Duration::from_millis(300)).await;
+    c.page("/desk", |r| r["value"] == "two one").await;
+    c.press("Z", "KeyZ", 90, CTRL | SHIFT);
+    c.page("/desk", |r| r["value"] == "").await;
+    c.press("y", "KeyY", 89, CTRL);
+    c.press("a", "KeyA", 65, CTRL);
+    c.press("k", "KeyK", 75, 0);
+    let typed = c.page("/desk", |r| r["value"] == "k").await;
+    let keys = typed["keys"].as_array().unwrap();
+    assert!(keys.contains(&json!("a,true,false,false")), "{keys:?}");
+    assert!(
+        keys.contains(&json!("ArrowLeft,false,true,false")),
+        "{keys:?}"
+    );
+    c.press("Tab", "Tab", 9, 0);
+    c.press("ArrowDown", "ArrowDown", 40, 0);
+    c.page("/desk", |r| r["chosen"] == "two").await;
+    println!("PASS keyboard with modifiers");
+
+    c.press("Escape", "Escape", 27, 0);
+    c.choose("/desk", 2, "three").await;
+    c.choose("/desk", 0, "one").await;
+    println!("PASS select by mouse");
+
+    c.send(json!({"t": "size", "id": 0, "w": 900, "h": 500, "dpr": 2, "reveal": true}));
+    c.until("resized", |m| m["devices"][0]["w"] == 900).await;
+    c.page("/desk", |r| r["w"] == 900 && r["h"] == 500 && r["dpr"] == 2)
+        .await;
+    println!("PASS resize");
+
+    // A new tab lies on top; Back closes it, having nowhere to go.
+    c.click(550.0, 160.0, 1).await;
+    c.until("new tab", |m| m["devices"][0]["popup"] == true)
+        .await;
+    c.page("/desk?tab", |r| r["w"] == 900).await;
+    sleep(Duration::from_millis(500)).await;
+    c.choose("/desk?tab", 1, "two").await;
+    c.send(json!({"t": "back", "id": 0}));
+    c.until("tab closed", |m| m["devices"][0]["popup"] == false)
+        .await;
+    sleep(Duration::from_millis(500)).await;
+    c.click(550.0, 220.0, 1).await;
+    c.until("popup", |m| m["devices"][0]["popup"] == true).await;
+    c.page("/popup", |_| true).await;
+    sleep(Duration::from_millis(500)).await;
+    c.click(120.0, 125.0, 1).await;
+    c.until("popup gone", |m| m["devices"][0]["popup"] == false)
+        .await;
+    println!("PASS popup and Back");
+
+    let heads = site.heads.lock().unwrap().clone();
+    for path in ["/desk", "/desk?tab", "/popup"] {
+        let [_, agent, brands] = heads.iter().find(|h| h[0] == path).unwrap();
+        assert!(
+            agent.contains("Chrome/") && !agent.contains("Headless"),
+            "{agent}"
+        );
+        assert!(
+            brands.contains("Chrom") && !brands.contains("Headless"),
+            "{brands}"
+        );
+    }
+    println!("PASS clean headers from the first request");
+
+    sleep(Duration::from_millis(500)).await;
+    c.click(550.0, 280.0, 1).await;
+    let dialog = c.until("dialog", |m| m["t"] == "dialog").await;
+    assert_eq!(dialog["message"], "hello");
+    c.send(json!({"t": "dialog", "id": 0, "accept": true}));
+    c.until("answered", |m| m["t"] == "dialog_closed").await;
+    println!("PASS dialog");
+
+    c.send(json!({"t": "go", "id": 0, "url": url("/tab?next")}));
+    c.page("/tab?next", |_| true).await;
+    let reloaded = |page: &str| site.reports.lock().unwrap().retain(|r| r["page"] != page);
+    reloaded("/desk");
+    c.send(json!({"t": "back", "id": 0}));
+    c.page("/desk", |_| true).await;
+    reloaded("/tab?next");
+    c.send(json!({"t": "forward", "id": 0}));
+    c.page("/tab?next", |_| true).await;
+    reloaded("/desk");
+    c.send(json!({"t": "back", "id": 0}));
+    let kept = c.page("/desk", |_| true).await;
+    assert!(kept["cookie"].as_str().unwrap().contains(COOKIE), "{kept}");
+    assert_eq!(kept["stored"], STORED);
+    println!("PASS back and forward");
+
+    // Chrome writes cookies and storage to disk within half a minute, if it
+    // is going to.
+    sleep(Duration::from_secs(35)).await;
+    let mut found = Vec::new();
+    files(&profile, &mut found);
+    assert!(!found.is_empty(), "Chrome has a profile");
+    for path in &found {
+        let bytes = std::fs::read(path).unwrap_or_default();
+        for secret in [COOKIE, STORED] {
+            let wide: Vec<u8> = secret.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            for needle in [secret.as_bytes(), &wide] {
+                assert!(
+                    !bytes.windows(needle.len()).any(|w| w == needle),
+                    "{secret} is in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+    println!("PASS no cookie or local storage in {} files", found.len());
+
+    browsers.close_room(1);
+    gone(&profile).await;
+    let second = tmp.path().join("browsers/2");
+    assert!(second.exists() && !processes(&second).is_empty());
+    println!("PASS closed with its room, the other stays");
+    browsers.shutdown().await;
+    gone(&second).await;
     println!("PASS nothing left after shutdown");
 }

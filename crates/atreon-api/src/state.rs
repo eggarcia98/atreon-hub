@@ -70,7 +70,7 @@ pub struct Tools {
     pub home: PathBuf,
     /// `$XDG_CONFIG_HOME` of the service user, if set.
     pub config_home: Option<PathBuf>,
-    /// The browser of the device simulator.
+    /// The browser of the device simulator and of the rooms.
     pub browser: Arc<dyn atreon_devices::Launcher>,
 }
 
@@ -104,6 +104,7 @@ pub(crate) struct StateInner {
     agents: Mutex<Agents>,
     pub(crate) updater: Updater,
     pub(crate) devices: atreon_devices::Manager,
+    pub(crate) browsers: atreon_devices::Browsers,
 }
 
 /// The update job of this process, and the restart it may ask for.
@@ -165,6 +166,12 @@ impl StateInner {
         agents.opencode.clone()
     }
 
+    /// Closes what a room had in Chrome: its devices and its browser.
+    pub(crate) fn close_browsers(&self, room: u64) {
+        self.devices.close_room(room);
+        self.browsers.close_room(room);
+    }
+
     pub(crate) fn workspace(&self) -> MutexGuard<'_, Workspace> {
         self.workspace.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -184,11 +191,13 @@ impl AppState {
         instance: InstanceInfo,
         tools: Tools,
     ) -> Self {
-        let devices =
-            atreon_devices::Manager::new(workspace.root().data_dir(), tools.browser.clone());
+        let data_dir = workspace.root().data_dir();
+        let devices = atreon_devices::Manager::new(data_dir.clone(), tools.browser.clone());
+        let browsers = atreon_devices::Browsers::new(data_dir, tools.browser.clone());
         Self {
             inner: Arc::new(StateInner {
                 devices,
+                browsers,
                 workspace: Mutex::new(workspace),
                 supervisor,
                 token,
@@ -204,10 +213,13 @@ impl AppState {
         }
     }
 
-    /// Closes the simulated devices and stops their browser, before the
-    /// server exits.
+    /// Closes the simulated devices and the room browsers and stops their
+    /// Chromes, before the server exits.
     pub async fn shutdown_devices(&self) {
-        self.inner.devices.shutdown().await;
+        tokio::join!(
+            self.inner.devices.shutdown(),
+            self.inner.browsers.shutdown()
+        );
     }
 
     /// Loads the last update job (after [`atreon_update::reconcile`]).

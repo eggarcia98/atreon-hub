@@ -1,4 +1,4 @@
-//! What a client of the device stream sends.
+//! What a client of the device stream, or of a room's browser, sends.
 
 use serde::Deserialize;
 
@@ -74,6 +74,8 @@ pub enum ClientMessage {
         y: f64,
         dx: f64,
         dy: f64,
+        #[serde(default)]
+        mods: u32,
     },
     Text {
         id: u8,
@@ -100,5 +102,49 @@ pub enum ClientMessage {
     },
     Watch {
         id: Option<u8>,
+    },
+    // The rest is for a room's browser; a simulated device ignores it.
+    // `mods` is Alt 1, Ctrl 2, Meta 4, Shift 8.
+    Size {
+        id: u8,
+        w: f64,
+        h: f64,
+        dpr: f64,
+        #[serde(default)]
+        reveal: bool,
+    },
+    Mouse {
+        id: u8,
+        kind: String,
+        x: f64,
+        y: f64,
+        button: String,
+        #[serde(default)]
+        buttons: u32,
+        #[serde(default)]
+        clicks: u32,
+        #[serde(default)]
+        mods: u32,
+    },
+    Stroke {
+        id: u8,
+        down: bool,
+        key: String,
+        code: String,
+        vk: u32,
+        #[serde(default)]
+        mods: u32,
+        #[serde(default)]
+        repeat: bool,
+        #[serde(default)]
+        location: u32,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    Forward {
+        id: u8,
+    },
+    Copy {
+        id: u8,
     },
 }

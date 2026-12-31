@@ -8,7 +8,7 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
 use crate::fake::Fake;
-use crate::{ClientMessage, DeviceError, Manager, Outgoing, Viewer};
+use crate::{Browsers, ClientMessage, DeviceError, Manager, Outgoing, Viewer};
 
 struct Rig {
     _tmp: TempDir,
@@ -473,7 +473,363 @@ async fn concurrent_switches_leave_file_and_memory_agreeing() {
         for switch in switches {
             switch.await.unwrap();
         }
-        let saved = crate::profile::load_enabled(r._tmp.path()).unwrap();
+        let saved = crate::profile::load_enabled(r._tmp.path(), "device-simulator.json").unwrap();
         assert_eq!(saved, r.manager.enabled());
     }
+}
+
+struct Desk {
+    tmp: TempDir,
+    fake: Fake,
+    browsers: Browsers,
+}
+
+fn desk() -> Desk {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    let browsers = Browsers::new(tmp.path().to_owned(), Arc::new(fake.clone()));
+    browsers.set_enabled(true).unwrap();
+    Desk {
+        tmp,
+        fake,
+        browsers,
+    }
+}
+
+async fn browse(viewer: &Viewer) -> u8 {
+    let ticket = viewer.reserve("a room").unwrap();
+    ticket.open("", "").await.unwrap()
+}
+
+fn size(viewer: &Viewer, w: u32, h: u32) {
+    send(
+        viewer,
+        json!({"t": "size", "id": 0, "w": w, "h": h, "dpr": 1.5, "reveal": false}),
+    );
+}
+
+#[tokio::test]
+async fn each_room_has_a_chrome_of_its_own_and_only_three_have_one() {
+    let d = desk();
+    let viewers: Vec<Viewer> = (1..=4).map(|room| d.browsers.attach(room)).collect();
+    for (name, v) in ["one", "two", "three"].into_iter().zip(&viewers) {
+        v.reserve(name).unwrap().open("iphone", "").await.unwrap();
+    }
+    let launched = d.fake.launched();
+    let dirs: Vec<_> = launched.iter().map(|(dir, _)| dir.clone()).collect();
+    let browsers = d.tmp.path().join("browsers");
+    assert_eq!(dirs, ["1", "2", "3"].map(|room| browsers.join(room)));
+    assert!(dirs.iter().all(|dir| dir.is_dir()));
+    for (_, extra) in &launched {
+        assert_eq!(
+            extra,
+            &[
+                "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
+               (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+            ]
+        );
+    }
+
+    // The fourth room is told who has them, and a room has only one.
+    let error = viewers[3].reserve("four").map(|_| ()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "At most 3 rooms can have a browser open (in use by one, two, three). Close one first."
+    );
+    let again = d.browsers.attach(1);
+    let error = again.reserve("one").map(|_| ()).unwrap_err();
+    assert!(error.to_string().contains("already open"), "{error}");
+    let state = until(&again, |m| m["t"] == "state").await;
+    assert_eq!(state["devices"][0]["profile"], "desktop");
+    assert_eq!((&state["limit"], &state["others"]), (&json!(3), &json!([])));
+    assert_eq!(d.browsers.rooms().len(), 3);
+
+    // Closing one stops its Chrome alone and frees the place.
+    d.browsers.close_room(2);
+    wait("its profile to go", || !dirs[1].exists()).await;
+    assert!(dirs[0].is_dir() && dirs[2].is_dir());
+    assert_eq!(d.fake.calls("Browser.close").len(), 1);
+    browse(&viewers[3]).await;
+
+    // The switch closes them all, and a later client finds it off.
+    d.browsers.set_enabled(false).unwrap();
+    until(&viewers[0], |m| {
+        m["enabled"] == false && m["devices"] == json!([])
+    })
+    .await;
+    assert!(d.browsers.rooms().is_empty());
+    let late = d.browsers.attach(9);
+    assert!(matches!(
+        late.reserve("late").map(|_| ()),
+        Err(DeviceError::BrowserDisabled)
+    ));
+    wait("all profiles to go", || {
+        dirs.iter().all(|dir| !dir.exists())
+    })
+    .await;
+    d.browsers.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_room_closed_while_its_browser_opens_launches_nothing() {
+    let d = desk();
+    let v = d.browsers.attach(1);
+    let ticket = v.reserve("a room").unwrap();
+    d.browsers.close_room(1);
+    assert!(d.browsers.rooms().is_empty());
+    assert!(ticket.open("", "").await.is_err());
+    assert_eq!(d.fake.launches(), 0);
+}
+
+#[tokio::test]
+async fn a_browser_and_the_simulator_leave_each_other_alone() {
+    let r = rig();
+    let browsers = Browsers::new(r._tmp.path().to_owned(), Arc::new(r.fake.clone()));
+    assert!(!browsers.enabled(), "the switches are apart");
+    browsers.set_enabled(true).unwrap();
+    let (phone, one, two) = (r.manager.attach(1), browsers.attach(1), browsers.attach(2));
+    open(&phone).await;
+    browse(&one).await;
+    browse(&two).await;
+    assert_eq!(r.fake.launches(), 3);
+
+    browsers.close_room(1);
+    until(&one, |m| m["devices"] == json!([])).await;
+    assert_eq!((r.manager.rooms().len(), browsers.rooms().len()), (1, 1));
+    r.manager.set_enabled(false).unwrap();
+    assert!(browsers.enabled());
+    assert_eq!(browsers.rooms()[0].id, 2);
+    browsers.shutdown().await;
+    assert!(!r._tmp.path().join("browsers/2").exists());
+}
+
+#[tokio::test]
+async fn a_desktop_page_gets_no_phone_emulation_and_the_size_of_a_watcher() {
+    let d = desk();
+    let first = d.browsers.attach(1);
+    let id = browse(&first).await;
+    for method in [
+        "Emulation.setTouchEmulationEnabled",
+        "Emulation.setUserAgentOverride",
+        "Emulation.setSafeAreaInsetsOverride",
+        "Runtime.enable",
+    ] {
+        assert!(d.fake.calls(method).is_empty(), "{method}");
+    }
+    let metrics = || {
+        let params = d.fake.calls("Emulation.setDeviceMetricsOverride");
+        params.last().unwrap().params.clone()
+    };
+    assert_eq!(
+        metrics(),
+        json!({"width": 1280, "height": 800, "deviceScaleFactor": 1.0, "mobile": false})
+    );
+    let script = d.fake.calls("Page.addScriptToEvaluateOnNewDocument");
+    assert!(
+        script[0].params["source"]
+            .as_str()
+            .unwrap()
+            .contains("base-select")
+    );
+
+    send(&first, json!({"t": "watch", "id": id}));
+    let second = d.browsers.attach(1);
+    send(&second, json!({"t": "watch", "id": id}));
+    size(&first, 5000, 10);
+    until(&first, |m| m["devices"][0]["w"] == 1920).await;
+    assert_eq!(metrics()["height"], 200);
+    size(&second, 800, 600);
+    until(&first, |m| m["devices"][0]["w"] == 800).await;
+    let changes = d.fake.calls("Emulation.setDeviceMetricsOverride").len();
+    size(&second, 800, 600);
+    // The phone's messages are not the browser's.
+    send(
+        &second,
+        json!({"t": "profile", "id": id, "profile": "iphone"}),
+    );
+
+    // The one whose size it had stops watching.
+    send(&second, json!({"t": "watch", "id": null}));
+    until(&first, |m| m["devices"][0]["w"] == 1920).await;
+    assert_eq!(
+        d.fake.calls("Emulation.setDeviceMetricsOverride").len(),
+        changes + 1,
+        "an unchanged size is not applied again"
+    );
+    send(&second, json!({"t": "watch", "id": id}));
+    size(&second, 640, 480);
+    until(&first, |m| m["devices"][0]["w"] == 640).await;
+    drop(second);
+    until(&first, |m| m["devices"][0]["w"] == 1920).await;
+}
+
+#[tokio::test]
+async fn mouse_keys_and_copy_reach_the_page() {
+    let d = desk();
+    let (v, other) = (d.browsers.attach(1), d.browsers.attach(1));
+    let id = browse(&v).await;
+
+    send(
+        &v,
+        json!({"t": "mouse", "id": id, "kind": "down", "x": 10, "y": 20, "button": "right",
+               "buttons": 2, "clicks": 9, "mods": 255}),
+    );
+    send(
+        &v,
+        json!({"t": "wheel", "id": id, "x": 1, "y": 2, "dx": 3, "dy": 4, "mods": 2}),
+    );
+    let stroke = |down: bool, key: &str, mods: u32, text: Value| {
+        send(
+            &v,
+            json!({"t": "stroke", "id": id, "down": down, "key": key, "code": "KeyZ",
+                   "vk": 90, "mods": mods, "repeat": false, "location": 0, "text": text}),
+        );
+    };
+    stroke(true, "z", 0, "z".into());
+    stroke(false, "z", 0, "z".into());
+    stroke(true, "Z", 10, Value::Null);
+    stroke(true, "Enter", 0, Value::Null);
+    stroke(true, "Enter", 2, Value::Null);
+    stroke(true, "a", 2, Value::Null);
+    send(&v, json!({"t": "forward", "id": id}));
+
+    wait("keys", || d.fake.calls("Input.dispatchKeyEvent").len() == 6).await;
+    let mouse = d.fake.calls("Input.dispatchMouseEvent");
+    assert_eq!(
+        mouse[0].params,
+        json!({"type": "mousePressed", "x": 10.0, "y": 20.0, "button": "right",
+               "buttons": 2, "clickCount": 3, "modifiers": 15})
+    );
+    assert_eq!(mouse[1].params["modifiers"], 2);
+    let keys: Vec<Value> = d
+        .fake
+        .calls("Input.dispatchKeyEvent")
+        .into_iter()
+        .map(|s| s.params)
+        .collect();
+    let kinds: Vec<&str> = keys.iter().map(|k| k["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "keyDown",
+            "keyUp",
+            "rawKeyDown",
+            "keyDown",
+            "rawKeyDown",
+            "rawKeyDown"
+        ]
+    );
+    assert_eq!(
+        (&keys[0]["text"], &keys[1]["text"]),
+        (&json!("z"), &Value::Null)
+    );
+    assert_eq!(keys[2]["commands"], json!(["redo"]));
+    assert_eq!(keys[3]["text"], "\r");
+    assert_eq!(keys[5]["commands"], json!(["selectAll"]));
+    wait("forward", || {
+        d.fake
+            .calls("Runtime.evaluate")
+            .iter()
+            .any(|s| s.params["expression"] == "history.forward()")
+    })
+    .await;
+
+    // Only known kinds and buttons, and short keys.
+    for message in [
+        json!({"t": "mouse", "id": id, "kind": "drag", "x": 1, "y": 1, "button": "left"}),
+        json!({"t": "mouse", "id": id, "kind": "down", "x": 1, "y": 1, "button": "back"}),
+        json!({"t": "stroke", "id": id, "down": true, "key": "x".repeat(65), "code": "",
+               "vk": 0}),
+    ] {
+        send(&v, message);
+        until(&v, |m| m["t"] == "error").await;
+    }
+    assert_eq!(d.fake.calls("Input.dispatchMouseEvent").len(), 2);
+    assert_eq!(d.fake.calls("Input.dispatchKeyEvent").len(), 6);
+
+    d.fake.set_evaluation("é".repeat(600_000).into());
+    send(&v, json!({"t": "copy", "id": id}));
+    let copied = until(&v, |m| m["t"] == "copied").await;
+    assert_eq!(copied["text"].as_str().unwrap().len(), 1024 * 1024);
+    // Nobody else is told.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+    while let Ok(Some(out)) = tokio::time::timeout_at(deadline, other.next()).await {
+        if let Outgoing::Text(text) = out {
+            assert!(!text.contains("copied"), "{}", &text[..80]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_simulator_ignores_a_browsers_messages() {
+    let r = rig();
+    let v = r.manager.attach(1);
+    let ticket = v.reserve("a room").unwrap();
+    let id = ticket.open("desktop", "").await.unwrap();
+    until(&v, |m| m["devices"][0]["profile"] == "iphone").await;
+    let metrics = r.fake.calls("Emulation.setDeviceMetricsOverride").len();
+    for message in [
+        json!({"t": "size", "id": id, "w": 800, "h": 600, "dpr": 1}),
+        json!({"t": "mouse", "id": id, "kind": "down", "x": 1, "y": 1, "button": "left"}),
+        json!({"t": "stroke", "id": id, "down": true, "key": "a", "code": "KeyA", "vk": 65}),
+        json!({"t": "forward", "id": id}),
+        json!({"t": "copy", "id": id}),
+    ] {
+        send(&v, message);
+    }
+    send(
+        &v,
+        json!({"t": "wheel", "id": id, "x": 1, "y": 2, "dx": 3, "dy": 4, "mods": 2}),
+    );
+    wait("wheel", || {
+        !r.fake.calls("Input.dispatchMouseEvent").is_empty()
+    })
+    .await;
+    sleep(Duration::from_millis(50)).await;
+    let inputs: Vec<_> = r
+        .fake
+        .sent()
+        .into_iter()
+        .filter(|s| s.method.starts_with("Input."))
+        .collect();
+    assert_eq!(inputs.len(), 1, "{inputs:?}");
+    assert_eq!(inputs[0].params["modifiers"], Value::Null);
+    assert_eq!(
+        r.fake.calls("Emulation.setDeviceMetricsOverride").len(),
+        metrics
+    );
+    assert!(r.fake.calls("Runtime.evaluate").iter().all(|s| {
+        let script = s.params["expression"].as_str().unwrap_or_default();
+        script != "history.forward()" && !script.contains("toWellFormed")
+    }));
+    assert_eq!(r.fake.launched()[0].1, ["--hide-scrollbars"]);
+}
+
+#[tokio::test]
+async fn keys_after_a_copy_wait_for_the_selection() {
+    let d = desk();
+    let v = d.browsers.attach(1);
+    let id = browse(&v).await;
+    d.fake.mute("Runtime.evaluate");
+    send(&v, json!({"t": "copy", "id": id}));
+    send(
+        &v,
+        json!({"t": "stroke", "id": id, "down": true, "key": "x", "code": "KeyX",
+               "vk": 88, "mods": 2}),
+    );
+    send(&v, json!({"t": "text", "id": id, "text": "later"}));
+    sleep(Duration::from_millis(100)).await;
+    assert!(d.fake.calls("Input.dispatchKeyEvent").is_empty());
+    assert!(d.fake.calls("Input.insertText").is_empty());
+    // A page that never answers holds them only so long.
+    until(&v, |m| m["t"] == "error").await;
+    wait("held keys", || !d.fake.calls("Input.insertText").is_empty()).await;
+    let order: Vec<String> = d
+        .fake
+        .sent()
+        .into_iter()
+        .map(|s| s.method)
+        .filter(|m| m.starts_with("Input."))
+        .collect();
+    assert_eq!(order, ["Input.dispatchKeyEvent", "Input.insertText"]);
 }

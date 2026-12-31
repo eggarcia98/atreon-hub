@@ -27,7 +27,6 @@ const PIPE_SCRIPT: &str = r#"exec "$@" 3<&0 4>&1 </dev/null >/dev/null"#;
 const FLAGS: &[&str] = &[
     "--headless=new",
     "--remote-debugging-pipe",
-    "--hide-scrollbars",
     "--no-first-run",
     "--no-default-browser-check",
     "--password-store=basic",
@@ -54,8 +53,9 @@ pub trait Launcher: Send + Sync + std::fmt::Debug + 'static {
     fn installed(&self) -> bool;
     /// May run the program, so call it off the async threads.
     fn version(&self) -> Option<String>;
-    /// Starts the browser with its profile in `profile`.
-    fn launch(&self, profile: &Path) -> io::Result<Connection>;
+    /// Starts the browser with its profile in `profile`, adding the `extra`
+    /// flags to its own.
+    fn launch(&self, profile: &Path, extra: &[String]) -> io::Result<Connection>;
 }
 
 #[derive(Debug, Clone)]
@@ -111,13 +111,14 @@ impl Launcher for Chrome {
         Some(version)
     }
 
-    fn launch(&self, profile: &Path) -> io::Result<Connection> {
+    fn launch(&self, profile: &Path, extra: &[String]) -> io::Result<Connection> {
         let mut data_dir = OsString::from("--user-data-dir=");
         data_dir.push(profile);
         let mut child = Command::new("/bin/sh")
             .args(["-c", PIPE_SCRIPT, "sh"])
             .arg(&self.program)
             .args(FLAGS)
+            .args(extra)
             .arg(data_dir)
             .arg("about:blank")
             .env_clear()
