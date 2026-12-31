@@ -5,6 +5,7 @@
   import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, errorMessage, newIdempotencyKey, type Run, type Room, type Session } from '../lib/api';
+  import BrowserView from '../lib/BrowserView.svelte';
   import ChangesPanel from '../lib/ChangesPanel.svelte';
   import { layout as screen } from '../lib/layout.svelte';
   import ConsolePane from '../lib/ConsolePane.svelte';
@@ -25,7 +26,7 @@
   import TerminalView from '../lib/TerminalView.svelte';
   import RoomExplorer from '../lib/RoomExplorer.svelte';
   import { dragSplitter } from '../lib/drag';
-  import { activeFile, roomFiles, roomTabs, showSession, togglePanel } from '../lib/roomTabs.svelte';
+  import { activeFile, BROWSER, roomFiles, roomTabs, showSession, togglePanel } from '../lib/roomTabs.svelte';
 
   let { id }: { id: string } = $props();
 
@@ -422,6 +423,9 @@
               {/if}
             {/each}
           {/await}
+        {/if}
+        {#if shownFile === BROWSER}
+          {#key run.room_id}<BrowserView room={run.room_id} />{/key}
         {/if}
         <div class="term" class:covered={!!shownFile}>
         {#if run.state === 'interrupted'}

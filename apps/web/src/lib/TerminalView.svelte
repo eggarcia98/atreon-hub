@@ -11,6 +11,7 @@
   import { Terminal, type ILink } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { errorMessage, pasteImage, terminalAuthMessage, terminalUrl } from './api';
+  import { writeClipboard } from './clipboard';
   import { reconnectingTerminals } from './data.svelte';
   import { layout } from './layout.svelte';
   import Icon from './Icon.svelte';
@@ -157,34 +158,6 @@
   /** Longest link an agent may ask to open, as `atreon open-url` allows. */
   const MAX_LINK = 4096;
 
-  /**
-   * Copies to this computer's clipboard. Safari and the desktop app accept
-   * it only during a key press or click, so a call outside one may fail.
-   */
-  async function writeClipboard(text: string): Promise<boolean> {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Older path, also bound to a user action.
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      let ok = false;
-      try {
-        ok = document.execCommand('copy');
-      } catch {
-        ok = false;
-      }
-      area.remove();
-      term?.focus();
-      return ok;
-    }
-  }
-
   function flashCopied() {
     copiedNote = true;
     setTimeout(() => (copiedNote = false), 1200);
@@ -214,7 +187,7 @@
     if (key !== 'c' || !term.hasSelection()) return true;
     e.preventDefault();
     const text = term.getSelection();
-    void writeClipboard(text).then((ok) => {
+    void writeClipboard(text, () => term?.focus()).then((ok) => {
       if (ok) {
         term.clearSelection();
         flashCopied();
@@ -234,7 +207,7 @@
     } catch {
       return true;
     }
-    void writeClipboard(text).then((ok) => {
+    void writeClipboard(text, () => term?.focus()).then((ok) => {
       if (ok) {
         flashCopied();
         pendingCopy = null;
@@ -317,7 +290,7 @@
   }
 
   async function copyPending() {
-    if (pendingCopy !== null && (await writeClipboard(pendingCopy))) {
+    if (pendingCopy !== null && (await writeClipboard(pendingCopy, () => term?.focus()))) {
       pendingCopy = null;
       flashCopied();
     }

@@ -1,14 +1,24 @@
+<script lang="ts" module>
+  /** Counts Chrome installs, so that every card reads its state again. */
+  const installs = $state({ count: 0 });
+</script>
+
 <script lang="ts">
-  // The device simulator on the Integrations page: install Chrome, switch
-  // the simulator on or off, and see which rooms hold devices.
-  import { onMount } from 'svelte';
+  // The device simulator or the room browser on the Integrations page:
+  // install Chrome, switch the feature on or off, and see which rooms use it.
+  import { untrack } from 'svelte';
   import { api, errorMessage, type DeviceSimulator } from './api';
   import { ask } from './confirm.svelte';
-  import { simulator } from './devices.svelte';
+  import { browser, simulator, type LinkKind } from './devices.svelte';
   import Icon from './Icon.svelte';
   import InstallModal from './InstallModal.svelte';
   import { openRoom } from './router.svelte';
   import Switch from './Switch.svelte';
+
+  let { kind }: { kind: LinkKind } = $props();
+
+  const rooms = $derived(kind === 'browser');
+  const title = $derived(rooms ? 'Room browser' : 'Device simulator');
 
   let status = $state<DeviceSimulator | null>(null);
   let installing = $state(false);
@@ -17,12 +27,13 @@
 
   function apply(next: DeviceSimulator | undefined) {
     status = next ?? null;
-    simulator.enabled = next?.enabled ?? false;
+    (rooms ? browser : simulator).enabled = next?.enabled ?? false;
   }
 
   async function load() {
     try {
-      apply((await api.integrations()).device_simulator);
+      const integrations = await api.integrations();
+      apply(rooms ? integrations.room_browser : integrations.device_simulator);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -39,12 +50,14 @@
         !enabled &&
         open > 0 &&
         !(await ask(
-          `Turn the device simulator off? This closes ${open === 1 ? 'the open device' : `all ${open} open devices`} and signs out of everything on them.`,
+          rooms
+            ? `Turn the room browser off? This closes ${open === 1 ? 'the open browser' : `all ${open} open browsers`} and signs out of everything in them.`
+            : `Turn the device simulator off? This closes ${open === 1 ? 'the open device' : `all ${open} open devices`} and signs out of everything on them.`,
           { confirmLabel: 'Turn off', danger: true },
         ))
       )
         return;
-      apply(await api.setDeviceSimulator(enabled));
+      apply(await (rooms ? api.setRoomBrowser(enabled) : api.setDeviceSimulator(enabled)));
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -54,16 +67,19 @@
 
   function installed() {
     installing = false;
-    void load();
+    installs.count++;
   }
 
-  onMount(load);
+  $effect(() => {
+    void installs.count;
+    untrack(load);
+  });
 </script>
 
 {#if status || error}
   <div class="panel">
     <div class="panel-head">
-      <h2>Device simulator</h2>
+      <h2>{title}</h2>
       {#if status}
         {#if !status.supported}
           <span class="badge">Not supported</span>
@@ -78,32 +94,37 @@
     </div>
     <div class="panel-body">
       <p class="hint">
-        Test web apps on a simulated iPhone or Pixel. The phone runs in Chrome on this server; a session shows
-        its screen and sends it your taps and typing.
+        {#if rooms}
+          Browse from a room with a desktop browser. It runs in Chrome on this server; the room's Browser tab
+          shows it and sends it your mouse and keyboard.
+        {:else}
+          Test web apps on a simulated iPhone or Pixel. The phone runs in Chrome on this server; a session shows
+          its screen and sends it your taps and typing.
+        {/if}
       </p>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
 
       {#if !status}
         <button onclick={() => { error = ''; void load(); }}>Retry</button>
       {:else if !status.supported}
-        <p>{status.unsupported_reason ?? 'This server cannot run the device simulator.'}</p>
+        <p>{status.unsupported_reason ?? `This server cannot run the ${title.toLowerCase()}.`}</p>
       {:else if !status.installed}
         <button class="primary" onclick={() => (installing = true)}><Icon name="download" size={14} />Install Chrome</button>
       {:else}
         <dl>
-          <dt>Simulator</dt>
+          <dt>{rooms ? 'Browser' : 'Simulator'}</dt>
           <dd>
-            <Switch checked={status.enabled} label="Device simulator" {busy} onchange={toggle} />
+            <Switch checked={status.enabled} label={title} {busy} onchange={toggle} />
             {status.enabled ? 'On' : 'Off'}
           </dd>
           <dt>Chrome</dt>
           <dd class="mono">{status.version ?? 'Installed'}</dd>
           <dt>Limit</dt>
-          <dd>{status.limit} devices at once, across all rooms</dd>
+          <dd>{rooms ? `${status.limit} rooms at once` : `${status.limit} devices at once, across all rooms`}</dd>
           <dt>In use</dt>
           <dd class="rooms">
             {#each status.rooms as room (room.id)}
-              <span><button class="link" onclick={() => openRoom(room.id)}>{room.name}</button> ({room.devices})</span>
+              <span><button class="link" onclick={() => openRoom(room.id)}>{room.name}</button>{rooms ? '' : ` (${room.devices})`}</span>
             {:else}
               None
             {/each}
@@ -115,7 +136,7 @@
 {/if}
 
 {#if installing}
-  <InstallModal tool="google-chrome" onclose={installed} />
+  <InstallModal tool="google-chrome" feature={title.toLowerCase()} onclose={installed} />
 {/if}
 
 <style>

@@ -4,7 +4,7 @@
   import { ask } from '../lib/confirm.svelte';
   import { onMount } from 'svelte';
   import { api, errorMessage, type AzureSettings } from '../lib/api';
-  import DeviceSimulatorCard from '../lib/DeviceSimulatorCard.svelte';
+  import ChromeCard from '../lib/ChromeCard.svelte';
   import Icon from '../lib/Icon.svelte';
 
   let azure = $state<AzureSettings | null>(null);
@@ -172,7 +172,8 @@
         {/if}
       </div>
     </div>
-    <DeviceSimulatorCard />
+    <ChromeCard kind="simulator" />
+    <ChromeCard kind="browser" />
   {/if}
 </div>
 

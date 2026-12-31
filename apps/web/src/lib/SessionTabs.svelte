@@ -9,14 +9,17 @@
   import { AGENT_LABELS } from './api';
   import AgentIcon from './AgentIcon.svelte';
   import { data, refreshRun, roomById } from './data.svelte';
+  import { browser } from './devices.svelte';
   import Icon from './Icon.svelte';
   import { closeTab, dropTabs, openSession, ui } from './router.svelte';
   import {
     activeFile,
+    BROWSER,
     closeFile,
     isDirty,
     parseDiff,
     roomFiles,
+    showBrowser,
     showFile,
     showSession,
   } from './roomTabs.svelte';
@@ -36,6 +39,7 @@
   );
   const files = $derived(roomFiles(room));
   const shownFile = $derived(activeFile(room));
+  const browsing = $derived(browser.enabled && room !== undefined);
 
   $effect(() => {
     for (const id of ui.tabs) if (!data.runs[id]) void refreshRun(id);
@@ -116,7 +120,9 @@
     if (document.querySelector('[role="dialog"]')) return;
     event.preventDefault();
     event.stopPropagation();
-    if (shownFile) void closeFile(room, shownFile);
+    // The browser's tab is left, not closed.
+    if (shownFile === BROWSER) showSession(room);
+    else if (shownFile) void closeFile(room, shownFile);
     else if (ui.view.kind === 'session' && sessions.includes(ui.view.run)) closeRun(ui.view.run);
   }
 
@@ -130,7 +136,7 @@
 
 <svelte:window onkeydowncapture={onWindowKey} />
 
-{#if sessions.length || files.length}
+{#if sessions.length || files.length || browsing}
   <div class="tabs" role="tablist" aria-label="Room tabs">
     {#each sessions as id (id)}
       {@const run = data.runs[id]}
@@ -160,6 +166,21 @@
         </button>
       </div>
     {/each}
+    {#if browsing}
+      {@const active = shownFile === BROWSER}
+      <div class="tab fixed" class:active>
+        <button
+          class="open"
+          role="tab"
+          aria-selected={active}
+          title="The room's browser"
+          onclick={() => room !== undefined && showBrowser(room)}
+        >
+          <Icon name="globe" size={14} />
+          <span class="name">Browser</span>
+        </button>
+      </div>
+    {/if}
     {#each files as path (path)}
       {@const active = shownFile === path}
       <div class="tab file" class:active>
@@ -203,6 +224,11 @@
   .tab.file {
     min-width: 80px;
     max-width: 200px;
+  }
+
+  /* No close button. */
+  .tab.fixed .open {
+    padding-right: 10px;
   }
 
   .tab {

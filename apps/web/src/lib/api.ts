@@ -491,7 +491,12 @@ export type DeviceSimulator = {
   rooms: DeviceRoom[];
 };
 
-export type Integrations = { azure_devops: AzureSettings | null; device_simulator?: DeviceSimulator };
+export type Integrations = {
+  azure_devops: AzureSettings | null;
+  device_simulator?: DeviceSimulator;
+  /** The same shape as the simulator's; each room holding a browser counts once. */
+  room_browser?: DeviceSimulator;
+};
 
 /** Every work item linked to a room, in the order they were linked. */
 export type AzureLinks = { links: AzureSnapshot[] };
@@ -892,6 +897,9 @@ export const api = {
   /** Turning it off closes every device, and with them their sign-ins. */
   setDeviceSimulator: (enabled: boolean) =>
     request<DeviceSimulator>('PUT', '/integrations/device-simulator', { enabled }),
+  /** Turning it off closes every room's browser, and with them their sign-ins. */
+  setRoomBrowser: (enabled: boolean) =>
+    request<DeviceSimulator>('PUT', '/integrations/room-browser', { enabled }),
   /** Tests the values without saving them; returns the project's work item types. */
   testAzure: (organization: string, project: string, pat?: string) =>
     request<{ work_item_types: string[] }>('POST', '/integrations/azure-devops/test', {
@@ -1057,6 +1065,12 @@ export function terminalAuthMessage(): string {
 export function devicesUrl(roomId: number): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${scheme}://${location.host}/api/v1/rooms/${roomId}/devices/stream`;
+}
+
+/** The room's desktop browser; it takes the same messages as the devices. */
+export function browserUrl(roomId: number): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${location.host}/api/v1/rooms/${roomId}/browser/stream`;
 }
 
 export function devicesAuthMessage(): string {

@@ -3,7 +3,8 @@
 
 export type Rgb = [number, number, number];
 
-export type ProfileId = 'iphone' | 'pixel' | 'screen';
+/** `desktop` is the room browser's page. */
+export type ProfileId = 'iphone' | 'pixel' | 'screen' | 'desktop';
 
 export type Profile = {
   name: string;
@@ -47,7 +48,7 @@ const FRAME_PAD = 36;
 
 /**
  * The device as drawn in `space`. A phone shows it without a frame: it is
- * the phone. So does a device that has a phone's own size.
+ * the phone. So do a device that has a phone's own size, and the desktop.
  */
 export function frameOf(
   device: Device,
@@ -55,7 +56,7 @@ export function frameOf(
   phone: boolean,
   space: { width: number; height: number },
 ) {
-  const screen = device.profile === 'screen';
+  const screen = device.profile === 'screen' || device.profile === 'desktop';
   const profile = profiles[device.profile] ?? PROFILES[device.profile] ?? PROFILES.iphone;
   const framed = !phone && !screen;
   /** No browser bars: only what the system reserves. */
