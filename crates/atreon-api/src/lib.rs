@@ -44,6 +44,7 @@ use tokio::net::TcpListener;
 
 pub use error::ApiError;
 pub use sessions::spawn_session_linker;
+pub use settings::sync_plan_skill;
 pub use state::{AgentCli, AppState, InstanceInfo, Tools, UpdateChannel};
 
 /// Builds the router: API routes plus the static UI (or a placeholder).

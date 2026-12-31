@@ -63,33 +63,21 @@ pub fn run(config_path: &Path, web_dir: Option<PathBuf>) -> Result<ExitCode> {
             Ok(_) => {}
             Err(why) => eprintln!("warning: old handoff skill not removed: {why}"),
         }
-        let skills = [
-            (
-                "Plan",
-                atreon_findings::PLAN_SKILL_NAME,
-                atreon_findings::PLAN_SKILL_DESCRIPTION,
-                atreon_findings::plan_skill_body(&cli.program),
-            ),
-            (
-                "Pre-room",
-                atreon_findings::PRE_ROOM_SKILL_NAME,
-                atreon_findings::PRE_ROOM_SKILL_DESCRIPTION,
-                atreon_findings::pre_room_skill_body(&cli.program),
-            ),
-        ];
-        for (label, name, description, body) in &skills {
-            match atreon_adapters::install_managed_skill(
-                &tools.home,
-                tools.config_home.as_deref(),
-                &atreon_adapters::ManagedSkill {
-                    name,
-                    description,
-                    body,
-                },
-            ) {
-                Ok(dirs) => eprintln!("{label} skill at {}", dirs.join(", ")),
-                Err(why) => eprintln!("warning: {label} skill not installed: {why}"),
-            }
+        match atreon_api::sync_plan_skill(&tools, &workspace.root().data_dir()) {
+            Ok(dirs) => eprintln!("Plan skill at {}", dirs.join(", ")),
+            Err(why) => eprintln!("warning: Plan skill not installed: {}", why.message),
+        }
+        match atreon_adapters::install_managed_skill(
+            &tools.home,
+            tools.config_home.as_deref(),
+            &atreon_adapters::ManagedSkill {
+                name: atreon_findings::PRE_ROOM_SKILL_NAME,
+                description: atreon_findings::PRE_ROOM_SKILL_DESCRIPTION,
+                body: &atreon_findings::pre_room_skill_body(&cli.program),
+            },
+        ) {
+            Ok(dirs) => eprintln!("Pre-room skill at {}", dirs.join(", ")),
+            Err(why) => eprintln!("warning: Pre-room skill not installed: {why}"),
         }
     }
     // Default subagents and orchestrators, installed once; then each

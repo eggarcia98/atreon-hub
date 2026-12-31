@@ -308,7 +308,7 @@
                   class="check"
                   title={room.pre_room
                     ? 'Tells the agent, in its system prompt, its pre-room job: feedback on the idea, risks, related findings and the rooms to propose'
-                    : 'Covers the room plan, findings, connected Azure DevOps work items, manual port forwarding and the rule against Co-Authored-By trailers in commits'}
+                    : 'Send the shared instructions to this agent at launch. View or edit them in Settings → Atreon instructions.'}
                 >
                   <input type="checkbox" bind:checked={agentInstructions} />
                   Atreon instructions

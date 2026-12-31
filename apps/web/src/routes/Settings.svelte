@@ -1,9 +1,9 @@
 <script lang="ts">
   // Instance settings. They are saved on the server, so every browser and
-  // the desktop app share them. The instance config file is never written:
-  // a value here only overrides what the UI shows.
+  // the desktop app share them.
   import { onMount } from 'svelte';
   import { errorMessage, type Instance } from '../lib/api';
+  import AgentIcon from '../lib/AgentIcon.svelte';
   import Icon from '../lib/Icon.svelte';
   import { go } from '../lib/router.svelte';
   import { loadSettings, saveSettings, sessionSound, setSessionSound, settings } from '../lib/settings.svelte';
@@ -14,8 +14,34 @@
   let busy = $state(false);
   let error = $state('');
   let notice = $state('');
-
+  const tabs = [
+    { key: 'agent_instructions', label: 'Claude Code & Codex', tools: ['claude-code', 'codex'] },
+    { key: 'plan_skill', label: 'OpenCode', tools: ['opencode'] },
+  ] as const;
+  type Target = typeof tabs[number]['key'];
+  let target = $state<Target>('agent_instructions');
+  let editing = $state(false);
+  const drafts = $state<Record<Target, string | null>>({ agent_instructions: null, plan_skill: null });
   const current = $derived(settings.value);
+  const skill = $derived(target === 'plan_skill');
+  const selected = $derived(skill ? tabs[1] : tabs[0]);
+
+  function closeEditor(draft: string | null, saved = false) {
+    drafts[target] = draft;
+    editing = false;
+    if (saved) notice = selected.label + ' instructions saved.';
+  }
+
+  function navigateTabs(event: KeyboardEvent) {
+    if (event.key === 'Home') target = 'agent_instructions';
+    else if (event.key === 'End') target = 'plan_skill';
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      target = skill ? 'agent_instructions' : 'plan_skill';
+    } else return;
+    event.preventDefault();
+    document.getElementById('tab-' + target)?.focus();
+  }
+
   const defaultUrl = $derived(current?.docs_default_url ?? null);
   /** The URL the Room docs link redirects to: the saved one, else the default. */
   const docsLink = $derived(current?.docs_url ?? defaultUrl);
@@ -73,6 +99,59 @@
   {#if notice}<p class="notice"><Icon name="check-circle" size={15} />{notice}</p>{/if}
 
   {#if current}
+    <section class="panel" aria-labelledby="instruction-title">
+      <div class="panel-head">
+        <h2 id="instruction-title">Atreon instructions</h2>
+        <span class="badge" class:ok={!!current[target]}>{current[target] ? 'Custom' : 'Default'}</span>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Instruction source">
+        {#each tabs as tab}
+          <button
+            type="button"
+            role="tab"
+            id={'tab-' + tab.key}
+            aria-controls="instruction-panel"
+            aria-selected={target === tab.key}
+            tabindex={target === tab.key ? 0 : -1}
+            onclick={() => target = tab.key}
+            onkeydown={navigateTabs}
+          >
+            <span class="logos" aria-hidden="true">
+              {#each tab.tools as tool}<AgentIcon {tool} size={15} />{/each}
+            </span>
+            {tab.label}
+            {#if drafts[tab.key] !== null}<span class="dot" aria-label="Unsaved changes"></span>{/if}
+          </button>
+        {/each}
+      </div>
+      <div class="panel-body" role="tabpanel" id="instruction-panel" aria-labelledby={'tab-' + target}>
+        <p class="hint">
+          {#if skill}
+            OpenCode uses the <code>atreon-plan</code> skill across all rooms.
+            Claude Code and Codex can also read it, even with Atreon instructions turned off.
+          {:else}
+            Sent when you start or resume a room session with <em>Atreon instructions</em> checked.
+            Pre-rooms use separate instructions.
+          {/if}
+        </p>
+        <button disabled={busy} onclick={() => { editing = true; notice = ''; }}>
+          <Icon name="pencil" size={15} />{drafts[target] === null ? 'Edit instructions' : 'Resume editing'}
+        </button>
+        {#if drafts[target] !== null}<span class="draft">Unsaved draft</span>{/if}
+      </div>
+    </section>
+    {#if editing}
+      {#await import('../lib/InstructionEditor.svelte')}
+        <p class="muted" role="status">Opening editor…</p>
+      {:then module}
+        <module.default {target} title={selected.label} tools={selected.tools} saved={current[target]}
+          baseline={skill ? current.default_plan_skill : current.default_instructions}
+          limit={current.max_instruction_bytes} draft={drafts[target]} onclose={closeEditor} />
+      {:catch e}
+        <p class="notice bad">{errorMessage(e)}</p>
+      {/await}
+    {/if}
+
     <div class="panel">
       <div class="panel-head">
         <h2>Room docs link</h2>
@@ -164,6 +243,73 @@
 </div>
 
 <style>
+  .tabs {
+    display: flex;
+    border-bottom: 1px solid var(--line);
+    padding: 0 8px;
+  }
+
+  .tabs button {
+    position: relative;
+    min-width: 0;
+    height: auto;
+    min-height: 42px;
+    white-space: normal;
+    padding: 6px 12px;
+    margin-bottom: -1px;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    box-shadow: none;
+    color: var(--ink-3);
+  }
+
+  .tabs button:hover, .tabs button[aria-selected="true"] {
+    color: var(--ink);
+  }
+
+  .tabs button[aria-selected="true"] {
+    border-bottom-color: var(--accent);
+  }
+
+  .dot {
+    position: absolute;
+    right: 3px;
+    top: 9px;
+    height: 6px;
+    width: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .logos {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  #instruction-panel {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    padding-top: 16px;
+    gap: 12px;
+  }
+
+  #instruction-panel .hint {
+    flex: 1 1 340px;
+    margin: 0;
+    line-height: 1.55;
+    color: var(--ink-2);
+    font-size: var(--fs-base);
+  }
+
+  .draft {
+    color: var(--warn);
+    font-size: var(--fs-sm);
+  }
+
   .hint {
     color: var(--ink-3);
     font-size: var(--fs-sm);
@@ -208,6 +354,15 @@
   }
 
   :global(html.phone) {
+    .tabs button {
+      padding-inline: 8px;
+      font-size: var(--fs-sm);
+    }
+
+    #instruction-panel button {
+      flex: 1 0 auto;
+    }
+
     dl {
       grid-template-columns: minmax(0, 1fr);
       gap: 2px;

@@ -48,7 +48,7 @@ Blocking work (Git, SQLite, process control) runs on the blocking pool, never on
 ```
 
 - **The config file** (0600) holds the instance name, ID, root, excludes, port and token. The server never writes it.
-- **`data/settings.json`** holds what the Settings page changes (`GET`/`PUT /api/v1/settings`). A value there overrides the config only in what the UI shows, such as the Room docs link.
+- **`data/settings.json`** holds the Room docs link and sidebar preference (`GET`/`PUT /api/v1/settings`) and two optional templates. `PUT /api/v1/settings/instructions` accepts one field at a time. The server expands `agent_instructions` at launch and appends any script review due. It installs `plan_skill` in both managed skills folders at save and startup, expanding `{atreon}` with the current CLI path.
 - **SQLite** holds relationships and history.
 - **Git** is the truth for files, refs and worktrees.
 - **`.atreon/`** files are the truth for findings and the plan, with no copy in SQLite. They live outside every worktree, so they never get committed.
@@ -121,6 +121,10 @@ At launch, only Claude Code and Codex with Atreon instructions, outside pre-room
 - **Rollback.** `OnFailure=` starts `atreon-rollback@<instance>`. As root it runs only `runuser` and `systemctl`; the previous binary, as the instance user, acts only when `job.json` is still `restarting`. The database is restored from the pre-update backup only if the new version migrated it. The replaced version is kept as the staged files, never deleted.
 
 ## Adapters
+
+**Instruction templates.** In **Settings → Atreon instructions**, each tab opens an **Edit instructions** dialog. **Write** and **Preview** use the same Markdown draft. **Restore default** stages the current built-in template. Saving it removes that override so future updates can supply new defaults. The launch template and the shared `atreon-plan` skill use the same built-in guidance for development servers, commits, the plan and findings. A saved override replaces the selected template in full.
+
+The global skill gets the room ID from `plan show` and repository names from `scripts show`. Both commands work while the server holds the instance lock. Only OpenCode gets the skill’s `scripts status` step. Claude Code and Codex can also read the skill through their respective managed folders.
 
 Every adapter launches the absolute executable, resolved and versioned before each launch, with an explicit argument vector and a minimal environment:
 
